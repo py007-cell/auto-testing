@@ -16,6 +16,7 @@
 | PR 去重 | 首次基线、按 `(number, headSha)` 去重、关闭/重开后重跑、PR 检查单飞、失败保留基线、配置变更重置/保留跟踪、PR 运行入队 | `src/core.js` 的 `stepPrTracking`；`src/runner.js` 的 `checkPrs`、`runPrCheck`、`saveProject`、`createRun`；`src/gh.js` 的 `normalizePr`、`listOpenPrs` | `test/pr.test.mjs`、`test/core.test.mjs` |
 | 生成运行与提示词 | 新建会话、权限、重命名、提示词落盘、清理旧 `result.json`、提交失败包装、中止信号、无结果重试 | `src/runner.js` 的 `startGenerate`、`watchGenerate`、`finalizeGenerate`、`scheduleGenerateFinalize`；`src/core.js` 的 `buildGeneratePrompt` | `test/generate.test.mjs`、`test/core.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；递归调用与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs` |
+| HTTP API | `/auto-testing/api` 的同源头校验、项目保存、验证启动、状态/结果读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
 | 状态持久化 | 原子写入、同引用保存、损坏备份、临时文件清理 | `src/store.js` | `test/store.test.mjs` |
 | 代码流程文档 | 入口 → 工具/侧边栏/PR → 队列 → 执行器 → 报告/结果的完整链路 | `index.js`、`src/runner.js`、`src/core.js`、`src/gh.js`、`src/git.js`、`src/store.js`、`client.js` | 本文第 2 节与 `docs/ARCHITECTURE.md` |
 
@@ -113,6 +114,8 @@
 | `test/pr.test.mjs` | `normalizePr maps GitHub CLI rows and rejects rows without a head commit` | `headRefOid`→`headSha`、默认标题/URL/author/draft、数字字符串、缺失 number/head 的拒绝 |
 | `test/plugin.test.mjs` | `apply registers the auto_testing tool and the run lifecycle works through it` | `apply` 注册工具与 `/auto-testing` 路由；通过工具 `configure` → `verify` → `status` 驱动真实队列与子进程 |
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments` | 自动测试会话递归调用拒绝；未知 action/参数、非法 maxWaitSeconds、configure 缺参、未知 runId；空状态 status |
+| `test/api.test.mjs` | `the management API rejects requests without the same-origin signal` | 缺少自定义请求头、非回环 Host、跨源 Origin 均返回 403；同端口的 localhost 拼写被接受 |
+| `test/api.test.mjs` | `the management API saves a project, starts verification and exposes its result` | 通过注册的 HTTP 路由处理器保存项目、启动验证、轮询状态、读取单个运行和 404 |
 
 ### 3.2 既有用例（保留）
 
@@ -145,22 +148,22 @@ $env:Path = "C:\Users\017245806\.dsh\dsh-runtimes\dsh-primary-runtime\dependenci
 node --test
 ```
 
-> 环境说明：本机 DSH 自带的 Node 目录只有 `node.exe`，没有 `npm`。因此本机直接运行验证使用等价的 `node --test`，退出码为 0；仓库的 GitHub Actions 也运行 `node --test`（由 `actions/setup-node` 提供 Node.js）。
+> 环境说明：本机 DSH 自带的 Node 目录只有 `node.exe`，没有 `npm`。因此本机直接运行验证使用等价的 `node --test`，退出码为 0；仓库的 GitHub Actions 也运行 `node --test`（由 `actions/setup-node` 提供 Node.js 24）。
 
 最近一次真实运行（2026-12-15，Node.js v24.22.3，win32，退出码 0）：
 
 ```text
-ℹ tests 46
+ℹ tests 48
 ℹ suites 0
-ℹ pass 46
+ℹ pass 48
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 1352.3939
+ℹ duration_ms 4243.4066
 ```
 
-即：46 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
+即：48 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
 
 ```text
 test/core.test.mjs
@@ -171,6 +174,7 @@ test/verify.test.mjs
 test/generate.test.mjs
 test/pr.test.mjs
 test/plugin.test.mjs
+test/api.test.mjs
 ```
 
 共享测试辅助代码在 `test-support/helpers.mjs`（放在 `test/` 外，避免被 `node --test` 当作测试文件执行）。
@@ -180,7 +184,7 @@ test/plugin.test.mjs
 1. **真实 gh / GitHub / git 未覆盖**：PR 流程用 Node 执行临时 `pr` 脚本模拟 `gh pr list`，并替换 `execute` 避免真的创建 worktree，因此 `listOpenPrs` 的进程级参数/认证、`createPrWorktree` 的 fetch/headSha 校验/Schannel 重试、`removeWorktree` 与 PR worktree 中的真实测试执行都没有单元测试覆盖。
 2. **生成会话的真实 DSH 交互未覆盖**：`startGenerate`/`finalizeGenerate` 使用伪 `ctx.sessionController`、`workspaceRegistry`、`permissionPresets`、`agents`；`session/event` 的 `turn/end`、`tickGenerate` 轮询、`agent/error`、超时取消、`lastAssistantText` 诊断等分支没有端到端验证。DSH 会话行为属于集成/快照测试范围。
 3. **超时杀进程树与输出截断未覆盖**：`runCommand` 的超时、`killTree`（Windows `taskkill /T /F`）、4 MiB 输出截断和 15 秒硬超时没有测试；这些路径涉及真实计时和进程树清理，测试会变慢且依赖环境。
-4. **HTTP API 与客户端未覆盖**：`index.js` 的 `/auto-testing/api/*` 同源校验、请求体大小限制、路由分发，以及 `client.js` 的轮询/渲染/按钮行为没有单元测试；本次只通过 `apply` + 工具覆盖了入口注册与工具生命周期。UI 属于浏览器 e2e 范围（按任务约束未添加）。
+4. **客户端 UI 未覆盖**：`/auto-testing/api/*` 的同源头校验、项目保存、验证启动和结果读取现由 `test/api.test.mjs` 覆盖（请求/响应是测试内构造的对象）；`client.js` 的轮询、渲染、按钮、目录选择器和会话打开行为仍没有单元测试，也未在已登录的浏览器中做视觉验证。UI 的浏览器级验证属于后续浏览器 e2e 范围。
 5. **平台差异**：测试在 win32 上运行；Linux/macOS 的路径分隔、`killTree` 进程组和 gh 查找分支没有在本机验证。`findRuntimePaths`/`withExtraPath` 通过显式 `platform` 参数覆盖了两种 PATH 形式，但真实运行时目录结构可能不同。
 6. **时间相关断言使用 mock.timers**：`finalizeGenerate` 的 750ms 重试只验证了调度逻辑，没有验证真实时间流逝；若未来调整重试延迟或次数，需要同步更新测试。
 7. **未发现生产缺陷**：本次所有用例通过，没有保留失败用例。若后续修改 `src/runner.js` 的队列/校验/计数逻辑导致测试失败，应先判断是生产回归还是测试预期需要更新。

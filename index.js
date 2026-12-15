@@ -43,10 +43,20 @@ function sameOrigin(req, ctx) {
   if (req.headers['x-auto-testing-request'] !== '1') return false
   let originUrl
   try { originUrl = new URL(ctx.webServer.getOrigin()) } catch { return false }
+  const port = originUrl.port || (originUrl.protocol === 'https:' ? '443' : '80')
+  const loopback = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(originUrl.hostname)
+  const hosts = new Set([originUrl.host])
+  const origins = new Set([originUrl.origin])
+  if (loopback) {
+    for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+      hosts.add(`${host}:${port}`)
+      origins.add(`${originUrl.protocol}//${host}:${port}`)
+    }
+  }
   const host = req.headers.host
-  if (!host || host !== originUrl.host) return false
+  if (!host || !hosts.has(host)) return false
   const origin = req.headers.origin
-  return origin === undefined || origin === originUrl.origin
+  return origin === undefined || origins.has(origin)
 }
 
 function json(res, status, value) {

@@ -478,7 +478,6 @@ window.__ModuleLoader__.load({
       const active = data?.activeRunId ? runs.find(run => run.id === data.activeRunId) : undefined
       const queuedCount = runs.filter(run => run.status === 'queued').length
       const ghMissing = data && !data.watcher?.ghFound
-      const watching = !!project && !!project.prWatch?.enabled
       const checkDisabled = !project || !data?.watcher?.ghFound || !!busy || dirty
       const canRun = !!project && !dirty
 
@@ -541,10 +540,10 @@ window.__ModuleLoader__.load({
             type: 'button', className: 'at-button at-outline', disabled: checkDisabled || !data,
             onClick: () => { void checkPrs() },
           }, busy === 'pr' ? h(Spin) : null, busy === 'pr' ? t('watcher.checkingButton') : t('watcher.check'))),
-        !data ? null : h('div', { className: 'at-status', role: 'status', 'aria-live': 'polite', 'data-tone': ghMissing || data.watcher.lastError ? 'error' : 'normal' },
+        !data || !project ? null : h('div', { className: 'at-status', role: 'status', 'aria-live': 'polite', 'data-tone': ghMissing || data.watcher.lastError ? 'error' : 'normal' },
           ghMissing ? t('watcher.ghMissing')
+            : !project.prWatch.enabled ? t('watcher.disabled')
             : data.watcher.lastError ? t('watcher.error', { message: data.watcher.lastError })
-            : !watching ? t('watcher.disabled')
             : data.watcher.running ? t('watcher.checking')
             : [data.watcher.lastCheckAt ? t('watcher.last', { time: formatTime(data.watcher.lastCheckAt) ?? data.watcher.lastCheckAt }) : t('watcher.never'),
               data.watcher.lastOpenCount ? t('watcher.open', { count: data.watcher.lastOpenCount }) : null].filter(Boolean).join(' · ')),
@@ -582,7 +581,7 @@ window.__ModuleLoader__.load({
           active.status === 'queued' ? h('p', { className: 'at-status' }, t('run.queued')) : h('div', {
             className: 'at-progress', role: 'progressbar', 'aria-label': t('run.progress'), 'aria-valuetext': t(`status.${active.status}`),
           }, h('div', { className: 'at-progress-bar' })),
-          queuedCount > 1 ? h('p', { className: 'at-status' }, t('run.queuedCount', { count: queuedCount - 1 })) : null,
+          queuedCount > 0 ? h('p', { className: 'at-status' }, t('run.queuedCount', { count: queuedCount })) : null,
           active.summary ? h('p', { className: 'at-run-summary' }, active.summary) : null,
           active.error ? h('p', { className: 'at-run-error' }, active.error) : null,
           active.sessionId ? h('div', { className: 'at-actions' },
@@ -636,7 +635,7 @@ window.__ModuleLoader__.load({
         runs.length === 0 ? h('p', { className: 'at-empty' }, t('history.empty'))
           : h('ul', { className: 'at-runs' }, runs.slice(0, 20).map(historyItem)))
 
-      const loading = !data
+      const loading = !data && !state.error
         ? h('section', { className: 'at-card' },
           h('p', { className: 'at-empty' }, h(Spin), t('loading')))
         : null

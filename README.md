@@ -190,6 +190,8 @@ node --test
 
 也可以运行 `npm test`（等价于 `node --test`）。仓库不依赖第三方 npm 包，测试使用 Node 内置 `node:test`。PR 也会触发 GitHub Actions 中的单元测试工作流。
 
+测试范围、需求映射、完整代码流程、用例表和最近一次真实运行结果见 [docs/testing/unit-tests.md](docs/testing/unit-tests.md)。该文档由本插件的 `unit` 动作在一个新 DSH 对话中生成，后续实现变更会同步维护。
+
 当前针对插件自身核心逻辑、状态存储和直接验证子进程的单元测试覆盖：
 
 - 仓库链接解析与拒绝；

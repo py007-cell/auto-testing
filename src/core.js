@@ -1,7 +1,7 @@
 /** Pure helpers shared by the Host plugin, the Client API and the unit tests. */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, posix, relative, resolve, win32 } from 'node:path'
 import { randomBytes } from 'node:crypto'
 
 export const PLUGIN_NAME = 'auto-testing'
@@ -402,7 +402,10 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   lines.push(`- Run id: ${run.id}`)
   lines.push(`- Run artifacts directory: ${join(stateDir, 'runs', run.id)}`)
   lines.push(`- Result file to write last: ${join(stateDir, 'runs', run.id, 'result.json')}`)
-  if (runtime.node) lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${dirname(runtime.node)};$env:Path"; then run the tests.`)
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the tests.`)
+  }
   if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
   lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
   lines.push('')

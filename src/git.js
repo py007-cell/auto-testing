@@ -27,12 +27,22 @@ export function runGit(args, { cwd, env = process.env, timeoutMs = 180_000 } = {
     }, (error, stdout, stderr) => {
       if (error) {
         const detail = String(stderr ?? '').trim().split(/\r?\n/).slice(-8).join('\n')
-        reject(new Error(`git ${args.slice(0, 2).join(' ')} failed: ${detail || String(error.message || error)}`))
+        reject(new Error(`git ${gitCommandName(args)} failed: ${detail || String(error.message || error)}`))
         return
       }
       resolvePromise(String(stdout ?? '').trim())
     })
   })
+}
+
+function gitCommandName(args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]
+    if (arg === '-C' || arg === '-c' || arg === '--git-dir' || arg === '--work-tree') { index++; continue }
+    if (arg.startsWith('-')) continue
+    return arg
+  }
+  return 'command'
 }
 
 function networkArgs(token, sslBackend) {
@@ -50,14 +60,14 @@ async function fetchPullRef(root, repo, pr, ghPath) {
   const target = `+refs/pull/${pr.number}/head:${ref}`
   const token = ghPath ? await getGhToken(ghPath) : undefined
   const url = `https://github.com/${repo}.git`
-  const base = ['-C', root, 'fetch', '--no-tags', '--force']
+  const fetchArgs = ['fetch', '--no-tags', '--force', url, target]
   try {
-    await runGit([...base, ...networkArgs(token, 'openssl'), url, target])
+    await runGit(['-C', root, ...networkArgs(token, 'openssl'), ...fetchArgs])
   } catch (firstError) {
     const text = String(firstError?.message ?? firstError)
     if (!/(ssl|certificate|schannel|tls|secure)/i.test(text)) throw firstError
     // Some Windows Git installations have no usable CA store for OpenSSL but do have Schannel.
-    await runGit([...base, ...networkArgs(token, 'schannel'), url, target])
+    await runGit(['-C', root, ...networkArgs(token, 'schannel'), ...fetchArgs])
   }
   const sha = await runGit(['-C', root, 'rev-parse', ref], { timeoutMs: 30_000 })
   if (pr.headSha && sha !== pr.headSha) {

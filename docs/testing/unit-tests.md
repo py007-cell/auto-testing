@@ -162,7 +162,7 @@ node --test
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 4963.4375
+ℹ duration_ms 1851.1335
 ```
 
 即：49 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：

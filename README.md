@@ -1,1 +1,220 @@
 # auto-testing
+
+一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：在左侧栏指定一个 GitHub 仓库和对应的本地目录，之后可以在对话或侧边栏里发起测试，并在每个新的 PR 提交上自动运行单元测试。
+
+> **当前阶段：单元测试。** 组合测试、真实 API e2e、会话快照回归、浏览器 e2e 和性能基准尚未实现；PR 监听目前只运行单元测试套件。
+
+## 它做什么
+
+- **侧边栏配置**：指定 GitHub 仓库、本地目录、可选的单元测试命令，以及是否监听 PR。
+- **对话中生成单元测试**：对助手说“给刚新增的 xxx 写并运行单元测试”，主对话调用 `auto_testing` 工具的 `unit` 动作。插件会新建一个 DSH 对话，让该对话阅读项目说明和代码、补充并运行单元测试、写入测试文档并梳理代码流程。原对话可以等待结果，也可以稍后查询。
+- **直接验证**：`verify` 动作或侧边栏按钮直接在当前本地工作树运行已配置/自动识别的单元测试命令，不新建对话。
+- **PR 提交触发**：插件轮询打开的 PR。每个新的 head commit 都会进入队列，在从 PR 拉取的独立 git worktree 中运行单元测试命令，记录日志和报告。
+- **运行记录**：侧边栏展示运行状态、测试计数、对话入口和文档路径；每次运行在状态目录写入可追溯的报告。
+
+## 快速开始
+
+前置条件：
+
+- DSH `0.3.0-rc.2`（插件声明 `engines.dsh` 为 `^0.3.0-rc.2`）；
+- Node.js 22.19+ 或 24+；
+- Git；
+- GitHub CLI（`gh`）已安装并登录，供 PR 检查使用；
+- 本地目录是目标仓库的 checkout，并且处于要开发的分支上。
+
+1. 在 DSH 的 **插件 → 添加插件** 中选择本仓库目录，或在 DSH 中使用本地目录安装 bundle。安装后左侧栏出现 **Auto testing** 图标。
+2. 打开面板，填写：
+   - **GitHub 仓库**：例如 `https://github.com/py007-cell/auto-testing`；
+   - **本地目录**：绝对路径；
+   - **单元测试命令**：可留空，按项目自动识别；
+   - **每个新 PR 提交都运行测试**：默认开启。
+3. 点击 **保存设置**。如果开启了 PR 监听，保存时会把当前已经打开的 PR 记录为基线，这些 PR 不会立即运行；之后新开的 PR 或新的提交会运行。
+4. 在面板点击 **生成单元测试**，或在对话里要求助手调用 `auto_testing`。
+
+## 在对话里使用
+
+`auto_testing` 工具的动作：
+
+| 动作 | 用途 | 主要参数 |
+|---|---|---|
+| `unit` | 新建对话，编写、运行单元测试并写测试文档 | `focus` 可选，`wait` 默认 true，`maxWaitSeconds` 默认 300 |
+| `verify` | 在当前本地工作树直接运行现有单元测试命令 | `wait`，`maxWaitSeconds` |
+| `status` | 查询运行；省略 `runId` 时列出当前和最近的运行 | `runId` |
+| `configure` | 保存侧边栏使用的项目设置（同一份操作，两个入口） | `repo`，`directory`，可选 `testCommand`、`prWatch` |
+| `check_prs` | 立即检查一次 PR | 无 |
+
+示例：
+
+> 给刚新增的配置校验功能写单元测试并运行，顺便梳理相关代码流程。
+
+助手会调用：
+
+```json
+{ "action": "unit", "focus": "新增的配置校验功能" }
+```
+
+`unit` 默认最多等待 300 秒；如果对话还在运行，工具会返回 `running`、运行 ID 和对话 ID，之后的 `status` 或侧边栏可以继续查看。新建对话完成后的结果包含测试文件、测试命令、通过/失败/总数和测试文档路径。
+
+## 生成的测试对话
+
+`unit` 动作创建一个标题为 `Unit tests · <repo>` 的新对话（使用 DSH 的 `standard` preset），并在其中运行一条约束明确的测试任务：
+
+- 阅读 README、需求/设计文档、manifest、现有测试和实现代码；
+- 针对指定功能补充确定性的单元测试，覆盖关键代码路径、错误和边界；
+- 实际运行测试，报告真实的命令与计数；
+- 写入/更新 `docs/testing/unit-tests.md`，包含测试范围、代码流程、用例表和最新结果；
+- 最后写入 `result.json`，供插件校验和展示。
+
+约束包括：只能修改测试、测试辅助和测试文档，不能为了通过测试而改生产代码；发现生产 bug 时保留失败测试并报告；不能 commit、push 或创建 PR；不得引入组合、API e2e、会话快照、浏览器 e2e 或性能测试。项目已有文档语言时沿用该语言，否则使用中文。
+
+**权限说明**：为了让新对话在无人值守时能写文件、运行测试，`unit` 创建的新对话被设为 `danger-full-access`。它仍然受上述行为约束，但拥有与当前用户相同的本机权限。不要将插件指向不受信任的仓库。
+
+## 直接验证与 PR 验证
+
+`verify` 和 PR 检查都在实际终端进程中运行测试命令：
+
+- 配置了 `testCommand` 时使用它；
+- 否则尝试识别：
+  - `package.json` 的 `scripts.test:unit`，其次 `scripts.test`（直接执行脚本内容，不要求 npm/pnpm 在 PATH 上）；
+  - Vitest / Jest 配置或依赖；
+  - pytest 配置（`pytest.ini`、`tox.ini`、`setup.cfg`、`pyproject.toml`）；
+  - `go.mod`、`Cargo.toml`。
+- DSH 自带的 Node/Python 运行时会加入子进程 PATH，因此即使 `node` 不在系统 PATH 上，`node --test` 也能运行；
+- stdout/stderr 分别写入运行目录，命令退出码、测试计数（可识别 Node TAP、Jest、Vitest、pytest、Mocha 摘要）和超时状态会被记录。
+
+PR 检查的具体行为：
+
+- 通过 `gh pr list` 读取打开的 PR（包括草稿），草稿也会被测试；
+- 第一次成功检查只建立基线；之后按 `(PR number, headSha)` 去重，只有在 PR 新开、重新打开、关闭后重开或 headSha 变化时才会排队；
+- 拉取 `refs/pull/<number>/head` 到 `refs/auto-testing/pr/<number>`，核对 headSha 后创建分离式 worktree，测试在 worktree 中运行；
+- 测试结束后移除该 worktree（失败时报告会注明是否成功移除），日志和结果留在状态目录；
+- 所有运行串行执行：同一本地目录不会被多个自动测试同时改动。
+
+**依赖限制**：PR worktree 是干净 checkout，不包含本地 `node_modules` 或其他未跟踪依赖。需要安装依赖的项目请把安装步骤放进测试命令，例如 `npm ci && npm test`，或先确保测试所需的依赖已随仓库提供。
+
+## 状态与运行产物
+
+默认状态目录：
+
+```text
+$DSH_HOME/state/auto-testing/<profile>/
+```
+
+其中 `<profile>` 来自 `DSH_PROFILE`，或 profile 目录名；没有 profile 时使用 `default`。面板底部会显示实际目录。
+
+```text
+<stateDir>/
+  state.json                 # 项目配置、PR 基线、最近运行（不含凭据）
+  runs/<run-id>/
+    prompt.md                # unit 运行发给生成对话的提示
+    result.json              # 结构化结果（生成对话或验证进程写入）
+    report.md                # 统一的可读运行报告
+    stdout.log / stderr.log  # verify 运行
+  worktrees/<run-id>/        # PR 验证期间的临时 worktree
+```
+
+`state.json` 只保存仓库、本地目录、测试命令、PR 跟踪状态和运行摘要，不保存 GitHub token 或模型密钥。
+
+## 配置项
+
+bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `stateDir` | 上文默认目录 | 必须是绝对路径 |
+| `ghPath` | 自动查找 | 真实 `gh` 可执行文件路径；Windows 上会跳过 PATH 中仅供 POSIX shell 使用的 `gh` 包装脚本 |
+| `generateTimeoutMinutes` | `30` | 生成对话的超时，1–240 分钟 |
+| `verifyTimeoutMinutes` | `20` | 直接验证/PR 验证命令的超时，1–240 分钟 |
+
+示例（写入 profile patch）：
+
+```yaml
+- id: auto-testing
+  config:
+    stateDir: C:/Users/me/.dsh/state/auto-testing/desktop
+    verifyTimeoutMinutes: 30
+```
+
+## 权限与安全边界
+
+- 本插件会执行本地测试命令，测试代码本身是任意代码；请只对可信仓库启用。
+- PR 检查使用本机已登录的 GitHub CLI 读取 GitHub 数据。拉取 PR head 时，插件会用本机 `gh` 的登录态（如果有）为 `https://github.com` 请求加请求头；token 只在子进程内存环境中使用，不写入插件状态或日志。
+- PR 轮询默认每 60 秒一次（允许 15–3600 秒），不是 webhook。DSH 或插件关闭期间发生的 PR 变更会在下一次成功检查时比较 headSha 后补跑。
+- PR 检查只覆盖打开的 PR；合并/关闭后从跟踪集合中移除，所以重开同一个 PR 会重新触发。
+- 生成对话和 PR 检查可能并行排队，但实际运行按队列串行执行。生成对话运行期间，PR 运行会排队等待，反之亦然。
+- 该版本不会自动安装依赖、自动提交、自动推送，也不会把生成的测试写回 PR；需要人审查后提交。
+- 该版本不自动配置仓库的 GitHub Actions/分支保护；PR 检查是插件侧行为。
+
+## 代码结构与流程
+
+```text
+index.js                  Host 入口：工具、HTTP API、配置、服务生命周期
+client.js                 浏览器侧边栏（无 JSX，无 Harness Client 包导入）
+src/core.js               纯函数：仓库规范化、项目校验、命令识别、结果校验、计数解析、PR 去重
+src/store.js              JSON 状态持久化、损坏恢复
+src/runner.js             运行队列、生成对话、直接验证子进程、PR 轮询、报告
+src/gh.js                 gh 定位、gh PR 列表读取、PR 规范化
+src/git.js                PR head 拉取、worktree 创建/移除
+test/                     Node 内置测试运行器下的单元测试
+docs/ARCHITECTURE.md      详细实现流程与状态机
+```
+
+主流程：
+
+```text
+用户/侧边栏/自动 PR 检查
+        │
+        ▼
+AutoTesting.createRun ──▶ state.json (queued)
+        │
+        ▼
+     pump() 串行取队列
+        │
+        ├─ mode=generate ─▶ 新建 DSH 对话 ─▶ 提示词/结果/测试文档
+        │                                  └─ 监听 turn/end、校验 result.json
+        │
+        └─ mode=verify ──▶ (可选) PR worktree ─▶ 子进程运行测试命令
+                                           ─▶ stdout/stderr/result/report
+        │
+        ▼
+   report.md + state.json 更新 ─▶ 通知等待者 / 下一个队列
+```
+
+更细的流程图、状态字段和扩展点见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 开发与测试
+
+```sh
+node --test
+```
+
+也可以运行 `npm test`（等价于 `node --test`）。仓库不依赖第三方 npm 包，测试使用 Node 内置 `node:test`。PR 也会触发 GitHub Actions 中的单元测试工作流。
+
+当前针对插件自身核心逻辑、状态存储和直接验证子进程的单元测试覆盖：
+
+- 仓库链接解析与拒绝；
+- 项目设置校验、路径约束、命令识别；
+- 结果 JSON 校验、测试计数解析；
+- PR 基线与 headSha 去重；
+- 提示词中的约束、路径与运行事实；
+- 状态保存/重载/损坏恢复；
+- 实际启动子进程并通过/失败结果记录。
+
+## Roadmap
+
+- [x] 侧边栏项目配置与 PR 开关
+- [x] `auto_testing` 工具（生成 / 验证 / 状态 / 配置 / PR 检查）
+- [x] 新对话生成单元测试并写测试文档
+- [x] 直接运行单元测试命令
+- [x] PR 每个新 head 触发单元测试验证
+- [ ] 组合测试
+- [ ] 真实 API e2e
+- [ ] 会话快照回归
+- [ ] 浏览器 e2e
+- [ ] 性能基准
+- [ ] PR 全套测试矩阵与结果汇总
+- [ ] 依赖安装/缓存的标准化
+
+## License
+
+[MIT](LICENSE)

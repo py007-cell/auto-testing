@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Auto testing",
+    "description": "增加 Auto testing 侧边栏，指定 GitHub 仓库和本地目录。生成会在新对话中编写并运行单元测试、梳理代码流程并给出结果；PR 检查会在每个新的 PR 提交上运行单元测试命令。组合测试、真实 API e2e、会话快照、浏览器 e2e 和性能基准尚未实现。"
+  }
+}

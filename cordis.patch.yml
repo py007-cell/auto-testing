@@ -1,0 +1,5 @@
+# auto-testing bundle layer. The sidebar stores its project settings in the profile's
+# auto-testing state directory; no secret is stored in this patch.
+- insert:
+    - id: auto-testing
+      name: auto-testing

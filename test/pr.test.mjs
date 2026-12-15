@@ -90,7 +90,7 @@ test('PR checks baseline once, queue new or changed heads, and retrigger reopene
       const firstRun = service.getRun(firstId)
       assert.equal(firstRun.mode, 'verify')
       assert.equal(firstRun.trigger, 'pr')
-      assert.equal(firstRun.title, 'Unit tests PR #1 · owner/name')
+      assert.equal(firstRun.title, 'auto-testing · PR #1 · owner/name')
       assert.equal(firstRun.pr.number, 1)
       assert.equal(firstRun.pr.headSha, 'a2')
       assert.equal(firstRun.pr.url, 'https://github.com/owner/name/pull/1')

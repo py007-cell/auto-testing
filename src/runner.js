@@ -251,6 +251,7 @@ export class AutoTesting {
         performance: false,
       },
       runtime: findRuntimePaths(),
+      projectRevision: Number(this.state.projectRevision ?? 0),
       runs: this.state.runs.slice(0, 30).map(run => this.summarizeRun(run)),
     }
   }
@@ -270,6 +271,7 @@ export class AutoTesting {
     const resetTracking = !previous?.repo || previous.repo !== normalized.repo || previous.directory !== normalized.directory
       || this.state.pr.repo !== normalized.repo
     this.state.project = normalized
+    this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
     if (resetTracking) {
       this.state.pr = {
         repo: normalized.repo, initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0,
@@ -290,9 +292,8 @@ export class AutoTesting {
     const id = newRunId(mode === 'generate' ? 'gen' : 'ver')
     const repoName = project.repo
     let title
-    if (mode === 'generate') title = `Unit tests · ${repoName}`
-    else if (pr) title = `Unit tests PR #${pr.number} · ${repoName}`
-    else title = `Unit verify · ${repoName}`
+    if (pr) title = `auto-testing · PR #${pr.number} · ${repoName}`
+    else title = `auto-testing · ${repoName} · ${id.slice(-6)}`
     title = title.slice(0, MAX_TITLE)
     const run = {
       id, mode, trigger, type: 'unit', status: 'queued', title,
@@ -406,7 +407,7 @@ export class AutoTesting {
     for (const notify of [...set]) notify()
   }
 
-  waitForRun(runId, { timeoutMs = 300_000, signal } = {}) {
+  waitForRun(runId, { timeoutMs = 600_000, signal } = {}) {
     const initial = this.findRun(runId)
     if (!initial) return Promise.reject(new Error(`No auto-testing run named ${runId}`))
     if (isTerminal(initial)) return Promise.resolve({ run: this.getRun(runId), timedOut: false })

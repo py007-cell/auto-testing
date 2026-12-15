@@ -36,6 +36,7 @@ window.__ModuleLoader__.load({
       'save.saved': '设置已保存。',
       'save.failed': '无法保存设置。',
       'save.dirtyRun': '请先保存设置，再运行测试。',
+      'save.checkingPrs': '正在保存并检查现有 PR…',
       'watcher.title': 'PR 检查',
       'watcher.last': '上次检查 {time}',
       'watcher.never': '尚未检查',
@@ -48,7 +49,8 @@ window.__ModuleLoader__.load({
       'watcher.baseline': '已记录基线。之后的新 PR 和新推送会开始运行。',
       'watcher.new': '已排队 {count} 个新的 PR 检查。',
       'watcher.none': '没有新的 PR 提交。',
-      'watcher.disabled': 'PR 检查已关闭。启用并保存后会检查新提交。',
+      'watcher.disabled': '自动 PR 监听已关闭。可以用「立即检查 PR」手动检查一次；启用并保存后会定时检查。',
+      'watcher.dirty': '请先保存设置，再检查 PR。',
       'run.title': '运行单元测试',
       'run.description': '生成会在新对话中编写并运行单元测试、写入 docs/testing/unit-tests.md 并梳理代码流程。运行现有测试会直接在本地工作树执行已保存的测试命令。',
       'run.focusLabel': '生成测试的关注点（可选）',
@@ -61,15 +63,16 @@ window.__ModuleLoader__.load({
       'run.noProject': '请先在上方保存 GitHub 仓库和本地目录。',
       'run.dirty': '请先保存项目设置。',
       'run.active': '当前运行',
-      'run.queued': '该运行排在当前任务之后。',
       'run.progress': '单元测试运行中',
       'run.queuedCount': '另有 {count} 个排队的运行',
+      'run.chatHint': '也可以直接在对话里对助手说：「给刚新增的功能写并运行单元测试」。',
       'history.title': '最近运行',
       'history.empty': '还没有运行。生成单元测试或检查 PR 来开始。',
       'history.open': '打开对话',
       'history.opening': '正在打开…',
       'history.openFailed': '无法打开对话。',
       'history.sessionNotListed': '新对话尚未出现在会话列表中，请稍后再试。',
+      'history.openFor': '打开对话：{title}',
       'mode.generate': '生成测试',
       'mode.verify': '单元测试验证',
       'trigger.chat': '对话',
@@ -86,6 +89,16 @@ window.__ModuleLoader__.load({
       'run.error': '错误',
       'run.unitDoc': '测试文档',
       'run.command': '命令',
+      'run.details': '详情与日志',
+      'run.focusLine': '关注点：{focus}',
+      'run.stdout': '测试输出',
+      'run.stderr': '错误输出',
+      'run.reportPath': '运行报告',
+      'live.active': 'Auto testing：{title}，状态：{status}。',
+      'live.finished': 'Auto testing：{title} 已结束，状态：{status}。',
+      'api.badResponse': 'Auto testing 返回了无法识别的响应。请刷新页面后重试。',
+      'api.requestFailed': 'Auto testing 请求失败（HTTP {status}）。',
+      dismiss: '关闭提示',
       stateDir: '状态目录',
       capability: '目前只实现了单元测试。组合测试、真实 API e2e、会话快照、浏览器 e2e 和性能基准尚未实现。',
     }
@@ -118,6 +131,7 @@ window.__ModuleLoader__.load({
       'save.saved': 'Settings saved.',
       'save.failed': 'Could not save the settings.',
       'save.dirtyRun': 'Save your settings before running tests.',
+      'save.checkingPrs': 'Saving and checking open PRs…',
       'watcher.title': 'Pull-request watch',
       'watcher.last': 'Last checked {time}',
       'watcher.never': 'Not checked yet',
@@ -130,7 +144,8 @@ window.__ModuleLoader__.load({
       'watcher.baseline': 'Baseline recorded. New PRs and new pushes will run from now on.',
       'watcher.new': 'Queued {count} new PR checks.',
       'watcher.none': 'No new PR heads.',
-      'watcher.disabled': 'PR watch is off. Enable it and save to check new PR heads.',
+      'watcher.disabled': 'Automatic PR watch is off. Use Check PRs now for a one-off check, or enable it and save to check automatically.',
+      'watcher.dirty': 'Save settings before checking PRs.',
       'run.title': 'Run unit tests',
       'run.description': 'Generate writes unit tests, runs them, writes docs/testing/unit-tests.md and maps the code flow in a new conversation. Run existing executes the saved test command in the current local tree.',
       'run.focusLabel': 'Focus for generated tests (optional)',
@@ -143,15 +158,16 @@ window.__ModuleLoader__.load({
       'run.noProject': 'Save a GitHub repository and local directory above to enable unit testing.',
       'run.dirty': 'Save the project settings first.',
       'run.active': 'Active run',
-      'run.queued': 'This run is queued behind the current run.',
       'run.progress': 'Unit-test run',
       'run.queuedCount': '{count} more queued',
+      'run.chatHint': 'You can also ask the assistant in chat: "write and run unit tests for the feature I just added."',
       'history.title': 'Recent runs',
       'history.empty': 'No runs yet. Generate unit tests or check a pull request to start one.',
       'history.open': 'Open conversation',
       'history.opening': 'Opening…',
       'history.openFailed': 'Could not open the conversation.',
       'history.sessionNotListed': 'The new conversation is not in the session list yet. Try again in a moment.',
+      'history.openFor': 'Open conversation: {title}',
       'mode.generate': 'Generated tests',
       'mode.verify': 'Unit verification',
       'trigger.chat': 'Conversation',
@@ -168,6 +184,16 @@ window.__ModuleLoader__.load({
       'run.error': 'Error',
       'run.unitDoc': 'Test document',
       'run.command': 'Command',
+      'run.details': 'Details and logs',
+      'run.focusLine': 'Focus: {focus}',
+      'run.stdout': 'Test output',
+      'run.stderr': 'Error output',
+      'run.reportPath': 'Run report',
+      'live.active': 'Auto testing: {title} is {status}.',
+      'live.finished': 'Auto testing: {title} finished with status {status}.',
+      'api.badResponse': 'Auto testing returned an unexpected response. Reload the page and try again.',
+      'api.requestFailed': 'Auto testing request failed (HTTP {status}).',
+      dismiss: 'Dismiss',
       stateDir: 'State directory',
       capability: 'Unit tests are implemented now. Combination, API e2e, session snapshot, browser e2e and performance suites are not implemented yet.',
     }
@@ -183,6 +209,12 @@ window.__ModuleLoader__.load({
 .at-card h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
 .at-card p { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
 .at-alert { margin: 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
+.at-alerts { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; gap: 8px; padding: 6px 0; background: var(--dsw-alias-bg-base); }
+.at-alert-row { display: flex; align-items: flex-start; gap: 8px; }
+.at-alert-row .at-alert { flex: 1; }
+.at-alert-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 16px; line-height: 20px; cursor: pointer; }
+.at-alert-close:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.at-alert-close:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .at-status { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
 .at-status[data-tone='success'] { color: var(--dsw-alias-state-success-primary); }
 .at-status[data-tone='error'] { color: var(--dsw-alias-state-error-primary); }
@@ -241,11 +273,18 @@ window.__ModuleLoader__.load({
 .at-run-status[data-status='queued'] { color: var(--dsw-alias-state-warn-primary); }
 .at-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
 .at-run-summary { color: var(--dsw-alias-label-secondary) !important; overflow-wrap: anywhere; }
-.at-run-error { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .at-mono { font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; }
 .at-code { padding: 0 4px; border-radius: 4px; background: var(--dsw-alias-bg-module-platform); }
 .at-footnote { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 .at-empty { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.at-details { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.at-details summary { width: max-content; max-width: 100%; cursor: pointer; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.at-details summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 4px; }
+.at-detail-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.at-details-label { margin: 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-tertiary); }
+.at-pre { margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.at-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+[data-platform='darwin'] .at-page { padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px)); }
 @keyframes at-spin { to { transform: rotate(360deg); } }
 @keyframes at-progress { 0% { transform: translateX(-120%); } 100% { transform: translateX(300%); } }
 @media (max-width: 640px) {
@@ -260,6 +299,9 @@ window.__ModuleLoader__.load({
   .at-spinner, .at-progress-bar { animation: none; }
   .at-progress-bar { width: 100%; transform: none; }
   .at-switch-thumb { transition: none; }
+}
+@media (pointer: coarse) {
+  .at-input, .at-textarea { font-size: 16px; }
 }
 `
 
@@ -301,10 +343,19 @@ window.__ModuleLoader__.load({
       }
       const text = await response.text()
       let value
-      try { value = text ? JSON.parse(text) : {} } catch { value = undefined }
+      try { value = text ? JSON.parse(text) : undefined } catch { value = undefined }
+      const jsonType = (response.headers.get('content-type') ?? '').includes('application/json')
       if (!response.ok) {
-        const message = value && typeof value.error === 'string' ? value.error : `Request failed (${response.status})`
-        throw new Error(message)
+        if (value && typeof value.error === 'string') throw new Error(value.error)
+        const error = new Error('request-failed')
+        error.messageKey = 'api.requestFailed'
+        error.status = response.status
+        throw error
+      }
+      if (value === undefined || !jsonType) {
+        const error = new Error('bad-response')
+        error.messageKey = 'api.badResponse'
+        throw error
       }
       return value
     }
@@ -354,6 +405,7 @@ window.__ModuleLoader__.load({
     }
 
     function messageOf(error, t) {
+      if (error && error.messageKey) return t(error.messageKey, { status: error.status ?? '' })
       if (error && error.offline) return t('apiOffline')
       if (error instanceof Error && error.message) return error.message
       return t('loadFailed')
@@ -374,6 +426,7 @@ window.__ModuleLoader__.load({
       const state = usePoll(() => api('state', 'GET'), 2500)
       const [form, setForm] = useState({ repo: '', directory: '', testCommand: '', prWatch: true })
       const initializedRef = useRef(false)
+      const revisionRef = useRef(0)
       const [dirty, setDirty] = useState(false)
       const [busy, setBusy] = useState('')
       const [actionError, setActionError] = useState('')
@@ -382,10 +435,20 @@ window.__ModuleLoader__.load({
       const [opening, setOpening] = useState('')
 
       useEffect(() => {
-        if (!state.data || initializedRef.current) return
-        initializedRef.current = true
-        setForm(formFromState(state.data))
-      }, [state.data])
+        if (!state.data) return
+        const serverRevision = Number(state.data.projectRevision ?? 0)
+        if (!initializedRef.current) {
+          initializedRef.current = true
+          revisionRef.current = serverRevision
+          setForm(formFromState(state.data))
+          return
+        }
+        // A chat configure call or another window may change the saved project while this panel is clean.
+        if (!dirty && serverRevision > revisionRef.current) {
+          revisionRef.current = serverRevision
+          setForm(formFromState(state.data))
+        }
+      }, [state.data, dirty])
 
       const update = patch => {
         setForm(previous => ({ ...previous, ...patch }))
@@ -404,6 +467,7 @@ window.__ModuleLoader__.load({
             repo: form.repo, directory: form.directory, testCommand: form.testCommand,
             prWatch: { enabled: form.prWatch, intervalSeconds: state.data?.project?.prWatch?.intervalSeconds ?? 60 },
           })
+          revisionRef.current = Number(next.projectRevision ?? revisionRef.current)
           setForm(formFromState(next))
           setDirty(false)
           setNotice(t('save.saved'))
@@ -481,6 +545,42 @@ window.__ModuleLoader__.load({
       const checkDisabled = !project || !data?.watcher?.ghFound || !!busy || dirty
       const canRun = !!project && !dirty
 
+      const summaryFor = run => (run && run.mode !== 'verify' ? (run.summary ?? '') : '')
+
+      const detailsFor = run => {
+        if (!run) return null
+        const blocks = []
+        if (run.error) {
+          blocks.push(h('div', { key: 'error', className: 'at-detail-block' },
+            h('p', { className: 'at-details-label' }, t('run.error')),
+            h('pre', { className: 'at-pre' }, run.error)))
+        }
+        if (run.stdoutTail) {
+          blocks.push(h('div', { key: 'stdout', className: 'at-detail-block' },
+            h('p', { className: 'at-details-label' }, t('run.stdout')),
+            h('pre', { className: 'at-pre' }, run.stdoutTail)))
+        }
+        if (run.stderrTail) {
+          blocks.push(h('div', { key: 'stderr', className: 'at-detail-block' },
+            h('p', { className: 'at-details-label' }, t('run.stderr')),
+            h('pre', { className: 'at-pre' }, run.stderrTail)))
+        }
+        if (run.reportPath) {
+          blocks.push(h('div', { key: 'report', className: 'at-run-meta' },
+            h('span', null, t('run.reportPath')),
+            h('code', { className: 'at-mono at-code' }, run.reportPath)))
+        }
+        if (!blocks.length) return null
+        return h('details', { className: 'at-details' }, h('summary', null, t('run.details')), ...blocks)
+      }
+
+      const lastFinished = runs
+        .filter(run => run.finishedAt)
+        .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))[0]
+      const liveText = active
+        ? t('live.active', { title: active.title, status: t(`status.${active.status}`) })
+        : lastFinished ? t('live.finished', { title: lastFinished.title, status: t(`status.${lastFinished.status}`) }) : ''
+
       const header = h('header', { className: 'at-header' },
         h('span', { className: 'at-mark' }, h(Glyph, { size: 22 })),
         h('div', null,
@@ -532,14 +632,16 @@ window.__ModuleLoader__.load({
           }, h('span', { className: 'at-switch-thumb' }))),
         h('div', { className: 'at-actions' },
           h('button', { type: 'submit', className: 'at-button at-primary', disabled: !dirty || !!busy },
-            busy === 'save' ? h(Spin) : null, busy === 'save' ? t('saving') : t('save')),
+            busy === 'save' ? h(Spin) : null,
+            busy === 'save' ? (form.prWatch ? t('save.checkingPrs') : t('saving')) : t('save')),
           dirty ? h('span', { className: 'at-status', role: 'status' }, t('save.dirty')) : null),
         ),
         h('div', { className: 'at-actions', style: { paddingTop: 2 } },
           h('button', {
             type: 'button', className: 'at-button at-outline', disabled: checkDisabled || !data,
             onClick: () => { void checkPrs() },
-          }, busy === 'pr' ? h(Spin) : null, busy === 'pr' ? t('watcher.checkingButton') : t('watcher.check'))),
+          }, busy === 'pr' ? h(Spin) : null, busy === 'pr' ? t('watcher.checkingButton') : t('watcher.check')),
+          dirty ? h('span', { className: 'at-status' }, t('watcher.dirty')) : null),
         !data || !project ? null : h('div', { className: 'at-status', role: 'status', 'aria-live': 'polite', 'data-tone': ghMissing || data.watcher.lastError ? 'error' : 'normal' },
           ghMissing ? t('watcher.ghMissing')
             : !project.prWatch.enabled ? t('watcher.disabled')
@@ -570,6 +672,7 @@ window.__ModuleLoader__.load({
             type: 'button', className: 'at-button at-outline', disabled: !canRun || !!busy,
             onClick: () => { void startRun('verify') },
           }, busy === 'verify' ? h(Spin) : null, busy === 'verify' ? t('run.verifying') : t('run.verify'))),
+        h('p', { className: 'at-footnote' }, t('run.chatHint')),
         !project ? h('p', { className: 'at-status' }, t('run.noProject'))
           : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null,
         active ? h('div', { className: 'at-active' },
@@ -578,15 +681,17 @@ window.__ModuleLoader__.load({
             h('strong', null, t('run.active')),
             h('span', { className: 'at-active-title' }, active.title),
             h('span', { className: 'at-run-status', 'data-status': active.status }, t(`status.${active.status}`))),
-          active.status === 'queued' ? h('p', { className: 'at-status' }, t('run.queued')) : h('div', {
+          active.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: active.focus })) : null,
+          h('div', {
             className: 'at-progress', role: 'progressbar', 'aria-label': t('run.progress'), 'aria-valuetext': t(`status.${active.status}`),
           }, h('div', { className: 'at-progress-bar' })),
           queuedCount > 0 ? h('p', { className: 'at-status' }, t('run.queuedCount', { count: queuedCount })) : null,
-          active.summary ? h('p', { className: 'at-run-summary' }, active.summary) : null,
-          active.error ? h('p', { className: 'at-run-error' }, active.error) : null,
+          summaryFor(active) ? h('p', { className: 'at-run-summary' }, summaryFor(active)) : null,
+          detailsFor(active),
           active.sessionId ? h('div', { className: 'at-actions' },
             h('button', {
               type: 'button', className: 'at-button at-outline', disabled: !!opening,
+              'aria-label': t('history.openFor', { title: active.title }),
               onClick: () => { void openSession(active.sessionId) },
             }, opening === active.sessionId ? h(Spin) : null,
             opening === active.sessionId ? t('history.opening') : t('history.open'))) : null) : null)
@@ -614,17 +719,19 @@ window.__ModuleLoader__.load({
             time ? h('span', null, time) : null,
             run.tests ? h('span', null, t('tests', run.tests)) : null,
             run.trigger === 'pr' && run.pr ? h('span', { className: 'at-mono' }, run.pr.headSha.slice(0, 10)) : null),
-          run.summary ? h('p', { className: 'at-run-summary' }, run.summary) : null,
-          run.error ? h('p', { className: 'at-run-error' }, run.error) : null,
+          run.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: run.focus })) : null,
+          summaryFor(run) ? h('p', { className: 'at-run-summary' }, summaryFor(run)) : null,
           run.command ? h('div', { className: 'at-run-meta' },
             h('span', null, t('run.command')),
             h('code', { className: 'at-mono at-code' }, run.command)) : null,
           run.unitDoc ? h('div', { className: 'at-run-meta' },
             h('span', null, t('run.unitDoc')),
             h('code', { className: 'at-mono at-code' }, run.unitDoc)) : null,
+          detailsFor(run),
           run.sessionId ? h('div', { className: 'at-actions' },
             h('button', {
               type: 'button', className: 'at-button at-ghost at-outline', disabled: !!opening,
+              'aria-label': t('history.openFor', { title: run.title }),
               onClick: () => { void openSession(run.sessionId) },
             }, opening === run.sessionId ? h(Spin) : null,
             opening === run.sessionId ? t('history.opening') : t('history.open'))) : null)
@@ -633,20 +740,31 @@ window.__ModuleLoader__.load({
       const history = h('section', { className: 'at-card', 'aria-labelledby': 'at-history-title' },
         h('h2', { id: 'at-history-title' }, t('history.title')),
         runs.length === 0 ? h('p', { className: 'at-empty' }, t('history.empty'))
-          : h('ul', { className: 'at-runs' }, runs.slice(0, 20).map(historyItem)))
+          : h('ul', { className: 'at-runs' }, runs.map(historyItem)))
 
       const loading = !data && !state.error
         ? h('section', { className: 'at-card' },
           h('p', { className: 'at-empty' }, h(Spin), t('loading')))
         : null
 
+      const alerts = state.error || actionError || notice
+        ? h('div', { className: 'at-alerts' },
+          state.error ? h('p', { className: 'at-alert', role: 'alert' }, messageOf(state.error, t)) : null,
+          actionError ? h('div', { className: 'at-alert-row' },
+            h('p', { className: 'at-alert', role: 'alert' }, actionError),
+            h('button', {
+              type: 'button', className: 'at-alert-close', 'aria-label': t('dismiss'), title: t('dismiss'),
+              onClick: () => setActionError(''),
+            }, '×')) : null,
+          notice ? h('p', { className: 'at-status', role: 'status', 'data-tone': 'success' }, notice) : null)
+        : null
+
       return h('div', { className: 'at-page' },
         h('style', null, CSS),
+        h('p', { className: 'at-sr-only', role: 'status', 'aria-live': 'polite' }, liveText),
         h('div', { className: 'at-column' },
           header,
-          state.error ? h('p', { className: 'at-alert', role: 'alert' }, messageOf(state.error, t)) : null,
-          actionError ? h('p', { className: 'at-alert', role: 'alert' }, actionError) : null,
-          notice ? h('p', { className: 'at-status', role: 'status', 'data-tone': 'success' }, notice) : null,
+          alerts,
           loading,
           data ? settings : null,
           data ? runCard : null,

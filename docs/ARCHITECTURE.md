@@ -68,7 +68,7 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 | `configure` | `saveProject` with repo, directory, optional command and watch switch. |
 | `check_prs` | `checkPrs('tool')`. |
 
-`wait` defaults to true and is bounded by `maxWaitSeconds` (5–600). The tool call itself has an 11-minute timeout, enough for the maximum wait plus overhead. If the wait ends while the run is still in progress, the run continues; later `status` calls can read it.
+`wait` defaults to true; `maxWaitSeconds` defaults to 600 and accepts 5–600. The tool call itself has an 11-minute timeout, enough for the maximum wait plus overhead. If the wait ends while the run is still in progress, the run continues; later `status` calls can read it.
 
 ## Run state
 
@@ -77,12 +77,15 @@ Persisted state in `<stateDir>/state.json`:
 ```text
 {
   version: 1,
+  projectRevision: 2,
   project: { repo, directory, testCommand, prWatch: { enabled, intervalSeconds } },
   pr: { repo, initialized, seen: { "<pr-number>": "<head-sha>" }, lastCheckAt, lastError, lastOpenCount },
   runs: [ ... newest first ... ],
   activeRunId: "<run-id>" | null
 }
 ```
+
+`projectRevision` increases on every project save. The sidebar uses it to pull changes made by another caller (such as the chat `configure` action) into a clean form, without overwriting unsaved local edits.
 
 A run summary contains the mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`), status, repository, trigger PR, conversation ID (generate only), focus, test command, counts, test files, unit doc, code flow, report/result paths and log tails. It never contains a GitHub token.
 
@@ -110,7 +113,7 @@ queued ─▶ running ─┬─▶ passed
 3. `ctx.workspaceRegistry.create(projectDir)` obtains or creates the DSH workspace.
 4. `ctx.sessionController.create` creates a new conversation with `agentPreset: 'standard'` and a deterministic id prefix `auto-testing-`.
 5. `permissionPresets.set(..., 'danger-full-access')` allows unattended file edits and shell execution.
-6. Rename the conversation to the run title.
+6. Rename the conversation to the run title: plugin name, repository and short run id, or a PR number. The run history separately shows the requested focus, so generated runs with the same repository remain distinguishable.
 7. Record the session's current last event sequence and submit the prompt through `ctx.sessionController.prompt`.
 8. A watcher polls for `turn/end` and `agent/error`; the `session/event` listener also schedules finalization immediately when the turn ends.
 9. Finalization reads `runs/<id>/result.json` and validates it:

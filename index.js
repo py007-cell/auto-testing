@@ -114,7 +114,7 @@ function parseToolArgs(input) {
     testCommand: input.testCommand,
     prWatch: input.prWatch,
     wait: input.wait ?? true,
-    maxWaitSeconds: input.maxWaitSeconds ?? 300,
+    maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
 }
 
@@ -150,7 +150,7 @@ function toolDefinition(service) {
       'unit-test command on the current local tree without a new conversation. Use action \'status\' to check a run.',
       'Use action \'configure\' with a GitHub repo and absolute local directory when the user asks to point Auto testing at a project;',
       'use action \'check_prs\' to check pull requests immediately.',
-      'By default a unit/verify call waits up to 300 seconds; pass wait=false to return after queueing.',
+      'By default a unit/verify call waits up to 600 seconds; pass wait=false to return after queueing.',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -164,7 +164,7 @@ function toolDefinition(service) {
         testCommand: { type: 'string', description: 'configure only: optional unit-test command; omit to keep the current command.' },
         prWatch: { type: 'boolean', description: 'configure only: turn pull-request watching on or off; omit to keep the current setting.' },
         wait: { type: 'boolean', description: 'unit/verify: wait for completion (default true).' },
-        maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'unit/verify: maximum wait in seconds (default 300).' },
+        maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'unit/verify: maximum wait in seconds (default 600).' },
       },
       required: ['action'],
     },

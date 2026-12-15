@@ -17,6 +17,7 @@
 | 生成运行与提示词 | 新建会话、权限、重命名、提示词落盘、清理旧 `result.json`、提交失败包装、中止信号、无结果重试 | `src/runner.js` 的 `startGenerate`、`watchGenerate`、`finalizeGenerate`、`scheduleGenerateFinalize`；`src/core.js` 的 `buildGeneratePrompt` | `test/generate.test.mjs`、`test/core.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；递归调用与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs` |
 | HTTP API | `/auto-testing/api` 的同源头校验、项目保存、验证启动、状态/结果读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
+| 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全 | `client.js` | `test/client.test.mjs` |
 | 状态持久化 | 原子写入、同引用保存、损坏备份、临时文件清理 | `src/store.js` | `test/store.test.mjs` |
 | 代码流程文档 | 入口 → 工具/侧边栏/PR → 队列 → 执行器 → 报告/结果的完整链路 | `index.js`、`src/runner.js`、`src/core.js`、`src/gh.js`、`src/git.js`、`src/store.js`、`client.js` | 本文第 2 节与 `docs/ARCHITECTURE.md` |
 
@@ -40,7 +41,7 @@
 - 随后 `persist()` 并通过 `pump()` 启动队列。`pump`：若 `stopped` 直接返回；若已有非终态 `activeRunId` 则等待；否则按 `createdAt` 升序（同一时间戳按写入顺序）选出最老的 `queued` 运行，设置 `activeRunId`、`status = 'running'`、`startedAt`，`persist()` 后异步调用 `execute`，并捕获异常转成 `finishRun(..., status: 'error')`。
 - `execute` 按 `mode` 分派：`generate` → `startGenerate`，其余 → `verifyRun`。
 - `finishRun`：终态运行不重复处理；写入 patch 与 `finishedAt`；清空 `activeRunId`；写 `runs/<id>/report.md`；保存状态；`notifyWaiters` 唤醒 `waitForRun` 的等待者；最后再次 `pump()` 启动下一个运行。
-- `waitForRun`：已终态立即返回；否则登记等待者并设置超时计时器（默认 300 秒），支持 `AbortSignal` 取消等待（不取消运行本身）。
+- `waitForRun`：已终态立即返回；否则登记等待者并设置超时计时器（默认 600 秒），支持 `AbortSignal` 取消等待（不取消运行本身）。
 - `resume`：有活动运行且已终态则清理并 `pump`；`verify` 运行因进程丢失被标记为 `error`；`generate` 运行尝试 `resolveAgent` 重新挂接，失败则标记 `error`。
 
 ### 2.3 生成运行（`unit`）
@@ -116,6 +117,7 @@
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments` | 自动测试会话递归调用拒绝；未知 action/参数、非法 maxWaitSeconds、configure 缺参、未知 runId；空状态 status |
 | `test/api.test.mjs` | `the management API rejects requests without the same-origin signal` | 缺少自定义请求头、非回环 Host、跨源 Origin 均返回 403；同端口的 localhost 拼写被接受 |
 | `test/api.test.mjs` | `the management API saves a project, starts verification and exposes its result` | 通过注册的 HTTP 路由处理器保存项目、启动验证、轮询状态、读取单个运行和 404 |
+| `test/client.test.mjs` | `the client module registers both slots and every static locale key exists in zh and en` | 加载浏览器模块工厂但不渲染；校验插件注入、两个槽位注册和静态文案键完整性 |
 
 ### 3.2 既有用例（保留）
 
@@ -139,7 +141,7 @@
 在 Windows 上，如果 `node` 不在 `PATH`，先执行：
 
 ```powershell
-$env:Path = "C:\Users\017245806\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin;$env:Path"
+$env:Path = "<DSH runtime node bin>;$env:Path"
 ```
 
 测试命令（与 `package.json` 的 `scripts.test` 等价）：
@@ -153,17 +155,17 @@ node --test
 最近一次真实运行（2026-12-15，Node.js v24.22.3，win32，退出码 0）：
 
 ```text
-ℹ tests 48
+ℹ tests 49
 ℹ suites 0
-ℹ pass 48
+ℹ pass 49
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 4243.4066
+ℹ duration_ms 4963.4375
 ```
 
-即：48 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
+即：49 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
 
 ```text
 test/core.test.mjs
@@ -175,6 +177,7 @@ test/generate.test.mjs
 test/pr.test.mjs
 test/plugin.test.mjs
 test/api.test.mjs
+test/client.test.mjs
 ```
 
 共享测试辅助代码在 `test-support/helpers.mjs`（放在 `test/` 外，避免被 `node --test` 当作测试文件执行）。
@@ -184,7 +187,7 @@ test/api.test.mjs
 1. **真实 gh / GitHub / git 未覆盖**：PR 流程用 Node 执行临时 `pr` 脚本模拟 `gh pr list`，并替换 `execute` 避免真的创建 worktree，因此 `listOpenPrs` 的进程级参数/认证、`createPrWorktree` 的 fetch/headSha 校验/Schannel 重试、`removeWorktree` 与 PR worktree 中的真实测试执行都没有单元测试覆盖。
 2. **生成会话的真实 DSH 交互未覆盖**：`startGenerate`/`finalizeGenerate` 使用伪 `ctx.sessionController`、`workspaceRegistry`、`permissionPresets`、`agents`；`session/event` 的 `turn/end`、`tickGenerate` 轮询、`agent/error`、超时取消、`lastAssistantText` 诊断等分支没有端到端验证。DSH 会话行为属于集成/快照测试范围。
 3. **超时杀进程树与输出截断未覆盖**：`runCommand` 的超时、`killTree`（Windows `taskkill /T /F`）、4 MiB 输出截断和 15 秒硬超时没有测试；这些路径涉及真实计时和进程树清理，测试会变慢且依赖环境。
-4. **客户端 UI 未覆盖**：`/auto-testing/api/*` 的同源头校验、项目保存、验证启动和结果读取现由 `test/api.test.mjs` 覆盖（请求/响应是测试内构造的对象）；`client.js` 的轮询、渲染、按钮、目录选择器和会话打开行为仍没有单元测试，也未在已登录的浏览器中做视觉验证。UI 的浏览器级验证属于后续浏览器 e2e 范围。
+4. **客户端 UI 未覆盖**：`/auto-testing/api/*` 的同源头校验、项目保存、验证启动和结果读取现由 `test/api.test.mjs` 覆盖（请求/响应是测试内构造的对象）；`test/client.test.mjs` 只覆盖浏览器模块工厂、槽位注册和静态文案键完整性。实际轮询、渲染、按钮、目录选择器和会话打开行为仍未在已登录的浏览器中做视觉验证；这属于后续浏览器 e2e 范围。
 5. **平台差异**：测试在 win32 上运行；Linux/macOS 的路径分隔、`killTree` 进程组和 gh 查找分支没有在本机验证。`findRuntimePaths`/`withExtraPath` 通过显式 `platform` 参数覆盖了两种 PATH 形式，但真实运行时目录结构可能不同。
 6. **时间相关断言使用 mock.timers**：`finalizeGenerate` 的 750ms 重试只验证了调度逻辑，没有验证真实时间流逝；若未来调整重试延迟或次数，需要同步更新测试。
 7. **未发现生产缺陷**：本次所有用例通过，没有保留失败用例。若后续修改 `src/runner.js` 的队列/校验/计数逻辑导致测试失败，应先判断是生产回归还是测试预期需要更新。

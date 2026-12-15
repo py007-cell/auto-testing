@@ -121,6 +121,7 @@ export function publicProject(project) {
 export function emptyState() {
   return {
     version: 1,
+    projectRevision: 0,
     project: { repo: '', directory: '', testCommand: '', prWatch: { enabled: true, intervalSeconds: DEFAULT_PR_INTERVAL_SECONDS } },
     pr: { repo: '', initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 },
     runs: [],
@@ -388,6 +389,7 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   lines.push('{ "status": "passed", "command": "the exact command you ran", "tests": { "passed": 0, "failed": 0, "total": 0 }, "testFiles": ["test/file.test.mjs"], "unitDoc": "docs/testing/unit-tests.md", "summary": "one short paragraph", "codeFlow": ["entry -> ..."] }')
   lines.push('```')
   lines.push('`status` is "passed" only when the unit test command exited successfully with at least one test and no failed tests. Use "failed" when tests fail, and include `"error"` with the reason when the run is blocked by a production bug, missing tool, or other blocker. The path in `unitDoc` must stay inside the project. `command` must be the real command, not a placeholder.')
+  lines.push('Write `summary` in the same language as the test document (and the final reply). Keep test file paths and the command literal.')
   lines.push('')
   lines.push('## Rules')
   lines.push('- Only add or change tests, test support, and test documentation. Do not change production code merely to make a test pass. If you find a production bug, keep the failing test, report it in the result and test document, and set status to "failed".')
@@ -404,6 +406,6 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
   lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
   lines.push('')
-  lines.push('When you are done, reply with a short summary naming the test files, the test command and result, and the test document path. Do not present assumptions as verified facts.')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the test files, the test command and result, and the test document path. Do not present assumptions as verified facts.')
   return lines.join('\n')
 }

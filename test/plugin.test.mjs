@@ -107,7 +107,7 @@ test('the tool refuses recursive calls and rejects invalid arguments', async () 
     await assert.rejects(tool.execute({ action: 'verify', unknown: true }), /Unknown auto_testing argument/i)
     await assert.rejects(tool.execute({ action: 'unit', maxWaitSeconds: 1 }), /maxWaitSeconds/)
     await assert.rejects(tool.execute({ action: 'status', runId: 'missing-run' }), /No auto-testing run named missing-run/i)
-    await assert.rejects(tool.execute({ action: 'configure', repo: 'owner/name' }), /configure needs both repo and directory/i)
+    await assert.rejects(tool.execute({ action: 'configure', repo: 'owner/name' }), /configure needs a directory or projectId/i)
     assert.equal(parseToolArgs({ action: 'unit' }).wait, false)
     assert.equal(parseToolArgs({ action: 'unit', wait: true }).wait, true)
     assert.equal(parseToolArgs({ action: 'verify' }).wait, true)
@@ -118,6 +118,39 @@ test('the tool refuses recursive calls and rejects invalid arguments', async () 
     assert.equal(status.project, null)
     assert.deepEqual(status.runs, [])
     assert.equal(status.watcher.enabled, false)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})
+
+test('the tool configures and verifies a local project without a GitHub repository', async () => {
+  const root = tempDirectory('auto-testing-plugin-local-')
+  const projectDir = join(root, 'local-project')
+  mkdirSync(projectDir, { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const tool = host.tools.get('auto_testing')
+    const command = nodeCommand("console.log('# tests 1'); console.log('# pass 1'); console.log('# fail 0')", 0)
+    const configured = await tool.execute({
+      action: 'configure',
+      directory: projectDir,
+      testCommand: command,
+    }, {})
+    assert.equal(configured.action, 'configure')
+    assert.equal(configured.project.repo, '')
+    assert.equal(configured.project.local, true)
+    assert.equal(configured.project.prWatch.enabled, false)
+    assert.equal(configured.projects.length, 1)
+    assert.equal(configured.selectedProjectId, configured.project.id)
+
+    const verified = await tool.execute({ action: 'verify', wait: true, maxWaitSeconds: 10 }, {})
+    assert.equal(verified.status, 'passed')
+    assert.equal(verified.repository, '')
+    assert.equal(verified.local, true)
+    assert.equal(verified.projectId, configured.project.id)
+    assert.deepEqual(verified.tests, { passed: 1, failed: 0, total: 1 })
   } finally {
     host.dispose()
     removeDirectory(root)

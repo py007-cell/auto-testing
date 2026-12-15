@@ -13,12 +13,14 @@
 | 运行队列 | 串行执行、先入先出、`activeRunId`/状态转换、等待与取消、历史裁剪、重启恢复 | `src/runner.js` 的 `createRun`、`pruneRuns`、`queueGenerate`、`queueVerify`、`pump`、`finishRun`、`waitForRun`、`resume` | `test/queue.test.mjs`、`test/runner.test.mjs` |
 | `result.json` 校验 | 字段/计数一致性、通过必须有测试、失败必须有失败测试或错误、`unitDoc` 必须存在且在项目内、`testFiles` 解析 | `src/core.js` 的 `validateTestResult`、`resolveInside`；`src/runner.js` 的 `finalizeGenerate` | `test/core.test.mjs`、`test/generate.test.mjs` |
 | 直接验证计数 | 子进程真实执行、退出码与解析计数共同决定状态、零测试、无摘要、stderr 计数、命令识别与配置优先级、无命令报错 | `src/runner.js` 的 `verifyRun`、`runCommand`；`src/core.js` 的 `detectTestCommand`、`parseTestCounts` | `test/verify.test.mjs`、`test/runner.test.mjs`、`test/core.test.mjs` |
-| PR 去重 | 首次基线、按 `(number, headSha)` 去重、关闭/重开后重跑、PR 检查单飞、失败保留基线、配置变更重置/保留跟踪、PR 运行入队 | `src/core.js` 的 `stepPrTracking`；`src/runner.js` 的 `checkPrs`、`runPrCheck`、`saveProject`、`createRun`；`src/gh.js` 的 `normalizePr`、`listOpenPrs` | `test/pr.test.mjs`、`test/core.test.mjs` |
+| PR 去重 | 首次基线、按 `(number, headSha)` 去重、关闭/重开后重跑、按项目单飞、失败保留基线、仓库/目录变更重置跟踪、PR 运行入队 | `src/core.js` 的 `stepPrTracking`；`src/runner.js` 的 `checkPrs`、`checkDuePrs`、`runPrCheck`、`saveProject`、`createRun`；`src/gh.js` 的 `normalizePr`、`listOpenPrs` | `test/pr.test.mjs`、`test/core.test.mjs` |
 | 生成运行与提示词 | 新建会话、权限、重命名、提示词落盘、清理旧 `result.json`、提交失败包装、中止信号、无结果重试、覆盖率指令 | `src/runner.js` 的 `startGenerate`、`watchGenerate`、`finalizeGenerate`、`scheduleGenerateFinalize`；`src/core.js` 的 `buildGeneratePrompt` | `test/generate.test.mjs`、`test/core.test.mjs` |
-| 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；递归调用与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs` |
-| HTTP API | `/auto-testing/api` 的同源头校验、项目保存、验证启动、状态/结果读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
-| 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全 | `client.js` | `test/client.test.mjs` |
-| 状态持久化 | 原子写入、同引用保存、损坏备份、临时文件清理 | `src/store.js` | `test/store.test.mjs` |
+| 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；本地项目无需仓库；递归调用与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs` |
+| 本地项目与多项目 | 仓库可选、项目记录独立、从对话 `cwd`/显式目录自动登记并选中、项目切换、旧版单项目状态迁移、按项目运行记录 | `src/core.js` 的 `migrateState`、`directoriesEqual`、`directoryContains`、`looksLikeProjectDirectory`；`src/runner.js` 的 `saveProject`、`selectProject`、`resolveProjectTarget`、`createRun`、`getState`；`src/store.js` | `test/project.test.mjs`、`test/store.test.mjs`、`test/plugin.test.mjs` |
+| 测试资产与日志 | 运行带 `projectId`；按项目聚合测试文件/测试文档/报告；资产读取只允许登记路径，限制 512 KiB；本地与 GitHub 项目共用 | `src/runner.js` 的 `summarizeRun`、`getRunAsset`、`getState`；`index.js` 的资产路由；`client.js` 的项目选择与资产查看 | `test/project.test.mjs`、`test/api.test.mjs`、`test/client.test.mjs` |
+| HTTP API | `/auto-testing/api` 的同源头校验、项目保存、项目选择、验证启动、状态/结果读取、测试资产读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
+| 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全、宿主主题 token 兜底 | `client.js` | `test/client.test.mjs` |
+| 状态持久化 | 原子写入、同引用保存、损坏备份、临时文件清理、v1→v2 项目迁移 | `src/store.js`、`src/core.js` 的 `migrateState` | `test/store.test.mjs` |
 | 代码流程文档 | 入口 → 工具/侧边栏/PR → 队列 → 执行器 → 报告/结果的完整链路 | `index.js`、`src/runner.js`、`src/core.js`、`src/gh.js`、`src/git.js`、`src/store.js`、`client.js` | 本文第 2 节与 `docs/ARCHITECTURE.md` |
 
 不纳入本次单元测试：组合测试、真实 API e2e、会话快照、浏览器 e2e、性能基准；也不启动真实 DSH、真实 GitHub CLI 或网络服务。
@@ -31,14 +33,14 @@
 2. `new StateStore(config.stateDir)` 加载 `state.json`；损坏文件会被复制为 `state.json.corrupt-<timestamp>.json` 并从 `emptyState()` 开始。
 3. `new AutoTesting({ ctx, store, config, logger })` 创建服务；构造函数解析 `gh` 路径并创建用于中止会话提交的 `this.lifetime = new AbortController()`。
 4. `apply` 通过 `ctx.effect` 注册销毁回调、通过 `ctx.tools.register(toolDefinition(service))` 注册 `auto_testing` 工具、通过 `ctx.webServer.register({ kind: 'prefix', path: '/auto-testing', ... })` 注册同源管理 API。
-5. `await service.start()`：监听 `session/event`（`turn/end`）和 `agent/error`，调用 `resume()` 恢复或清理上次活动运行，`ensurePrTimer()` 启动 PR 轮询，并在启用 PR 监听时安排一次启动检查。
+5. `await service.start()`：监听 `session/event`（`turn/end`）和 `agent/error`，调用 `resume()` 恢复或清理上次活动运行，`ensurePrTimer()` 为所有开启监听的 GitHub 项目安排定时检查，并为每个 watched project 安排一次启动检查。
 
 ### 2.2 运行入队与串行队列
 
-- 工具 `unit`/`verify` → `toolDefinition.execute`（`index.js`）解析参数并检查递归调用；`unit` 调用 `service.queueGenerate`，`verify` 调用 `service.queueVerify`。
+- 工具 `unit`/`verify` → `toolDefinition.execute`（`index.js`）解析参数并检查递归调用；先通过 `service.resolveProjectTarget` 确定项目：显式 `projectId` → 显式 `directory` → 包含当前 session `header.cwd` 的项目 → 对有项目标记的 `cwd` 自动登记 → 仅当选中项目位于 `cwd` 内时回退选中项目 → 与已登记项目无关的 `cwd` 要求显式目录/`projectId`。随后 `unit` 调用 `service.queueGenerate`，`verify` 调用 `service.queueVerify`。
 - 参数解析中 `unit` 默认 `wait=false`（创建后台运行后立即返回，主对话可继续），`verify` 默认 `wait=true`；显式 `wait` 覆盖默认。显式等待的 `maxWaitSeconds` 默认 600。
 - 侧边栏 HTTP `POST /auto-testing/api/run` 同样调用 `queueGenerate`/`queueVerify`。
-- `queueGenerate`/`queueVerify` → `createRun`：确认 `hasProject()`，用 `publicProject` 快照项目设置，用 `newRunId` 生成 ID，构造 `queued` 运行记录（`mode`、`trigger`、`pr`、`focus` 等），`state.runs.unshift(run)` 后 `pruneRuns`。
+- `queueGenerate`/`queueVerify` → `createRun`：按 `projectId` 找到项目，用 `publicProject` 快照项目设置，用 `newRunId` 生成 ID，构造带 `projectId` 的 `queued` 运行记录（`mode`、`trigger`、`pr`、`focus` 等），`state.runs.unshift(run)` 后 `pruneRuns`。
 - 随后 `persist()` 并通过 `pump()` 启动队列。`pump`：若 `stopped` 直接返回；若已有非终态 `activeRunId` 则等待；否则按 `createdAt` 升序（同一时间戳按写入顺序）选出最老的 `queued` 运行，设置 `activeRunId`、`status = 'running'`、`startedAt`，`persist()` 后异步调用 `execute`，并捕获异常转成 `finishRun(..., status: 'error')`。
 - `execute` 按 `mode` 分派：`generate` → `startGenerate`，其余 → `verifyRun`。
 - `finishRun`：终态运行不重复处理；写入 patch 与 `finishedAt`；清空 `activeRunId`；写 `runs/<id>/report.md`；保存状态；`notifyWaiters` 唤醒 `waitForRun` 的等待者；最后再次 `pump()` 启动下一个运行。
@@ -68,18 +70,20 @@
 
 ### 2.5 PR 轮询与去重
 
-- `ensurePrTimer` 在项目存在且 `prWatch.enabled` 时每 `intervalSeconds` 秒调用 `checkPrs('timer')`。
-- `checkPrs` 单飞：已有 `checkInFlight` 时返回同一个 Promise；否则启动 `runPrCheck` 并在结束时清空。
-- `runPrCheck`：无项目返回跳过；无 `ghPath` 记录 `lastError`；`listOpenPrs(ghPath, repo)`（`src/gh.js` 执行 `gh pr list --state open --json ...` 并用 `normalizePr` 规范化）失败时保留上次成功基线，只更新 `lastError`/`lastCheckAt`。
-- 成功时调用 `stepPrTracking(state.pr, prs)`：首次成功检查只建立基线与 `seen`；之后 `seen[number] !== headSha`（新 PR、head 变更、重开）才产生 `newPrs`；当前列表之外的 PR 从 `seen` 移除，因此关闭后重开会再次触发。
-- 对每个 `newPrs` 调用 `createRun({ mode: 'verify', trigger: 'pr', pr })`，合并跟踪状态后统一 `persist()`，有新运行时 `pump()` 入队（活动运行仍会被串行等待）。
-- `saveProject` 在 `checkInFlight` 结束后切换项目设置；只有仓库、目录或 `state.pr.repo` 变化时才重置跟踪，仅改命令/开关保留 `seen`。
+- `ensurePrTimer` 为所有 `repo && prWatch.enabled` 的项目设置一个按最短间隔触发的定时器；每次触发 `checkDuePrs` 只检查已到各自间隔的项目。本地项目（`repo` 为空）不会进入该集合。
+- `checkPrs(trigger, projectId)` 按项目单飞：`prChecks` 中已有该项目 Promise 时返回同一个；结束时删除。无项目返回跳过，本地项目返回跳过并说明没有 PR。
+- `runPrCheck(project, trigger)`：项目的 `pr` 记录缺失 `ghPath` 时写 `lastError`；`listOpenPrs(ghPath, project.repo)` 失败时保留上次成功基线，只更新 `lastError`/`lastCheckAt`。
+- 成功时调用 `stepPrTracking(project.pr, prs)`：首次成功检查只建立基线与 `seen`；之后 `seen[number] !== headSha`（新 PR、head 变更、重开）才产生 `newPrs`；当前列表之外的 PR 从 `seen` 移除，因此关闭后重开会再次触发。
+- 对每个 `newPrs` 调用 `createRun({ mode: 'verify', trigger: 'pr', pr, projectId })`，写回该项目的 `pr` 后统一 `persist()`，有新运行时 `pump()` 入队（活动运行仍会被串行等待）。
+- `saveProject` 先等待进行中的 PR 检查；同一项目只有仓库或目录变化时才重置其 `pr` 跟踪，仅改命令/开关保留 `seen`。创建新项目或从对话登记本地项目不影响其他项目的跟踪。
 
 ### 2.6 状态、报告与侧边栏
 
-- `StateStore.save` 通过兄弟临时文件 + `renameSync` 原子替换，`sanitizeState` 规范化读取结果并限制历史记录条数。
-- `finishRun` 生成的 `report.md` 包含状态、模式、触发器、仓库/目录、PR、会话、命令、计数、耗时、退出码、摘要/错误、代码流程、测试文件、测试文档与日志尾巴。
-- `client.js` 以相对路径轮询 `GET /auto-testing/api/state` 并展示/操作上述状态；这部分没有单元测试（UI 由浏览器 e2e 覆盖，超出本次范围）。
+- `StateStore.save` 通过兄弟临时文件 + `renameSync` 原子替换；`sanitizeState` 调用 `migrateState` 将 v1 单项目状态迁移成 v2 多项目状态；运行对象原地更新 `projectId` 以保持队列/测试中的引用。
+- `getState()` 返回 `projects`、`selectedProjectId`、带 `watcher` 的选中项目（并保留兼容的 `project`/`watcher` 别名）；`createRun` 生成的运行带 `projectId` 与项目快照。
+- `getRunAsset(runId, path)` 只接受该运行记录过的 `testFiles`（必须解析到项目内）、`unitDocPath`、`reportPath`、`resultPath`、`stdoutLogPath`、`stderrLogPath`，读取为 UTF-8 文本并限制 512 KiB；API 路由 `GET /auto-testing/api/runs/:id/asset?path=...` 负责返回。
+- `finishRun` 生成的 `report.md` 包含状态、模式、触发器、项目、仓库/目录、PR、会话、命令、计数、耗时、退出码、摘要/错误、代码流程、测试文件、测试文档与日志尾巴。
+- `client.js` 以相对路径轮询 `GET /auto-testing/api/state`，支持项目选择/新建、本地项目设置、按项目筛选运行、测试资产卡片和文件内容查看；渲染与视觉布局仍没有单元测试（属于浏览器 e2e 范围）。
 
 ## 3. 测试用例与边界
 
@@ -110,31 +114,41 @@
 | `test/generate.test.mjs` | `startGenerate wraps a prompt submission failure` | prompt 拒绝时错误被包装、不注册 watch |
 | `test/pr.test.mjs` | `PR checks baseline once, queue new or changed heads, and retrigger reopened PRs` | 假 `gh`（`node pr list ...`）驱动完整 `checkPrs`：首次基线不排队、不变不排队、head 变化/新 PR 入队、PR 运行字段与标题、运行中仍去重、关闭/重开后再次触发（含 draft） |
 | `test/pr.test.mjs` | `a failed PR check keeps the last successful head baseline and recovers` | gh 输出非法 JSON / 进程失败的 `lastError`；`seen` 与 `initialized` 保留；恢复后按变化触发 |
-| `test/pr.test.mjs` | `saving project settings resets PR tracking only for a new repository or directory` | 仅改命令保留 `seen`/`lastCheckAt`；改目录或仓库重置 `initialized`/`seen`/`lastCheckAt` |
-| `test/pr.test.mjs` | `checkPrs is single-flight and records a missing GitHub CLI` | 并发 `checkPrs` 返回同一个 Promise；无 gh 时记录 lastError 且 `checkInFlight` 复位 |
+| `test/pr.test.mjs` | `saving project settings preserves PR tracking for the same project and resets it when repository or directory changes` | 同一项目仅改命令保留 `seen`/`lastCheckAt`；改目录或仓库重置该项目的 `initialized`/`seen`/`lastCheckAt`；另建项目拥有独立跟踪，不覆盖第一个项目 |
+| `test/pr.test.mjs` | `checkPrs is single-flight and records a missing GitHub CLI` | 同一项目并发 `checkPrs` 返回同一个 Promise；无 gh 时记录 lastError 且该项目的 `prChecks` 条目清理 |
 | `test/pr.test.mjs` | `checkPrs skips before a project is configured` | 未配置项目时返回 skipped 且不写 lastCheckAt |
 | `test/pr.test.mjs` | `normalizePr maps GitHub CLI rows and rejects rows without a head commit` | `headRefOid`→`headSha`、默认标题/URL/author/draft、数字字符串、缺失 number/head 的拒绝 |
 | `test/plugin.test.mjs` | `apply registers the auto_testing tool and the run lifecycle works through it` | `apply` 注册工具与 `/auto-testing` 路由；通过工具 `configure` → `verify` → `status` 驱动真实队列与子进程 |
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments` | 自动测试会话递归调用拒绝；未知 action/参数、非法 maxWaitSeconds、configure 缺参、未知 runId；`unit` 默认后台/`verify` 默认等待；空状态 status |
+| `test/plugin.test.mjs` | `the tool configures and verifies a local project without a GitHub repository` | 仅用 directory/testCommand 创建本地项目：repo 为空、local=true、PR 关闭；随后 verify 使用该项目运行并返回本地项目字段 |
 | `test/api.test.mjs` | `the management API rejects requests without the same-origin signal` | 缺少自定义请求头、非回环 Host、跨源 Origin 均返回 403；同端口的 localhost 拼写被接受 |
 | `test/api.test.mjs` | `the management API saves a project, starts verification and exposes its result` | 通过注册的 HTTP 路由处理器保存项目、启动验证、轮询状态、读取单个运行和 404 |
+| `test/api.test.mjs` | `the management API registers local projects, switches projects and serves run assets` | 无 repo 保存本地项目、创建第二个项目并切换选择；verify 返回 projectId；资产接口读取报告与 stdout、拒绝未登记路径、缺 path 返回 400 |
+| `test/project.test.mjs` | `resolveProjectTarget registers local projects from the conversation workspace and rejects unrelated workspaces` | 基于 session cwd 找到已登记项目；工作区包含选中项目时回退该选中项目；有项目标记的新目录自动登记为本地项目；子目录归属当前项目；无关工作区报错而不是静默选错项目 |
+| `test/project.test.mjs` | `a new local project can be registered explicitly without a GitHub repository` | 显式目录自动建项目；repo 为空、local=true、PR 关闭；本地项目 PR 检查返回 skipped |
+| `test/project.test.mjs` | `the unit tool targets the current conversation workspace and opens a new conversation for a local project` | 伪服务验证 `unit` 将 `exec.agent.session.header.cwd` 传给项目解析，并用解析出的 `projectId` 调用 `queueGenerate` 启动新对话 |
+| `test/project.test.mjs` | `runs and recorded test assets stay grouped by project` | 两个项目的运行按 projectId 区分；`getState` 返回各项目 runCount/项目名/目录；`getRunAsset` 只读该项目运行登记过的测试文件和文档，拒绝其他项目文件与未登记文件 |
+| `test/project.test.mjs` | `getState returns every retained run so per-project assets are not hidden by a global page` | 33 个保留运行全部出现在 `getState().runs`，不会像旧实现那样被全局 30 条截断导致项目资产不可见 |
 | `test/client.test.mjs` | `the client module registers both slots and every static locale key exists in zh and en` | 加载浏览器模块工厂但不渲染；校验插件注入、两个槽位注册和静态文案键完整性 |
+| `test/client.test.mjs` | `client CSS only references host theme tokens or provides a fallback` | 对照当前宿主提供的主题 token 集合；未列入集合的 alias 必须带 fallback |
 
 ### 3.2 既有用例（保留）
 
 | 测试文件 | 用例 | 覆盖行为 |
 |---|---|---|
 | `test/core.test.mjs` | `parseRepo accepts the supported GitHub spellings` / `parseRepo rejects links that are not one GitHub repository` | 仓库链接解析与非法仓库拒绝 |
-| `test/core.test.mjs` | `normalizeProject validates and normalizes sidebar settings` | 项目设置规范化、绝对路径/存在性/interval/命令字符校验 |
+| `test/core.test.mjs` | `normalizeProject validates and normalizes sidebar settings` | 项目设置规范化、绝对路径/存在性/interval/命令字符校验；repo 可省略、本地项目的 PR 开关强制关闭、publicProject 的 local 标记 |
+| `test/core.test.mjs` | `local project helpers identify project folders and derive portable names` | 项目标记检测、目录名派生、父子目录判断 |
 | `test/core.test.mjs` | `detectTestCommand prefers unit scripts and understands common projects` | package.json 脚本优先级、Vitest、pytest 与无命令 |
 | `test/core.test.mjs` | `validateTestResult enforces honest result shapes` | 基本结果形状、计数一致性、通过/失败约束 |
 | `test/core.test.mjs` | `parseTestCounts reads Node, Jest, Vitest, pytest and Mocha output` | 五类 runner 摘要解析与未知输出 |
 | `test/core.test.mjs` | `stepPrTracking baselines, triggers head changes, and forgets closed PRs` | 基线、head 变更、关闭后遗忘与重开触发 |
 | `test/core.test.mjs` | `resolveInside rejects path escape` | 文档/文件路径越界拒绝 |
 | `test/core.test.mjs` | `buildGeneratePrompt includes deliverables, guardrails and runtime paths` | 提示词约束、交付物、运行时路径、覆盖率要求 |
+| `test/core.test.mjs` | `buildGeneratePrompt marks a local project without a GitHub repository` | 本地项目提示词包含 Project 名与 Repository: none，并明确不要访问 GitHub |
 | `test/core.test.mjs` | `findRuntimePaths finds bundled runtimes and withExtraPath prepends them` | 运行时发现与 PATH 前置（含 Windows Path 大小写） |
 | `test/core.test.mjs` | `runtime files exist in the current checkout` | 检查仓库源文件存在 |
-| `test/store.test.mjs` | 3 个用例 | 状态同引用保存/重载、损坏备份、原子写入无临时文件 |
+| `test/store.test.mjs` | 4 个用例 | 状态同引用保存/重载、损坏备份、原子写入无临时文件、v1 单项目状态迁移为按目录分组的多个项目并回填 run.projectId |
 | `test/runner.test.mjs` | 3 个用例 | 真实子进程通过/失败结果、日志/报告/result.json、无项目拒绝 |
 
 ## 4. 运行命令与最近结果
@@ -156,17 +170,17 @@ node --test
 最近一次真实运行（2026-12-15，Node.js v24.22.3，win32，退出码 0）：
 
 ```text
-ℹ tests 49
+ℹ tests 60
 ℹ suites 0
-ℹ pass 49
+ℹ pass 60
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 1481.1179
+ℹ duration_ms 2407.3303
 ```
 
-即：49 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
+即：60 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
 
 ```text
 test/core.test.mjs
@@ -178,17 +192,22 @@ test/generate.test.mjs
 test/pr.test.mjs
 test/plugin.test.mjs
 test/api.test.mjs
+test/project.test.mjs
 test/client.test.mjs
 ```
 
 共享测试辅助代码在 `test-support/helpers.mjs`（放在 `test/` 外，避免被 `node --test` 当作测试文件执行）。
+
+### 手工集成验证（不属于上面的 Node 单元测试）
+
+另用真实 DSH 会话验证了“对话里触发本地项目”：在没有 GitHub 仓库的本地目录 `local-agent-demo` 调用 `auto_testing({ action: "unit", directory: ... })`。插件自动登记并选中了该本地项目，打开新对话 `auto-testing-gen-mxoedb64-fe4e38`，生成 146 项 pytest 测试（全部通过）和 99% 覆盖率；侧边栏状态中该项目独立拥有测试文件、测试文档和运行报告，运行 `gen-mxoedb64-fe4e38` 的 `projectId` 指向该本地项目。之后再从当前对话用同名的 `auto_testing({ action: "verify" })`（不传 `directory`）运行 `ver-mxoex6od-2458a9`，插件根据当前工作区包含侧边栏选中项目的关系解析到该本地项目，146/146 通过。项目的 `.venv` 与生成物不在仓库内。
 
 ## 5. Gaps 与风险
 
 1. **真实 gh / GitHub / git 未覆盖**：PR 流程用 Node 执行临时 `pr` 脚本模拟 `gh pr list`，并替换 `execute` 避免真的创建 worktree，因此 `listOpenPrs` 的进程级参数/认证、`createPrWorktree` 的 fetch/headSha 校验/Schannel 重试、`removeWorktree` 与 PR worktree 中的真实测试执行都没有单元测试覆盖。
 2. **生成会话的真实 DSH 交互未覆盖**：`startGenerate`/`finalizeGenerate` 使用伪 `ctx.sessionController`、`workspaceRegistry`、`permissionPresets`、`agents`；`session/event` 的 `turn/end`、`tickGenerate` 轮询、`agent/error`、超时取消、`lastAssistantText` 诊断等分支没有端到端验证。DSH 会话行为属于集成/快照测试范围。
 3. **超时杀进程树与输出截断未覆盖**：`runCommand` 的超时、`killTree`（Windows `taskkill /T /F`）、4 MiB 输出截断和 15 秒硬超时没有测试；这些路径涉及真实计时和进程树清理，测试会变慢且依赖环境。
-4. **客户端 UI 未覆盖**：`/auto-testing/api/*` 的同源头校验、项目保存、验证启动和结果读取现由 `test/api.test.mjs` 覆盖（请求/响应是测试内构造的对象）；`test/client.test.mjs` 只覆盖浏览器模块工厂、槽位注册和静态文案键完整性。实际轮询、渲染、按钮、目录选择器和会话打开行为仍未在已登录的浏览器中做视觉验证；这属于后续浏览器 e2e 范围。
+4. **客户端 UI 未覆盖**：`/auto-testing/api/*` 的同源头校验、项目保存/选择、验证启动、结果和资产读取现由 `test/api.test.mjs` 覆盖（请求/响应是测试内构造的对象）；`test/client.test.mjs` 只覆盖浏览器模块工厂、槽位注册、静态文案键完整性和 CSS 主题 token fallback 的静态规则。实际轮询、渲染、按钮、项目切换、资产查看、目录选择器和会话打开行为仍未在已登录的浏览器中做视觉验证；这属于后续浏览器 e2e 范围。
 5. **平台差异**：测试在 win32 上运行；Linux/macOS 的路径分隔、`killTree` 进程组和 gh 查找分支没有在本机验证。`findRuntimePaths`/`withExtraPath` 通过显式 `platform` 参数覆盖了两种 PATH 形式，但真实运行时目录结构可能不同。
 6. **时间相关断言使用 mock.timers**：`finalizeGenerate` 的 750ms 重试只验证了调度逻辑，没有验证真实时间流逝；若未来调整重试延迟或次数，需要同步更新测试。
 7. **未发现生产缺陷**：本次所有用例通过，没有保留失败用例。若后续修改 `src/runner.js` 的队列/校验/计数逻辑导致测试失败，应先判断是生产回归还是测试预期需要更新。

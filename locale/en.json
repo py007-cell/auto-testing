@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Auto testing",
-    "description": "Adds an Auto testing sidebar for a GitHub repository and local checkout. Generate starts a new conversation that writes and runs unit tests, documents the code flow, and reports the result. PR watch runs the configured unit-test command on every new pull-request head. Combination, API e2e, session snapshot, browser e2e, and performance suites are not implemented yet."
+    "description": "Adds an Auto testing sidebar for local projects and GitHub projects, with per-project settings, runs, test assets and logs. Asking for tests in a conversation can register a local directory and open a test-generation conversation that writes and runs unit tests and documents the code flow. PR watch runs the configured unit-test command on every new pull-request head for GitHub projects. Combination, API e2e, session snapshot, browser e2e, and performance suites are not implemented yet."
   }
 }

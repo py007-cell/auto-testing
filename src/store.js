@@ -2,7 +2,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { emptyState, RUN_LIMIT } from './core.js'
+import { emptyState, migrateState, RUN_LIMIT } from './core.js'
 
 /** Read JSON, returning the fallback only when the file does not exist. */
 export function readJsonFile(file, fallback) {
@@ -35,13 +35,7 @@ function sanitizeRunList(runs, activeRunId) {
 
 /** Coerce a loaded state document into the shape this version expects. */
 export function sanitizeState(value) {
-  const base = emptyState()
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return base
-  const docs = { ...base, ...value }
-  if (!docs.project || typeof docs.project !== 'object') docs.project = base.project
-  docs.project.prWatch = { ...base.project.prWatch, ...(docs.project.prWatch && typeof docs.project.prWatch === 'object' ? docs.project.prWatch : {}) }
-  if (!docs.pr || typeof docs.pr !== 'object') docs.pr = base.pr
-  docs.pr.seen = docs.pr.seen && typeof docs.pr.seen === 'object' && !Array.isArray(docs.pr.seen) ? docs.pr.seen : {}
+  const docs = migrateState(value)
   docs.runs = sanitizeRunList(docs.runs, docs.activeRunId)
   if (typeof docs.activeRunId !== 'string') docs.activeRunId = null
   return docs

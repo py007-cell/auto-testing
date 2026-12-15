@@ -84,19 +84,20 @@ async function readBody(req, maxBytes = 256 * 1024) {
 function apiError(res, error) {
   if (error instanceof RouteError) { json(res, error.status, { error: error.message }); return }
   const message = error instanceof Error ? error.message : String(error)
-  const status = /must|required|Enter|Invalid|invalid|not found|no longer|does not exist|outside|Only github|Use the repository|the local directory/i.test(message) ? 400 : 500
+  const status = /must|required|Enter|Invalid|invalid|not found|no longer|does not exist|outside|Only github|Use the repository|the local directory|not a test asset|Local projects|No auto-testing project/i.test(message) ? 400 : 500
   json(res, status, { error: message })
 }
 
 export function parseToolArgs(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('auto_testing arguments must be an object')
-  const allowed = new Set(['action', 'focus', 'runId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand', 'prWatch'])
+  const allowed = new Set(['action', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand', 'prWatch'])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
   if (!['unit', 'verify', 'status', 'configure', 'check_prs'].includes(input.action)) {
     throw new Error('action must be one of: unit, verify, status, configure, check_prs')
   }
   if (input.focus !== undefined && (typeof input.focus !== 'string' || input.focus.length > 2000)) throw new Error('focus must be a string of at most 2000 characters')
   if (input.runId !== undefined && (typeof input.runId !== 'string' || input.runId.length > 160)) throw new Error('runId must be a string of at most 160 characters')
+  if (input.projectId !== undefined && (typeof input.projectId !== 'string' || input.projectId.length > 160)) throw new Error('projectId must be a string of at most 160 characters')
   if (input.repo !== undefined && (typeof input.repo !== 'string' || input.repo.length > 500)) throw new Error('repo must be a string of at most 500 characters')
   if (input.directory !== undefined && (typeof input.directory !== 'string' || input.directory.length > 2000)) throw new Error('directory must be a string of at most 2000 characters')
   if (input.testCommand !== undefined && (typeof input.testCommand !== 'string' || input.testCommand.length > 4000)) throw new Error('testCommand must be a string of at most 4000 characters')
@@ -109,12 +110,34 @@ export function parseToolArgs(input) {
     action: input.action,
     focus: input.focus?.trim() ?? '',
     runId: input.runId?.trim() ?? '',
-    repo: input.repo?.trim() ?? '',
-    directory: input.directory?.trim() ?? '',
+    projectId: input.projectId?.trim() ?? '',
+    repo: input.repo === undefined ? undefined : input.repo.trim(),
+    directory: input.directory === undefined ? undefined : input.directory.trim(),
     testCommand: input.testCommand,
     prWatch: input.prWatch,
     wait: input.wait ?? input.action !== 'unit',
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
+  }
+}
+
+function sessionCwd(exec) {
+  const cwd = exec?.agent?.session?.header?.cwd
+  return typeof cwd === 'string' ? cwd : ''
+}
+
+function projectSummary(project) {
+  if (!project) return null
+  return {
+    id: project.id ?? null,
+    name: project.name ?? null,
+    repo: project.repo ?? '',
+    repoUrl: project.repoUrl ?? '',
+    directory: project.directory ?? '',
+    local: project.local ?? !project.repo,
+    testCommand: project.testCommand ?? '',
+    prWatch: project.prWatch ?? null,
+    watcher: project.watcher ?? null,
+    runCount: project.runCount,
   }
 }
 
@@ -127,6 +150,10 @@ function runResult(action, run, extra = {}) {
     title: run?.title ?? null,
     sessionId: run?.sessionId ?? null,
     newConversation: Boolean(run?.sessionId),
+    projectId: run?.projectId ?? run?.project?.id ?? null,
+    projectName: run?.project?.name ?? null,
+    directory: run?.project?.directory ?? null,
+    local: run?.project?.local ?? !run?.project?.repo,
     repository: run?.project?.repo ?? null,
     tests: run?.tests ?? null,
     command: run?.command || null,
@@ -139,17 +166,17 @@ function runResult(action, run, extra = {}) {
   }
 }
 
-function toolDefinition(service) {
+export function toolDefinition(service) {
   return {
     name: TOOL_NAME,
     description: [
-      'Automated unit testing for the project configured in the Auto testing sidebar.',
-      "Use action 'unit' when the user asks to write or generate unit tests for a local feature:",
-      'it creates a separate DSH conversation that reads the project docs and code, adds and runs unit tests,',
-      'writes the test document, and returns the result. Use action \'verify\' to run the configured or detected',
-      'unit-test command on the current local tree without a new conversation. Use action \'status\' to check a run.',
-      'Use action \'configure\' with a GitHub repo and absolute local directory when the user asks to point Auto testing at a project;',
-      'use action \'check_prs\' to check pull requests immediately.',
+      'Automated unit testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
+      "Use action 'unit' when the user asks to write or generate unit tests, asks to test a newly developed project, or otherwise wants a dedicated test-generation conversation:",
+      'it opens a separate DSH conversation that reads the local project docs and code, adds and runs unit tests, writes the test document, and returns the result.',
+      'Local projects are registered automatically when an absolute directory is supplied; if directory is omitted, the tool uses a registered project containing the conversation workspace, auto-registers a project-like workspace, or falls back to the selected project only when that selected project lies inside the workspace. An unrelated workspace requires an explicit directory or projectId.',
+      "Use action 'verify' to run the configured or detected unit-test command in the local tree without opening a new conversation.",
+      "Use action 'status' to inspect a run or list the registered projects. Use action 'configure' to create or update a project; repo is optional for local projects.",
+      "Use action 'check_prs' for an immediate pull-request check on a GitHub project.",
       'A unit call returns immediately after starting the new conversation by default, so the main conversation stays interactive; pass wait=true to block up to 600 seconds. A verify call waits by default; pass wait=false to return after queueing.',
     ].join(' '),
     parameters: {
@@ -159,10 +186,11 @@ function toolDefinition(service) {
         action: { type: 'string', enum: ['unit', 'verify', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
         focus: { type: 'string', description: 'unit only: optional feature, changed files, behaviour, or a request such as measuring coverage.' },
         runId: { type: 'string', description: 'status only: the run to inspect. Omit to list the active and recent runs.' },
-        repo: { type: 'string', description: 'configure only: GitHub repository link or owner/name.' },
-        directory: { type: 'string', description: 'configure only: absolute path to the local checkout.' },
-        testCommand: { type: 'string', description: 'configure only: optional unit-test command; omit to keep the current command.' },
-        prWatch: { type: 'boolean', description: 'configure only: turn pull-request watching on or off; omit to keep the current setting.' },
+        projectId: { type: 'string', description: 'Registered Auto testing project id. Omit unless targeting a project returned by status.' },
+        repo: { type: 'string', description: 'Optional GitHub repository link or owner/name. Omit or leave empty for a local project.' },
+        directory: { type: 'string', description: 'Absolute path to the project root. unit/verify target and auto-register a local project; configure creates or updates one.' },
+        testCommand: { type: 'string', description: 'Optional unit-test command. For a local project that should measure coverage, include the coverage command. Omit to keep the current value.' },
+        prWatch: { type: 'boolean', description: 'configure only: turn GitHub pull-request watching on or off. PR watch is unavailable for local projects.' },
         wait: { type: 'boolean', description: 'unit: wait for completion (default false). verify: wait for completion (default true).' },
         maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'unit/verify: maximum wait in seconds (default 600).' },
       },
@@ -188,37 +216,61 @@ function toolDefinition(service) {
         return {
           action: 'status',
           activeRunId: state.activeRunId,
-          project: state.project ? { repo: state.project.repo, directory: state.project.directory } : null,
-          watcher: { enabled: state.watcher.enabled, lastCheckAt: state.watcher.lastCheckAt, lastError: state.watcher.lastError },
+          selectedProjectId: state.selectedProjectId,
+          project: projectSummary(state.project),
+          projects: state.projects.map(projectSummary),
+          watcher: {
+            enabled: state.watcher.enabled,
+            initialized: state.watcher.initialized,
+            lastCheckAt: state.watcher.lastCheckAt,
+            lastError: state.watcher.lastError,
+            lastOpenCount: state.watcher.lastOpenCount,
+          },
           runs: state.runs.slice(0, 10).map(run => runResult('status', run)),
         }
       }
       if (args.action === 'configure') {
-        if (!args.repo || !args.directory) throw new Error('configure needs both repo and directory')
-        const current = service.getState().project
-        const state = await service.saveProject({
-          repo: args.repo,
-          directory: args.directory,
-          testCommand: args.testCommand === undefined ? (current?.testCommand ?? '') : args.testCommand,
-          prWatch: {
-            enabled: args.prWatch === undefined ? (current?.prWatch?.enabled ?? true) : args.prWatch,
-            intervalSeconds: current?.prWatch?.intervalSeconds ?? 60,
-          },
-        })
+        let project
+        try {
+          project = await service.resolveProjectTarget({
+            projectId: args.projectId,
+            directory: args.directory,
+            repo: args.repo,
+            testCommand: args.testCommand,
+            prWatch: args.prWatch,
+          })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (/No auto-testing project is selected/i.test(message)) {
+            throw new Error('configure needs a directory or projectId (or a selected project)')
+          }
+          throw error
+        }
+        const state = service.getState()
         return {
           action: 'configure',
-          project: state.project,
+          selectedProjectId: state.selectedProjectId,
+          project: projectSummary(state.project),
+          projects: state.projects.map(projectSummary),
           watcher: state.watcher,
           runs: state.runs.slice(0, 5),
-          note: 'Project settings saved. Use action unit to generate unit tests or verify to run the existing unit-test command.',
+          note: `Project "${project.name}" is selected. Use action unit to generate unit tests or verify to run the existing unit-test command.`,
         }
       }
       if (args.action === 'check_prs') {
-        const result = await service.checkPrs('tool')
+        let project = null
+        if (args.projectId) project = service.findProject(args.projectId)
+        else if (args.directory) project = service.findProjectByDirectory(args.directory)
+        else project = service.getSelectedProject()
+        if (!project) throw new Error('Configure or select a GitHub project first')
+        if (!project.repo) throw new Error('This is a local project without a GitHub repository; PR checks are unavailable.')
+        const result = await service.checkPrs('tool', project.id)
         if (result.error) throw new Error(result.error)
         const runs = (result.newRunIds ?? []).map(id => service.getRun(id)).filter(Boolean)
         return {
           action: 'check_prs',
+          projectId: project.id,
+          projectName: project.name,
           baseline: !!result.baseline,
           checkedAt: result.checkedAt,
           open: result.open ?? null,
@@ -229,24 +281,44 @@ function toolDefinition(service) {
         }
       }
       if (args.action === 'unit') {
-        const queued = service.queueGenerate({ trigger: 'chat', focus: args.focus })
+        const project = await service.resolveProjectTarget({
+          projectId: args.projectId,
+          directory: args.directory,
+          cwd: sessionCwd(exec),
+          repo: args.repo,
+          testCommand: args.testCommand,
+          prWatch: args.prWatch,
+        })
+        const queued = service.queueGenerate({ trigger: 'chat', focus: args.focus, projectId: project.id })
         if (!queued) throw new Error('Could not queue a unit-test run')
         if (!args.wait) return runResult('unit', queued, {
-          note: 'The test-generation work runs asynchronously in a new conversation; the main conversation stays available. Use action status with runId to get the sessionId and result.',
+          note: `Started in project "${project.name}". The test-generation work runs asynchronously in a new conversation; the main conversation stays available. Use action status with runId to get the sessionId and result.`,
         })
         const waited = await service.waitForRun(queued.id, { timeoutMs: args.maxWaitSeconds * 1000, signal: exec?.signal })
         const run = waited.run ?? service.getRun(queued.id)
         return runResult('unit', run, {
           timedOut: waited.timedOut,
+          projectId: project.id,
           note: run?.sessionId ? 'The test-generation work runs in the conversation identified by sessionId. Use action status for updates if this call timed out.' : '',
         })
       }
-      const queued = service.queueVerify({ trigger: 'chat' })
+      const project = await service.resolveProjectTarget({
+        projectId: args.projectId,
+        directory: args.directory,
+        cwd: sessionCwd(exec),
+        repo: args.repo,
+        testCommand: args.testCommand,
+        prWatch: args.prWatch,
+      })
+      const queued = service.queueVerify({ trigger: 'chat', projectId: project.id })
       if (!queued) throw new Error('Could not queue a unit-test verification run')
-      if (!args.wait) return runResult('verify', queued, { note: 'The run is queued. Use action status with runId to check it.' })
+      if (!args.wait) return runResult('verify', queued, {
+        projectId: project.id,
+        note: `The run is queued for project "${project.name}". Use action status with runId to check it.`,
+      })
       const waited = await service.waitForRun(queued.id, { timeoutMs: args.maxWaitSeconds * 1000, signal: exec?.signal })
       const run = waited.run ?? service.getRun(queued.id)
-      return runResult('verify', run, { timedOut: waited.timedOut })
+      return runResult('verify', run, { timedOut: waited.timedOut, projectId: project.id })
     },
   }
 }
@@ -282,18 +354,34 @@ export async function apply(ctx, rawConfig = {}) {
           const state = await service.saveProject(body)
           json(res, 200, state); return
         }
+        if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'project' && tailPath[1] === 'select') {
+          const body = await readBody(req)
+          const projectId = body?.projectId ?? body?.id
+          if (typeof projectId !== 'string' || !projectId.trim()) throw new RouteError(400, 'projectId is required')
+          const state = service.selectProject(projectId.trim())
+          json(res, 200, state); return
+        }
         if (method === 'POST' && tailPath.length === 1 && tailPath[0] === 'run') {
           const body = await readBody(req)
           const action = body?.action ?? 'generate'
           if (action !== 'generate' && action !== 'verify') throw new RouteError(400, 'action must be generate or verify')
+          const projectId = typeof body?.projectId === 'string' && body.projectId.trim()
+            ? body.projectId.trim() : undefined
           const run = action === 'generate'
-            ? service.queueGenerate({ trigger: 'sidebar', focus: typeof body.focus === 'string' ? body.focus : '' })
-            : service.queueVerify({ trigger: 'sidebar' })
+            ? service.queueGenerate({ trigger: 'sidebar', focus: typeof body.focus === 'string' ? body.focus : '', projectId })
+            : service.queueVerify({ trigger: 'sidebar', projectId })
           json(res, 200, { run, state: service.getState() }); return
         }
         if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'pr' && tailPath[1] === 'check') {
-          const result = await service.checkPrs('manual')
+          const body = await readBody(req)
+          const projectId = typeof body?.projectId === 'string' && body.projectId.trim()
+            ? body.projectId.trim() : service.getSelectedProject()?.id
+          const result = await service.checkPrs('manual', projectId)
           json(res, 200, { result, state: service.getState() }); return
+        }
+        if (method === 'GET' && tailPath.length === 3 && tailPath[0] === 'runs' && tailPath[2] === 'asset') {
+          const asset = service.getRunAsset(decodeURIComponent(tailPath[1]), url.searchParams.get('path') ?? '')
+          json(res, 200, asset); return
         }
         if (method === 'GET' && tailPath.length === 2 && tailPath[0] === 'runs') {
           const run = service.getRun(decodeURIComponent(tailPath[1]))

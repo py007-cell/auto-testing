@@ -20,6 +20,10 @@ function prRow(number, headSha, extra = {}) {
   }
 }
 
+function selectedProject(service) {
+  return service.state.projects.find(project => project.id === service.state.selectedProjectId) ?? service.state.projects[0]
+}
+
 /**
  * ghPath is the Node executable; a file named `pr` in this directory makes the fixed
  * `pr list ...` arguments run that file, so no real GitHub CLI or network is involved.
@@ -67,10 +71,10 @@ test('PR checks baseline once, queue new or changed heads, and retrigger reopene
       assert.equal(baseline.open, 3)
       assert.deepEqual(baseline.newRunIds, [])
       assert.equal(baseline.error, null)
-      assert.equal(service.state.pr.initialized, true)
-      assert.equal(service.state.pr.lastError, null)
-      assert.equal(service.state.pr.lastOpenCount, 3)
-      assert.deepEqual(service.state.pr.seen, { 1: 'a', 2: 'b', 3: 'c' })
+      assert.equal(selectedProject(service).pr.initialized, true)
+      assert.equal(selectedProject(service).pr.lastError, null)
+      assert.equal(selectedProject(service).pr.lastOpenCount, 3)
+      assert.deepEqual(selectedProject(service).pr.seen, { 1: 'a', 2: 'b', 3: 'c' })
       assert.equal(service.state.runs.length, 0)
       assert.deepEqual(executed, [])
 
@@ -83,8 +87,8 @@ test('PR checks baseline once, queue new or changed heads, and retrigger reopene
       const changed = await service.checkPrs('timer')
       assert.equal(changed.baseline, false)
       assert.equal(changed.newRunIds.length, 2)
-      assert.deepEqual(service.state.pr.seen, { 1: 'a2', 2: 'b', 4: 'd' })
-      assert.equal(service.state.pr.lastOpenCount, 3)
+      assert.deepEqual(selectedProject(service).pr.seen, { 1: 'a2', 2: 'b', 4: 'd' })
+      assert.equal(selectedProject(service).pr.lastOpenCount, 3)
 
       const [firstId, secondId] = changed.newRunIds
       const firstRun = service.getRun(firstId)
@@ -141,23 +145,23 @@ test('a failed PR check keeps the last successful head baseline and recovers', a
       fake.setPrs([prRow(7, 'abc')])
       const baseline = await service.checkPrs('manual')
       assert.equal(baseline.baseline, true)
-      assert.deepEqual(service.state.pr.seen, { 7: 'abc' })
+      assert.deepEqual(selectedProject(service).pr.seen, { 7: 'abc' })
 
       writeFileSync(join(fake.directory, 'prs.json'), '{ not json', 'utf8')
       const malformed = await service.checkPrs('timer')
       assert.match(malformed.error, /malformed PR JSON/i)
-      assert.deepEqual(service.state.pr.seen, { 7: 'abc' })
-      assert.equal(service.state.pr.initialized, true)
-      assert.match(service.state.pr.lastError, /malformed PR JSON/i)
-      assert.ok(service.state.pr.lastCheckAt)
+      assert.deepEqual(selectedProject(service).pr.seen, { 7: 'abc' })
+      assert.equal(selectedProject(service).pr.initialized, true)
+      assert.match(selectedProject(service).pr.lastError, /malformed PR JSON/i)
+      assert.ok(selectedProject(service).pr.lastCheckAt)
       assert.equal(service.state.runs.length, 0)
 
       fake.setFailing(true)
       fake.setPrs([prRow(7, 'def')])
       const failed = await service.checkPrs('timer')
       assert.match(failed.error, /GitHub CLI failed: not authenticated/i)
-      assert.deepEqual(service.state.pr.seen, { 7: 'abc' })
-      assert.equal(service.state.pr.initialized, true)
+      assert.deepEqual(selectedProject(service).pr.seen, { 7: 'abc' })
+      assert.equal(selectedProject(service).pr.initialized, true)
       assert.equal(service.state.runs.length, 0)
 
       fake.setFailing(false)
@@ -166,7 +170,7 @@ test('a failed PR check keeps the last successful head baseline and recovers', a
       assert.equal(recovered.baseline, false)
       assert.equal(recovered.newRunIds.length, 1)
       assert.equal(service.getRun(recovered.newRunIds[0]).pr.headSha, 'def')
-      assert.deepEqual(service.state.pr.seen, { 7: 'def' })
+      assert.deepEqual(selectedProject(service).pr.seen, { 7: 'def' })
       assert.deepEqual(executed, recovered.newRunIds)
     } finally {
       process.chdir(originalDirectory)
@@ -177,66 +181,99 @@ test('a failed PR check keeps the last successful head baseline and recovers', a
   }
 })
 
-test('saving project settings resets PR tracking only for a new repository or directory', async () => {
+test('saving project settings preserves PR tracking for the same project and resets it when repository or directory changes', async () => {
   const root = tempDirectory('auto-testing-pr-save-')
   try {
     const { service, projectDir } = createService({ root })
     await configureProject(service, { directory: projectDir, testCommand: 'one' })
-
-    service.state.pr = {
-      repo: 'owner/name',
-      initialized: true,
-      seen: { 1: 'a' },
-      lastCheckAt: '2026-01-01T00:00:00.000Z',
-      lastError: 'old error',
-      lastOpenCount: 1,
+    const id = selectedProject(service).id
+    const current = () => service.state.projects.find(project => project.id === id)
+    const setTracking = () => {
+      current().pr = {
+        repo: current().repo,
+        initialized: true,
+        seen: { 1: 'a' },
+        lastCheckAt: '2026-01-01T00:00:00.000Z',
+        lastError: 'old error',
+        lastOpenCount: 1,
+      }
+      service.persist()
     }
-    service.persist()
+    setTracking()
 
     await service.saveProject({
+      id,
       repo: 'owner/name',
       directory: projectDir,
       testCommand: 'two',
       prWatch: { enabled: false },
     })
-    assert.equal(service.state.project.testCommand, 'two')
-    assert.equal(service.state.pr.initialized, true)
-    assert.deepEqual(service.state.pr.seen, { 1: 'a' })
-    assert.equal(service.state.pr.lastCheckAt, '2026-01-01T00:00:00.000Z')
-    assert.equal(service.state.pr.repo, 'owner/name')
+    assert.equal(service.state.projects.length, 1)
+    assert.equal(service.state.selectedProjectId, id)
+    assert.equal(current().testCommand, 'two')
+    assert.equal(current().pr.initialized, true)
+    assert.deepEqual(current().pr.seen, { 1: 'a' })
+    assert.equal(current().pr.lastCheckAt, '2026-01-01T00:00:00.000Z')
+    assert.equal(current().pr.repo, 'owner/name')
 
     const otherDirectory = join(root, 'other-project')
     mkdirSync(otherDirectory, { recursive: true })
     await service.saveProject({
+      id,
       repo: 'owner/name',
       directory: otherDirectory,
       testCommand: 'two',
       prWatch: { enabled: false },
     })
-    assert.equal(service.state.project.directory, otherDirectory)
-    assert.equal(service.state.pr.repo, 'owner/name')
-    assert.equal(service.state.pr.initialized, false)
-    assert.deepEqual(service.state.pr.seen, {})
-    assert.equal(service.state.pr.lastCheckAt, null)
+    assert.equal(service.state.projects.length, 1)
+    assert.equal(current().directory, otherDirectory)
+    assert.equal(current().pr.repo, 'owner/name')
+    assert.equal(current().pr.initialized, false)
+    assert.deepEqual(current().pr.seen, {})
+    assert.equal(current().pr.lastCheckAt, null)
 
-    service.state.pr = {
+    current().pr = {
       repo: 'owner/name',
       initialized: true,
-      seen: { 1: 'a' },
+      seen: { 2: 'b' },
       lastCheckAt: '2026-01-01T00:00:00.000Z',
       lastError: null,
       lastOpenCount: 1,
     }
     service.persist()
     await service.saveProject({
+      id,
       repo: 'other/repo',
       directory: otherDirectory,
       testCommand: 'two',
       prWatch: { enabled: false },
     })
-    assert.equal(service.state.pr.repo, 'other/repo')
-    assert.equal(service.state.pr.initialized, false)
-    assert.deepEqual(service.state.pr.seen, {})
+    assert.equal(current().pr.repo, 'other/repo')
+    assert.equal(current().pr.initialized, false)
+    assert.deepEqual(current().pr.seen, {})
+
+    // Another project gets its own tracking record; the first project's baseline is untouched.
+    current().pr = {
+      repo: 'other/repo',
+      initialized: true,
+      seen: { 3: 'c' },
+      lastCheckAt: '2026-01-01T00:00:00.000Z',
+      lastError: null,
+      lastOpenCount: 1,
+    }
+    service.persist()
+    const secondDirectory = join(root, 'second-project')
+    mkdirSync(secondDirectory, { recursive: true })
+    await service.saveProject({
+      repo: 'second/repo',
+      directory: secondDirectory,
+      testCommand: 'three',
+      prWatch: { enabled: false },
+    })
+    assert.equal(service.state.projects.length, 2)
+    assert.equal(current().pr.initialized, true)
+    assert.deepEqual(current().pr.seen, { 3: 'c' })
+    assert.equal(selectedProject(service).id !== id, true)
   } finally {
     removeDirectory(root)
   }
@@ -254,10 +291,10 @@ test('checkPrs is single-flight and records a missing GitHub CLI', async () => {
     assert.equal(first, second)
     const result = await first
     assert.match(result.error, /GitHub CLI \(gh\) was not found/i)
-    assert.equal(service.state.pr.lastError, result.error)
-    assert.equal(service.state.pr.initialized, false)
-    assert.ok(service.state.pr.lastCheckAt)
-    assert.equal(service.checkInFlight, null)
+    assert.equal(selectedProject(service).pr.lastError, result.error)
+    assert.equal(selectedProject(service).pr.initialized, false)
+    assert.ok(selectedProject(service).pr.lastCheckAt)
+    assert.equal(service.prChecks.size, 0)
   } finally {
     removeDirectory(root)
   }
@@ -269,8 +306,8 @@ test('checkPrs skips before a project is configured', async () => {
     const { service } = createService({ root })
     const result = await service.checkPrs('manual')
     assert.equal(result.skipped, true)
-    assert.match(result.error, /Configure a repository and local directory first/i)
-    assert.equal(service.state.pr.lastCheckAt, null)
+    assert.match(result.error, /Configure a project first/i)
+    assert.equal(service.state.projects.length, 0)
   } finally {
     removeDirectory(root)
   }

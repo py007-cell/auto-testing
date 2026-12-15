@@ -11,25 +11,38 @@ window.__ModuleLoader__.load({
     const zh = {
       panel: 'Auto testing',
       title: 'Auto testing',
-      subtitle: '为侧边栏中的项目运行单元测试。生成会在新对话里编写并运行单元测试、记录代码流程；PR 检查会在每个新 PR 提交上运行单元测试命令。',
+      subtitle: '为侧边栏中的本地项目或 GitHub 项目运行单元测试。生成会在新对话里编写并运行单元测试、记录代码流程；GitHub 项目可按新 PR 提交运行检查。',
       loading: '加载中…',
       loadFailed: '无法加载 Auto testing 状态。',
       apiOffline: '无法连接 Auto testing。请刷新页面或确认插件已启用。',
-      'settings.title': '项目与 PR 检查',
-      'settings.description': '指定要开发的 GitHub 仓库和本地目录。',
-      'repo.label': 'GitHub 仓库',
+      'settings.title': '项目设置',
+      'settings.description': '选择本地项目或 GitHub 项目；每个项目独立保存测试命令、运行记录和测试资产。',
+      'settings.newDescription': '填写本地目录即可创建项目，GitHub 仓库可以留空。',
+      'repo.label': 'GitHub 仓库（可选）',
       'repo.placeholder': 'https://github.com/owner/name',
-      'repo.hint': '仓库根链接；也可以填写 owner/name。',
+      'repo.hint': '仅 GitHub 项目需要；本地项目留空。填写后可使用 PR 检查。',
       'directory.label': '本地目录',
       'directory.placeholder': 'C:\\path\\to\\project',
-      'directory.hint': '本地仓库的绝对路径。生成模式直接在该工作树中运行；PR 检查使用 PR 提交的独立工作树。',
+      'directory.hint': '项目根目录的绝对路径。生成和验证都在该本地工作树中运行；PR 检查仅适用于 GitHub 项目。',
       'directory.choose': '选择文件夹',
       'testCommand.label': '单元测试命令（可选）',
       'testCommand.placeholder': '留空时从 package.json、pytest、Go 或 Cargo 自动识别',
-      'testCommand.hint': 'PR 检查和直接验证使用此命令。留空则自动识别项目的测试命令。',
+      'testCommand.hint': '用于直接验证和 PR 检查；生成对话也会优先使用。留空则尝试自动识别。',
       'prWatch.label': '每个新 PR 提交都运行测试',
-      'prWatch.description': '轮询打开的 PR，并在独立工作树中运行单元测试命令。开启时已打开的 PR 只记录为基线；之后的新 PR 和新推送会运行。',
+      'prWatch.description': '仅 GitHub 项目可用：轮询打开的 PR，并在独立工作树中运行单元测试命令。开启时已打开的 PR 只记录为基线；之后的新 PR 和新推送会运行。',
       'prWatch.note': '目前 PR 检查只运行单元测试套件。',
+      'prWatch.local': '本地项目没有 PR 检查；填写 GitHub 仓库后可开启。',
+      'projects.title': '项目',
+      'projects.description': '每个项目独立保存设置、运行记录、测试资产和测试日志。切换项目即可查看对应内容。',
+      'projects.label': '选择项目',
+      'projects.new': '新建项目…',
+      'projects.local': '本地',
+      'projects.github': 'GitHub',
+      'projects.empty': '还没有项目。在下方填写本地目录并保存即可创建第一个项目。',
+      'projects.autoSelected': '已自动选择项目「{name}」。',
+      'projects.externalSelected': '对话或其他窗口已选择项目「{name}」。当前页面的未保存修改不会显示在该项目下。',
+      'projects.discardSwitch': '放弃修改并切换',
+      'projects.discard': '放弃修改',
       save: '保存设置',
       saving: '保存中…',
       'save.dirty': '有未保存的修改',
@@ -37,7 +50,6 @@ window.__ModuleLoader__.load({
       'save.failed': '无法保存设置。',
       'save.dirtyRun': '请先保存设置，再运行测试。',
       'save.checkingPrs': '正在保存并检查现有 PR…',
-      'watcher.title': 'PR 检查',
       'watcher.last': '上次检查 {time}',
       'watcher.never': '尚未检查',
       'watcher.open': '{count} 个打开的 PR',
@@ -52,7 +64,7 @@ window.__ModuleLoader__.load({
       'watcher.disabled': '自动 PR 监听已关闭。可以用「立即检查 PR」手动检查一次；启用并保存后会定时检查。',
       'watcher.dirty': '请先保存设置，再检查 PR。',
       'run.title': '运行单元测试',
-      'run.description': '生成会在新对话中编写并运行单元测试、写入 docs/testing/unit-tests.md 并梳理代码流程。运行现有测试会直接在本地工作树执行已保存的测试命令。',
+      'run.description': '生成会在新对话中编写并运行单元测试、写入 docs/testing/unit-tests.md 并梳理代码流程，适用于本地或 GitHub 项目。运行现有测试会直接在本地工作树执行已保存的测试命令。',
       'run.focusLabel': '生成测试的关注点（可选）',
       'run.focusPlaceholder': '例如：新增的配置校验和错误分支',
       'run.generate': '生成单元测试',
@@ -60,17 +72,20 @@ window.__ModuleLoader__.load({
       'run.verify': '运行现有单元测试',
       'run.verifying': '正在启动…',
       'run.failed': '无法启动运行。',
-      'run.noProject': '请先在上方保存 GitHub 仓库和本地目录。',
+      'run.noProject': '请先选择或新建一个项目目录。',
       'run.dirty': '请先保存项目设置。',
       'run.active': '当前运行',
       'run.progress': '单元测试运行中',
       'run.queuedCount': '另有 {count} 个排队的运行',
-      'run.chatHint': '也可以直接在对话里对助手说：「给刚新增的功能写并运行单元测试」。',
-      'history.title': '最近运行',
-      'history.empty': '还没有运行。生成单元测试或检查 PR 来开始。',
+      'run.chatHint': '也可以直接在对话里让助手测试当前项目，包括刚新建的本地项目。',
+      'run.viewReport': '查看报告',
+      'run.viewStdout': '查看完整输出',
+      'run.viewStderr': '查看完整错误',
+      'history.title': '测试日志与运行记录',
+      'history.description': '仅显示当前项目的运行；展开运行可查看错误、完整测试输出和报告。',
+      'history.empty': '当前项目还没有运行记录。生成单元测试、运行现有单元测试或检查 PR 来开始。',
       'history.open': '打开对话',
       'history.opening': '正在打开…',
-      'history.openFailed': '无法打开对话。',
       'history.sessionNotListed': '新对话尚未出现在会话列表中，请稍后再试。',
       'history.openFor': '打开对话：{title}',
       'mode.generate': '生成测试',
@@ -94,6 +109,19 @@ window.__ModuleLoader__.load({
       'run.stdout': '测试输出',
       'run.stderr': '错误输出',
       'run.reportPath': '运行报告',
+      'assets.title': '测试资产',
+      'assets.description': '当前项目由 Auto testing 生成的测试文件、测试文档和运行报告。点击查看文件内容。',
+      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档和报告。',
+      'assets.testFiles': '测试文件',
+      'assets.testDocs': '测试文档',
+      'assets.reports': '运行报告',
+      'assets.view': '查看',
+      'assets.viewFor': '查看 {name}',
+      'assets.viewerTitle': '测试资产查看',
+      'assets.close': '关闭',
+      'assets.loading': '加载中…',
+      'assets.truncated': '文件较大，仅显示前 512 KB。',
+      'assets.file': '文件',
       'live.active': 'Auto testing：{title}，状态：{status}。',
       'live.finished': 'Auto testing：{title} 已结束，状态：{status}。',
       'api.badResponse': 'Auto testing 返回了无法识别的响应。请刷新页面后重试。',
@@ -106,25 +134,38 @@ window.__ModuleLoader__.load({
     const en = {
       panel: 'Auto testing',
       title: 'Auto testing',
-      subtitle: 'Unit tests for the project in your sidebar. Generate writes and runs tests in a separate conversation and documents the code flow; PR checks run the unit-test command on every new PR head.',
+      subtitle: 'Unit tests for local projects and GitHub projects in your sidebar. Generate writes and runs tests in a separate conversation and documents the code flow; GitHub projects can run checks on every new PR head.',
       loading: 'Loading…',
       loadFailed: 'Could not load Auto testing state.',
       apiOffline: 'Auto testing could not be reached. Refresh the page or check that the plugin is active.',
-      'settings.title': 'Project and PR watch',
-      'settings.description': 'Point Auto testing at the GitHub repository and the local checkout you are developing.',
-      'repo.label': 'GitHub repository',
+      'settings.title': 'Project settings',
+      'settings.description': 'Use a local project or a GitHub project; each project keeps its own test command, runs and test assets.',
+      'settings.newDescription': 'Enter a local directory to create a project. The GitHub repository can be left empty.',
+      'repo.label': 'GitHub repository (optional)',
       'repo.placeholder': 'https://github.com/owner/name',
-      'repo.hint': 'Repository root link. Owner/name also works.',
+      'repo.hint': 'Needed only for GitHub projects. Leave empty for a local project. A repository enables PR checks.',
       'directory.label': 'Local directory',
       'directory.placeholder': 'C:\\path\\to\\project',
-      'directory.hint': 'Absolute path to the local checkout. Generate runs in this working tree; PR checks use a clean worktree of the PR head.',
+      'directory.hint': 'Absolute path to the project root. Generate and verify run in this local working tree; PR checks apply to GitHub projects only.',
       'directory.choose': 'Choose folder',
       'testCommand.label': 'Unit test command (optional)',
       'testCommand.placeholder': 'Detected from package.json, pytest, Go or Cargo when empty',
-      'testCommand.hint': 'Used by PR checks and direct verification. Leave empty to detect the project\'s test command.',
+      'testCommand.hint': 'Used by direct verification and PR checks; generation prefers it too. Leave empty to detect the project\'s test command.',
       'prWatch.label': 'Test every new PR head',
-      'prWatch.description': 'Polls open pull requests and runs the unit-test command in a detached worktree. Already-open PRs are recorded as a baseline when watching starts; new PRs and new pushes run.',
+      'prWatch.description': 'GitHub projects only: polls open pull requests and runs the unit-test command in a detached worktree. Already-open PRs are recorded as a baseline when watching starts; new PRs and new pushes run.',
       'prWatch.note': 'PR checks currently run the unit-test suite only.',
+      'prWatch.local': 'Local projects do not have PR checks. Add a GitHub repository to enable them.',
+      'projects.title': 'Projects',
+      'projects.description': 'Each project keeps its own settings, runs, test assets and test logs. Switch projects to view the matching content.',
+      'projects.label': 'Project',
+      'projects.new': 'New project…',
+      'projects.local': 'Local',
+      'projects.github': 'GitHub',
+      'projects.empty': 'No projects yet. Enter a local directory below and save to create the first project.',
+      'projects.autoSelected': 'Auto testing selected project "{name}".',
+      'projects.externalSelected': 'Another project was selected from chat or another window: "{name}". Your unsaved edits here are not shown under that project.',
+      'projects.discardSwitch': 'Discard edits and switch',
+      'projects.discard': 'Discard changes',
       save: 'Save settings',
       saving: 'Saving…',
       'save.dirty': 'Unsaved changes',
@@ -132,7 +173,6 @@ window.__ModuleLoader__.load({
       'save.failed': 'Could not save the settings.',
       'save.dirtyRun': 'Save your settings before running tests.',
       'save.checkingPrs': 'Saving and checking open PRs…',
-      'watcher.title': 'Pull-request watch',
       'watcher.last': 'Last checked {time}',
       'watcher.never': 'Not checked yet',
       'watcher.open': '{count} open PRs',
@@ -147,7 +187,7 @@ window.__ModuleLoader__.load({
       'watcher.disabled': 'Automatic PR watch is off. Use Check PRs now for a one-off check, or enable it and save to check automatically.',
       'watcher.dirty': 'Save settings before checking PRs.',
       'run.title': 'Run unit tests',
-      'run.description': 'Generate writes unit tests, runs them, writes docs/testing/unit-tests.md and maps the code flow in a new conversation. Run existing executes the saved test command in the current local tree.',
+      'run.description': 'Generate writes unit tests, runs them, writes docs/testing/unit-tests.md and maps the code flow in a new conversation for local or GitHub projects. Run existing executes the saved test command in the current local tree.',
       'run.focusLabel': 'Focus for generated tests (optional)',
       'run.focusPlaceholder': 'For example: the new config validation and its error cases',
       'run.generate': 'Generate unit tests',
@@ -155,17 +195,20 @@ window.__ModuleLoader__.load({
       'run.verify': 'Run existing unit tests',
       'run.verifying': 'Starting…',
       'run.failed': 'Could not start the run.',
-      'run.noProject': 'Save a GitHub repository and local directory above to enable unit testing.',
+      'run.noProject': 'Select or create a project directory first.',
       'run.dirty': 'Save the project settings first.',
       'run.active': 'Active run',
       'run.progress': 'Unit-test run',
       'run.queuedCount': '{count} more queued',
-      'run.chatHint': 'You can also ask the assistant in chat: "write and run unit tests for the feature I just added."',
-      'history.title': 'Recent runs',
-      'history.empty': 'No runs yet. Generate unit tests or check a pull request to start one.',
+      'run.chatHint': 'You can also ask the assistant in chat to test the current project, including a newly created local project.',
+      'run.viewReport': 'View report',
+      'run.viewStdout': 'View full output',
+      'run.viewStderr': 'View full error',
+      'history.title': 'Test logs and runs',
+      'history.description': 'Only the current project\'s runs are shown. Expand a run to see errors, full test output and the report.',
+      'history.empty': 'This project has no runs yet. Generate unit tests, run existing tests or check a pull request to start one.',
       'history.open': 'Open conversation',
       'history.opening': 'Opening…',
-      'history.openFailed': 'Could not open the conversation.',
       'history.sessionNotListed': 'The new conversation is not in the session list yet. Try again in a moment.',
       'history.openFor': 'Open conversation: {title}',
       'mode.generate': 'Generated tests',
@@ -189,6 +232,19 @@ window.__ModuleLoader__.load({
       'run.stdout': 'Test output',
       'run.stderr': 'Error output',
       'run.reportPath': 'Run report',
+      'assets.title': 'Test assets',
+      'assets.description': 'Test files, test documents and run reports generated by Auto testing for the current project. Select one to read it.',
+      'assets.empty': 'This project has no generated test assets yet. Test files, documents and reports will appear here after generation or verification.',
+      'assets.testFiles': 'Test files',
+      'assets.testDocs': 'Test documents',
+      'assets.reports': 'Run reports',
+      'assets.view': 'View',
+      'assets.viewFor': 'View {name}',
+      'assets.viewerTitle': 'Test asset viewer',
+      'assets.close': 'Close',
+      'assets.loading': 'Loading…',
+      'assets.truncated': 'The file is large; only the first 512 KB is shown.',
+      'assets.file': 'File',
       'live.active': 'Auto testing: {title} is {status}.',
       'live.finished': 'Auto testing: {title} finished with status {status}.',
       'api.badResponse': 'Auto testing returned an unexpected response. Reload the page and try again.',
@@ -205,55 +261,58 @@ window.__ModuleLoader__.load({
 .at-mark { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; flex: none; color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
 .at-header h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .at-subtitle { margin: 4px 0 0; max-width: 78ch; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
-.at-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
+.at-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 18px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 16px; background: var(--dsw-alias-bg-layer-1); }
 .at-card h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
 .at-card p { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
 .at-alert { margin: 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
+.at-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 .at-alerts { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; gap: 8px; padding: 6px 0; background: var(--dsw-alias-bg-base); }
 .at-alert-row { display: flex; align-items: flex-start; gap: 8px; }
 .at-alert-row .at-alert { flex: 1; }
 .at-alert-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 16px; line-height: 20px; cursor: pointer; }
-.at-alert-close:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.at-alert-close:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
 .at-alert-close:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-.at-status { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.at-status { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); overflow-wrap: anywhere; }
 .at-status[data-tone='success'] { color: var(--dsw-alias-state-success-primary); }
 .at-status[data-tone='error'] { color: var(--dsw-alias-state-error-primary); }
 .at-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .at-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .at-field label { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }
-.at-field small { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
-.at-input, .at-textarea { box-sizing: border-box; width: 100%; min-width: 0; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 9px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; }
+.at-field small { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-input, .at-textarea { box-sizing: border-box; width: 100%; min-width: 0; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 9px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; }
 .at-input { height: 36px; padding: 0 10px; }
 .at-textarea { min-height: 74px; padding: 8px 10px; resize: vertical; }
-.at-input::placeholder, .at-textarea::placeholder { color: var(--dsw-alias-label-dimmed); }
+.at-input::placeholder, .at-textarea::placeholder { color: var(--dsw-alias-label-dimmed, var(--dsw-alias-label-secondary)); }
 .at-input:focus-visible, .at-textarea:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+.at-select { height: 36px; padding: 0 10px; cursor: pointer; }
 .at-dir { display: flex; align-items: center; gap: 8px; }
 .at-dir .at-input { flex: 1; }
-.at-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; }
+.at-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 12px; }
 .at-switch-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .at-switch-text strong { font-size: 13px; line-height: 20px; font-weight: 500; }
-.at-switch-text span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
-.at-switch { box-sizing: border-box; flex: 0 0 auto; width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 10px; background: var(--dsw-alias-border-l3); cursor: pointer; }
+.at-switch-text span { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-switch-text small { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-switch { box-sizing: border-box; flex: 0 0 auto; width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 10px; background: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); cursor: pointer; }
 .at-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary); }
 .at-switch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .at-switch:disabled { opacity: 0.5; cursor: not-allowed; }
-.at-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-label-primary-foreground); transition: transform 120ms ease; }
+.at-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-base)); transition: transform 120ms ease; }
 .at-switch[aria-checked='true'] .at-switch-thumb { transform: translateX(16px); }
 .at-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .at-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 14px; border: 0.5px solid transparent; border-radius: 17px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; }
-.at-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.at-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
 .at-button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .at-button:disabled { opacity: 0.45; cursor: not-allowed; }
-.at-primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
-.at-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
-.at-outline { border-color: var(--dsw-alias-border-l3); }
+.at-primary { background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary)); color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-base)); }
+.at-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-brand-primary)); }
+.at-outline { border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
 .at-link { color: var(--dsw-alias-brand-primary); text-decoration: none; }
 .at-link:hover { text-decoration: underline; }
 .at-spinner { display: inline-block; width: 12px; height: 12px; flex: none; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: at-spin 0.8s linear infinite; }
 .at-progress { height: 4px; overflow: hidden; border-radius: 999px; background: var(--dsw-alias-border-l1); }
 .at-progress-bar { width: 36%; height: 100%; border-radius: inherit; background: var(--dsw-alias-brand-primary); animation: at-progress 1.4s ease-in-out infinite; }
-.at-active { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
-.at-active-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.at-active { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
+.at-active-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .at-active-head strong { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }
 .at-active-title { min-width: 0; overflow-wrap: anywhere; }
 .at-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -263,26 +322,36 @@ window.__ModuleLoader__.load({
 .at-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--dsw-alias-state-idle-primary); }
 .at-dot[data-status='passed'] { background: var(--dsw-alias-state-success-primary); }
 .at-dot[data-status='failed'], .at-dot[data-status='error'] { background: var(--dsw-alias-state-error-primary); }
-.at-dot[data-status='running'] { background: var(--dsw-alias-state-business-primary); }
+.at-dot[data-status='running'] { background: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); }
 .at-dot[data-status='queued'] { background: var(--dsw-alias-state-warn-primary); }
 .at-run-title { min-width: 0; font-size: 13px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
-.at-run-status { margin-left: auto; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.at-run-status { margin-left: auto; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .at-run-status[data-status='passed'] { color: var(--dsw-alias-state-success-primary); }
 .at-run-status[data-status='failed'], .at-run-status[data-status='error'] { color: var(--dsw-alias-state-error-primary); }
-.at-run-status[data-status='running'] { color: var(--dsw-alias-state-business-primary); }
+.at-run-status[data-status='running'] { color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); }
 .at-run-status[data-status='queued'] { color: var(--dsw-alias-state-warn-primary); }
-.at-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.at-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); overflow-wrap: anywhere; }
 .at-run-summary { color: var(--dsw-alias-label-secondary) !important; overflow-wrap: anywhere; }
 .at-mono { font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; }
-.at-code { padding: 0 4px; border-radius: 4px; background: var(--dsw-alias-bg-module-platform); }
-.at-footnote { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.at-code { padding: 0 4px; border-radius: 4px; background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); }
+.at-footnote { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
 .at-empty { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
 .at-details { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .at-details summary { width: max-content; max-width: 100%; cursor: pointer; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 .at-details summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 4px; }
 .at-detail-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.at-details-label { margin: 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-tertiary); }
-.at-pre { margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.at-details-label { margin: 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-pre { margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; border-radius: 10px; background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.at-assets { display: flex; flex-direction: column; gap: 10px; }
+.at-assets h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.at-asset-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.at-asset-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; padding: 8px 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.at-asset-item:first-child { padding-top: 0; border-top: 0; }
+.at-asset-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.at-asset-name { font-size: 13px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.at-asset-path { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
+.at-asset-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.at-asset-viewer .at-pre { max-height: 520px; }
 .at-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 [data-platform='darwin'] .at-page { padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px)); }
 @keyframes at-spin { to { transform: rotate(360deg); } }
@@ -394,14 +463,47 @@ window.__ModuleLoader__.load({
       return { ...snapshot, refresh }
     }
 
-    function formFromState(data) {
-      const project = data?.project
+    function formFromProject(project) {
       return {
+        id: project?.id ?? null,
+        isNew: !project,
         repo: project?.repoUrl ?? '',
         directory: project?.directory ?? '',
         testCommand: project?.testCommand ?? '',
-        prWatch: project?.prWatch?.enabled ?? true,
+        prWatch: project?.prWatch?.enabled ?? false,
       }
+    }
+
+    function formFromState(data) {
+      return formFromProject(data?.project ?? null)
+    }
+
+    function emptyForm() {
+      return formFromProject(null)
+    }
+
+    function baseName(value) {
+      const parts = String(value ?? '').split(/[\\/]/).filter(Boolean)
+      return parts.at(-1) ?? String(value ?? '')
+    }
+
+    function projectOptionLabel(project, t) {
+      const detail = project.local ? (project.directory ?? '') : (project.repo ?? '')
+      const suffix = detail ? ` · ${detail.length > 64 ? `…${detail.slice(-63)}` : detail}` : ''
+      return `${project.name} · ${project.local ? t('projects.local') : t('projects.github')}${suffix}`
+    }
+
+    function collectAssets(runs, pathsOf, labelOf) {
+      const seen = new Set()
+      const assets = []
+      for (const run of runs) {
+        for (const path of pathsOf(run)) {
+          if (typeof path !== 'string' || !path || seen.has(path)) continue
+          seen.add(path)
+          assets.push({ runId: run.id, path, label: labelOf(run, path), runTitle: run.title })
+        }
+      }
+      return assets
     }
 
     function messageOf(error, t) {
@@ -424,57 +526,109 @@ window.__ModuleLoader__.load({
 
     function Mounted({ ctx, t }) {
       const state = usePoll(() => api('state', 'GET'), 2500)
-      const [form, setForm] = useState({ repo: '', directory: '', testCommand: '', prWatch: true })
+      const [form, setForm] = useState(emptyForm())
       const initializedRef = useRef(false)
       const revisionRef = useRef(0)
+      const selectedIdRef = useRef(null)
       const [dirty, setDirty] = useState(false)
       const [busy, setBusy] = useState('')
       const [actionError, setActionError] = useState('')
       const [notice, setNotice] = useState('')
       const [focus, setFocus] = useState('')
       const [opening, setOpening] = useState('')
+      const [viewer, setViewer] = useState(null)
+      const viewerRef = useRef(null)
+      const viewerTitleRef = useRef(null)
 
       useEffect(() => {
         if (!state.data) return
         const serverRevision = Number(state.data.projectRevision ?? 0)
+        const serverSelected = state.data.selectedProjectId ?? null
         if (!initializedRef.current) {
           initializedRef.current = true
           revisionRef.current = serverRevision
+          selectedIdRef.current = serverSelected
           setForm(formFromState(state.data))
           return
         }
         // A chat configure call or another window may change the saved project while this panel is clean.
-        if (!dirty && serverRevision > revisionRef.current) {
+        if (!dirty && (serverRevision > revisionRef.current || serverSelected !== selectedIdRef.current)) {
+          const changedExternally = serverSelected !== selectedIdRef.current
           revisionRef.current = serverRevision
+          selectedIdRef.current = serverSelected
           setForm(formFromState(state.data))
+          setViewer(null)
+          if (changedExternally) {
+            const nextProject = state.data.projects?.find(project => project.id === serverSelected)
+            if (nextProject) setNotice(t('projects.autoSelected', { name: nextProject.name }))
+          }
         }
       }, [state.data, dirty])
 
+      useEffect(() => { setFocus('') }, [form.id])
+
       const update = patch => {
-        setForm(previous => ({ ...previous, ...patch }))
+        const change = { ...patch }
+        if (Object.prototype.hasOwnProperty.call(change, 'repo') && !String(change.repo ?? '').trim()) change.prWatch = false
+        setForm(previous => ({ ...previous, ...change }))
         setDirty(true)
         setNotice('')
         setActionError('')
       }
 
       const save = async () => {
-        if (!dirty || busy) return
+        if ((!dirty && !form.isNew) || busy) return
         setBusy('save')
         setActionError('')
         setNotice('')
         try {
-          const next = await api('project', 'PUT', {
+          const currentSaved = state.data?.projects?.find(project => project.id === form.id)
+          const payload = {
             repo: form.repo, directory: form.directory, testCommand: form.testCommand,
-            prWatch: { enabled: form.prWatch, intervalSeconds: state.data?.project?.prWatch?.intervalSeconds ?? 60 },
-          })
+            prWatch: { enabled: form.prWatch, intervalSeconds: currentSaved?.prWatch?.intervalSeconds ?? 60 },
+          }
+          if (form.id) payload.id = form.id
+          const next = await api('project', 'PUT', payload)
           revisionRef.current = Number(next.projectRevision ?? revisionRef.current)
-          setForm(formFromState(next))
+          selectedIdRef.current = next.selectedProjectId ?? null
+          setForm(formFromProject(next.project))
           setDirty(false)
           setNotice(t('save.saved'))
           state.refresh()
         } catch (error) {
+          setActionError(`${t('save.failed')} ${messageOf(error, t)}`)
+        } finally { setBusy('') }
+      }
+
+      const selectProject = async id => {
+        if (!id || busy) return
+        if (dirty) return
+        setBusy('select')
+        setActionError('')
+        setNotice('')
+        try {
+          const next = await api('project/select', 'POST', { projectId: id })
+          revisionRef.current = Number(next.projectRevision ?? revisionRef.current)
+          selectedIdRef.current = next.selectedProjectId ?? null
+          setForm(formFromProject(next.project))
+          setDirty(false)
+          setViewer(null)
+          state.refresh()
+        } catch (error) {
           setActionError(messageOf(error, t))
         } finally { setBusy('') }
+      }
+
+      const discardChanges = () => {
+        if (busy) return
+        revisionRef.current = Number(state.data?.projectRevision ?? revisionRef.current)
+        selectedIdRef.current = state.data?.selectedProjectId ?? null
+        setForm(formFromState(state.data))
+        setDirty(false)
+        setViewer(null)
+        setFocus('')
+        setNotice('')
+        setActionError('')
       }
 
       const pickDirectory = async () => {
@@ -492,7 +646,7 @@ window.__ModuleLoader__.load({
         setActionError('')
         setNotice('')
         try {
-          await api('run', 'POST', { action, focus: action === 'generate' ? focus : '' })
+          await api('run', 'POST', { action, focus: action === 'generate' ? focus : '', projectId: form.id })
           state.refresh()
         } catch (error) {
           setActionError(`${t('run.failed')} ${messageOf(error, t)}`)
@@ -505,7 +659,7 @@ window.__ModuleLoader__.load({
         setActionError('')
         setNotice('')
         try {
-          const response = await api('pr/check', 'POST', {})
+          const response = await api('pr/check', 'POST', { projectId: form.id })
           state.refresh()
           const result = response?.result
           if (!result) return
@@ -536,14 +690,57 @@ window.__ModuleLoader__.load({
         } finally { setOpening('') }
       }
 
+      const openAsset = async (runId, filePath, title) => {
+        if (!runId || !filePath) return
+        const name = title || baseName(filePath)
+        setViewer({ runId, path: filePath, title: name, loading: true, error: '', content: '', truncated: false })
+        try {
+          const value = await api(`runs/${encodeURIComponent(runId)}/asset?path=${encodeURIComponent(filePath)}`, 'GET')
+          setViewer(previous => (previous && previous.runId === runId && previous.path === filePath
+            ? { runId, path: value.path ?? filePath, title: name, loading: false, error: '', content: value.content ?? '', truncated: !!value.truncated }
+            : previous))
+        } catch (error) {
+          setViewer(previous => (previous && previous.runId === runId && previous.path === filePath
+            ? { runId, path: filePath, title: name, loading: false, error: messageOf(error, t), content: '', truncated: false }
+            : previous))
+        }
+      }
+
+      useEffect(() => {
+        if (!viewer) return
+        if (viewerRef.current?.scrollIntoView) viewerRef.current.scrollIntoView({ block: 'nearest' })
+        if (viewerTitleRef.current?.focus) viewerTitleRef.current.focus({ preventScroll: true })
+      }, [viewer?.runId, viewer?.path])
+
+      useEffect(() => {
+        if (!viewer) return
+        const onKeyDown = event => {
+          if (event.key === 'Escape') setViewer(null)
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [Boolean(viewer)])
+
       const data = state.data
-      const project = data?.project
-      const runs = data?.runs ?? []
-      const active = data?.activeRunId ? runs.find(run => run.id === data.activeRunId) : undefined
-      const queuedCount = runs.filter(run => run.status === 'queued').length
-      const ghMissing = data && !data.watcher?.ghFound
-      const checkDisabled = !project || !data?.watcher?.ghFound || !!busy || dirty
+      const formReady = initializedRef.current
+      const selectedProject = data?.project ?? null
+      const project = form.isNew
+        ? null
+        : (data?.projects?.find(item => item.id === form.id) ?? selectedProject)
+      const allRuns = data?.runs ?? []
+      const runs = project ? allRuns.filter(run => run.projectId === project.id) : []
+      const active = project && data?.activeRunId
+        ? allRuns.find(run => run.id === data.activeRunId && run.projectId === project.id)
+        : undefined
+      const queuedCount = project ? runs.filter(run => run.status === 'queued').length : 0
+      const watcher = project?.watcher ?? data?.watcher ?? null
+      const ghMissing = !!watcher && !watcher.ghFound
+      const checkDisabled = !project || !!project.local || !watcher?.ghFound || !!busy || dirty
       const canRun = !!project && !dirty
+      const repoPresent = form.repo.trim().length > 0
+      const externalSelectedProject = dirty && !form.isNew && data?.selectedProjectId && data.selectedProjectId !== form.id
+        ? (data.projects?.find(item => item.id === data.selectedProjectId) ?? null)
+        : null
 
       const summaryFor = run => (run && run.mode !== 'verify' ? (run.summary ?? '') : '')
 
@@ -555,20 +752,35 @@ window.__ModuleLoader__.load({
             h('p', { className: 'at-details-label' }, t('run.error')),
             h('pre', { className: 'at-pre' }, run.error)))
         }
-        if (run.stdoutTail) {
+        if (run.stdoutTail || run.stdoutLogPath) {
           blocks.push(h('div', { key: 'stdout', className: 'at-detail-block' },
             h('p', { className: 'at-details-label' }, t('run.stdout')),
-            h('pre', { className: 'at-pre' }, run.stdoutTail)))
+            run.stdoutTail ? h('pre', { key: 'stdout-tail', className: 'at-pre' }, run.stdoutTail) : null,
+            run.stdoutLogPath ? h('div', { key: 'stdout-actions', className: 'at-actions' },
+              h('button', {
+                type: 'button', className: 'at-button at-outline',
+                onClick: () => { void openAsset(run.id, run.stdoutLogPath, baseName(run.stdoutLogPath)) },
+              }, t('run.viewStdout'))) : null))
         }
-        if (run.stderrTail) {
+        if (run.stderrTail || run.stderrLogPath) {
           blocks.push(h('div', { key: 'stderr', className: 'at-detail-block' },
             h('p', { className: 'at-details-label' }, t('run.stderr')),
-            h('pre', { className: 'at-pre' }, run.stderrTail)))
+            run.stderrTail ? h('pre', { key: 'stderr-tail', className: 'at-pre' }, run.stderrTail) : null,
+            run.stderrLogPath ? h('div', { key: 'stderr-actions', className: 'at-actions' },
+              h('button', {
+                type: 'button', className: 'at-button at-outline',
+                onClick: () => { void openAsset(run.id, run.stderrLogPath, baseName(run.stderrLogPath)) },
+              }, t('run.viewStderr'))) : null))
         }
         if (run.reportPath) {
-          blocks.push(h('div', { key: 'report', className: 'at-run-meta' },
-            h('span', null, t('run.reportPath')),
-            h('code', { className: 'at-mono at-code' }, run.reportPath)))
+          blocks.push(h('div', { key: 'report', className: 'at-detail-block' },
+            h('p', { className: 'at-details-label' }, t('run.reportPath')),
+            h('div', { className: 'at-run-meta' },
+              h('code', { className: 'at-mono at-code' }, run.reportPath),
+              h('button', {
+                type: 'button', className: 'at-button at-outline',
+                onClick: () => { void openAsset(run.id, run.reportPath, baseName(run.reportPath)) },
+              }, t('run.viewReport')))))
         }
         if (!blocks.length) return null
         return h('details', { className: 'at-details' }, h('summary', null, t('run.details')), ...blocks)
@@ -587,21 +799,46 @@ window.__ModuleLoader__.load({
           h('h1', null, t('title')),
           h('p', { className: 'at-subtitle' }, t('subtitle'))))
 
+      const projectCard = h('section', { className: 'at-card', 'aria-labelledby': 'at-projects-title' },
+        h('h2', { id: 'at-projects-title' }, t('projects.title')),
+        h('p', null, t('projects.description')),
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-project-select' }, t('projects.label')),
+          h('select', {
+            id: 'at-project-select', className: 'at-input at-select',
+            value: form.isNew ? '__new__' : (form.id ?? data?.selectedProjectId ?? '__new__'),
+            disabled: !!busy || dirty,
+            onChange: event => {
+              const value = event.target.value
+              if (value === '__new__') {
+                setForm(emptyForm())
+                setDirty(true)
+                setViewer(null)
+                setActionError('')
+                setNotice('')
+                return
+              }
+              if (value !== form.id) void selectProject(value)
+            },
+          },
+          ...(data?.projects ?? []).map(item => h('option', { key: item.id, value: item.id },
+            projectOptionLabel(item, t))),
+          h('option', { key: '__new__', value: '__new__' }, t('projects.new')))),
+        externalSelectedProject ? h('div', { className: 'at-banner', role: 'status' },
+          h('span', null, t('projects.externalSelected', { name: externalSelectedProject.name })),
+          h('button', {
+            type: 'button', className: 'at-button at-outline', disabled: !!busy,
+            onClick: discardChanges,
+          }, t('projects.discardSwitch'))) : null,
+        data?.projects?.length ? null : h('p', { className: 'at-status' }, t('projects.empty')))
+
       const settings = h('section', { className: 'at-card', 'aria-labelledby': 'at-settings-title' },
         h('h2', { id: 'at-settings-title' }, t('settings.title')),
-        h('p', null, t('settings.description')),
+        h('p', null, form.isNew ? t('settings.newDescription') : t('settings.description')),
         h('form', {
           className: 'at-form',
           onSubmit: event => { event.preventDefault(); void save() },
         },
-        h('div', { className: 'at-field' },
-          h('label', { htmlFor: 'at-repo' }, t('repo.label')),
-          h('input', {
-            id: 'at-repo', className: 'at-input', type: 'text', autoComplete: 'off', spellCheck: false,
-            placeholder: t('repo.placeholder'), value: form.repo, disabled: !!busy,
-            onChange: event => update({ repo: event.target.value }),
-          }),
-          h('small', null, t('repo.hint'))),
         h('div', { className: 'at-field' },
           h('label', { htmlFor: 'at-directory' }, t('directory.label')),
           h('div', { className: 'at-dir' },
@@ -614,6 +851,14 @@ window.__ModuleLoader__.load({
               t('directory.choose'))),
           h('small', null, t('directory.hint'))),
         h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-repo' }, t('repo.label')),
+          h('input', {
+            id: 'at-repo', className: 'at-input', type: 'text', autoComplete: 'off', spellCheck: false,
+            placeholder: t('repo.placeholder'), value: form.repo, disabled: !!busy,
+            onChange: event => update({ repo: event.target.value }),
+          }),
+          h('small', null, t('repo.hint'))),
+        h('div', { className: 'at-field' },
           h('label', { htmlFor: 'at-test-command' }, t('testCommand.label')),
           h('input', {
             id: 'at-test-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
@@ -624,32 +869,37 @@ window.__ModuleLoader__.load({
         h('div', { className: 'at-switch-row' },
           h('div', { className: 'at-switch-text' },
             h('strong', { id: 'at-pr-watch-label' }, t('prWatch.label')),
-            h('span', null, t('prWatch.description'))),
+            h('span', null, t('prWatch.description')),
+            !repoPresent ? h('small', null, t('prWatch.local')) : null),
           h('button', {
-            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.prWatch,
-            'aria-labelledby': 'at-pr-watch-label', disabled: !!busy,
+            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.prWatch && repoPresent,
+            'aria-labelledby': 'at-pr-watch-label', disabled: !!busy || !repoPresent,
             onClick: () => update({ prWatch: !form.prWatch }),
           }, h('span', { className: 'at-switch-thumb' }))),
         h('div', { className: 'at-actions' },
           h('button', { type: 'submit', className: 'at-button at-primary', disabled: !dirty || !!busy },
-            busy === 'save' ? h(Spin) : null,
-            busy === 'save' ? (form.prWatch ? t('save.checkingPrs') : t('saving')) : t('save')),
+          busy === 'save' ? h(Spin) : null,
+          busy === 'save' ? (form.prWatch && repoPresent ? t('save.checkingPrs') : t('saving')) : t('save')),
+          dirty ? h('button', {
+            type: 'button', className: 'at-button at-outline', disabled: !!busy,
+            onClick: discardChanges,
+          }, t('projects.discard')) : null,
           dirty ? h('span', { className: 'at-status', role: 'status' }, t('save.dirty')) : null),
         ),
-        h('div', { className: 'at-actions', style: { paddingTop: 2 } },
+        project && !project.local ? h('div', { className: 'at-actions', style: { paddingTop: 2 } },
           h('button', {
             type: 'button', className: 'at-button at-outline', disabled: checkDisabled || !data,
             onClick: () => { void checkPrs() },
           }, busy === 'pr' ? h(Spin) : null, busy === 'pr' ? t('watcher.checkingButton') : t('watcher.check')),
-          dirty ? h('span', { className: 'at-status' }, t('watcher.dirty')) : null),
-        !data || !project ? null : h('div', { className: 'at-status', role: 'status', 'aria-live': 'polite', 'data-tone': ghMissing || data.watcher.lastError ? 'error' : 'normal' },
+          dirty ? h('span', { className: 'at-status' }, t('watcher.dirty')) : null) : null,
+        project && !project.local ? h('div', { className: 'at-status', role: 'status', 'aria-live': 'polite', 'data-tone': ghMissing || watcher.lastError ? 'error' : 'normal' },
           ghMissing ? t('watcher.ghMissing')
             : !project.prWatch.enabled ? t('watcher.disabled')
-            : data.watcher.lastError ? t('watcher.error', { message: data.watcher.lastError })
-            : data.watcher.running ? t('watcher.checking')
-            : [data.watcher.lastCheckAt ? t('watcher.last', { time: formatTime(data.watcher.lastCheckAt) ?? data.watcher.lastCheckAt }) : t('watcher.never'),
-              data.watcher.lastOpenCount ? t('watcher.open', { count: data.watcher.lastOpenCount }) : null].filter(Boolean).join(' · ')),
-        h('p', { className: 'at-footnote' }, t('prWatch.note')),
+            : watcher.lastError ? t('watcher.error', { message: watcher.lastError })
+            : watcher.running ? t('watcher.checking')
+            : [watcher.lastCheckAt ? t('watcher.last', { time: formatTime(watcher.lastCheckAt) ?? watcher.lastCheckAt }) : t('watcher.never'),
+              watcher.lastOpenCount ? t('watcher.open', { count: watcher.lastOpenCount }) : null].filter(Boolean).join(' · ')) : null,
+        project && !project.local ? h('p', { className: 'at-footnote' }, t('prWatch.note')) : null,
         h('p', { className: 'at-footnote' }, t('stateDir'), ' ', h('code', { className: 'at-mono at-code' }, data?.stateDir ?? '—')))
 
       const focusField = h('div', { className: 'at-field' },
@@ -730,19 +980,77 @@ window.__ModuleLoader__.load({
           detailsFor(run),
           run.sessionId ? h('div', { className: 'at-actions' },
             h('button', {
-              type: 'button', className: 'at-button at-ghost at-outline', disabled: !!opening,
+              type: 'button', className: 'at-button at-outline', disabled: !!opening,
               'aria-label': t('history.openFor', { title: run.title }),
               onClick: () => { void openSession(run.sessionId) },
             }, opening === run.sessionId ? h(Spin) : null,
             opening === run.sessionId ? t('history.opening') : t('history.open'))) : null)
       }
 
-      const history = h('section', { className: 'at-card', 'aria-labelledby': 'at-history-title' },
-        h('h2', { id: 'at-history-title' }, t('history.title')),
-        runs.length === 0 ? h('p', { className: 'at-empty' }, t('history.empty'))
-          : h('ul', { className: 'at-runs' }, runs.map(historyItem)))
+      const testAssets = collectAssets(runs, run => run.testFiles ?? [], (_run, path) => baseName(path))
+      const docAssets = collectAssets(
+        runs,
+        run => (run.unitDocPath ? [run.unitDocPath] : []),
+        (run, path) => run.unitDoc || baseName(path),
+      )
+      const reportAssets = collectAssets(
+        runs,
+        run => (run.reportPath ? [run.reportPath] : []),
+        (run, path) => run.title || baseName(path),
+      )
+      const assetGroups = [
+        { key: 'tests', title: t('assets.testFiles'), items: testAssets },
+        { key: 'docs', title: t('assets.testDocs'), items: docAssets },
+        { key: 'reports', title: t('assets.reports'), items: reportAssets },
+      ].filter(group => group.items.length)
 
-      const loading = !data && !state.error
+      const assetItem = asset => h('li', { className: 'at-asset-item', key: asset.path },
+        h('div', { className: 'at-asset-info' },
+          h('span', { className: 'at-asset-name' }, asset.label),
+          h('code', { className: 'at-mono at-asset-path' }, asset.path)),
+        h('button', {
+          type: 'button', className: 'at-button at-outline',
+          'aria-label': t('assets.viewFor', { name: asset.label }),
+          onClick: () => { void openAsset(asset.runId, asset.path, asset.label) },
+        }, t('assets.view')))
+
+      const assetsCard = project ? h('section', { className: 'at-card', 'aria-labelledby': 'at-assets-title' },
+        h('h2', { id: 'at-assets-title' }, t('assets.title')),
+        h('p', null, t('assets.description')),
+        assetGroups.length
+          ? h('div', { className: 'at-assets' },
+            ...assetGroups.map(group => h('div', { key: group.key, className: 'at-detail-block' },
+              h('h3', null, group.title),
+              h('ul', { className: 'at-asset-list' }, group.items.map(assetItem)))))
+          : h('p', { className: 'at-empty' }, t('assets.empty'))) : null
+
+      const assetViewer = viewer ? h('section', {
+        className: 'at-card at-asset-viewer', ref: viewerRef, 'aria-labelledby': 'at-asset-viewer-title',
+      },
+      h('div', { className: 'at-asset-head' },
+        h('div', { className: 'at-asset-info' },
+          h('h2', { id: 'at-asset-viewer-title', ref: viewerTitleRef, tabIndex: -1 }, t('assets.viewerTitle')),
+          h('p', { className: 'at-run-meta' },
+            h('span', null, t('assets.file')),
+            h('code', { className: 'at-mono at-code' }, viewer.title))),
+        h('button', {
+          type: 'button', className: 'at-button at-outline',
+          onClick: () => setViewer(null),
+        }, t('assets.close'))),
+      h('p', { className: 'at-footnote at-mono' }, viewer.path),
+      viewer.loading ? h('p', { className: 'at-empty', role: 'status' }, h(Spin), t('assets.loading'))
+        : viewer.error ? h('p', { className: 'at-alert', role: 'alert' }, viewer.error)
+        : h('pre', { className: 'at-pre' }, viewer.content),
+      viewer.truncated ? h('p', { className: 'at-footnote' }, t('assets.truncated')) : null) : null
+
+      const history = project ? h('section', { className: 'at-card', 'aria-labelledby': 'at-history-title' },
+        h('h2', { id: 'at-history-title' }, t('history.title')),
+        h('p', null, t('history.description')),
+        runs.length === 0 ? h('p', { className: 'at-empty' }, t('history.empty'))
+          : h('ul', { className: 'at-runs' }, runs.map(historyItem))) : null
+
+      const ready = !!data && formReady
+      const loading = (!data && !state.error) || (!!data && !formReady)
         ? h('section', { className: 'at-card' },
           h('p', { className: 'at-empty' }, h(Spin), t('loading')))
         : null
@@ -766,9 +1074,12 @@ window.__ModuleLoader__.load({
           header,
           alerts,
           loading,
-          data ? settings : null,
-          data ? runCard : null,
-          data ? history : null,
+          ready ? projectCard : null,
+          ready ? settings : null,
+          ready ? runCard : null,
+          ready ? assetViewer : null,
+          ready ? assetsCard : null,
+          ready ? history : null,
           h('p', { className: 'at-footnote' }, t('capability'))))
     }
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { apply } from '../index.js'
 import { nodeCommand, removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
@@ -157,6 +157,80 @@ test('the management API saves a project, starts verification and exposes its re
     assert.equal(run.json.run.id, final.id)
     const missing = await call(route, 'GET', '/auto-testing/api/runs/does-not-exist')
     assert.equal(missing.status, 404)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})
+
+test('the management API registers local projects, switches projects and serves run assets', async () => {
+  const root = tempDirectory('auto-testing-api-local-')
+  const firstDir = join(root, 'first')
+  const secondDir = join(root, 'second')
+  mkdirSync(firstDir)
+  mkdirSync(secondDir)
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const command = nodeCommand("console.log('# tests 1'); console.log('# pass 1'); console.log('# fail 0')", 0)
+
+    const saved = await call(route, 'PUT', '/auto-testing/api/project', {
+      directory: firstDir,
+      testCommand: command,
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.json.project.repo, '')
+    assert.equal(saved.json.project.local, true)
+    assert.equal(saved.json.project.prWatch.enabled, false)
+    assert.equal(saved.json.projects.length, 1)
+    const firstId = saved.json.project.id
+    assert.equal(saved.json.selectedProjectId, firstId)
+
+    const savedSecond = await call(route, 'PUT', '/auto-testing/api/project', {
+      directory: secondDir,
+      testCommand: command,
+    })
+    assert.equal(savedSecond.status, 200)
+    assert.equal(savedSecond.json.projects.length, 2)
+    assert.equal(savedSecond.json.project.directory, secondDir)
+    assert.notEqual(savedSecond.json.selectedProjectId, firstId)
+
+    const selected = await call(route, 'POST', '/auto-testing/api/project/select', { projectId: firstId })
+    assert.equal(selected.status, 200)
+    assert.equal(selected.json.selectedProjectId, firstId)
+    assert.equal(selected.json.project.directory, firstDir)
+
+    const started = await call(route, 'POST', '/auto-testing/api/run', { action: 'verify', projectId: firstId })
+    assert.equal(started.status, 200)
+    assert.equal(started.json.run.projectId, firstId)
+
+    let final
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await call(route, 'GET', '/auto-testing/api/state')
+      final = state.json.runs[0]
+      if (final.status === 'passed' && state.json.activeRunId === null) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(final.status, 'passed')
+    assert.equal(final.projectId, firstId)
+    assert.equal(final.directory, firstDir)
+
+    const report = await call(route, 'GET', `/auto-testing/api/runs/${encodeURIComponent(final.id)}/asset?path=${encodeURIComponent(final.reportPath)}`)
+    assert.equal(report.status, 200)
+    assert.match(report.json.content, /Auto testing run/)
+    const stdout = await call(route, 'GET', `/auto-testing/api/runs/${encodeURIComponent(final.id)}/asset?path=${encodeURIComponent(final.stdoutLogPath)}`)
+    assert.equal(stdout.status, 200)
+    assert.match(stdout.json.content, /# tests 1/)
+
+    const privateFile = join(firstDir, 'not-an-asset.txt')
+    writeFileSync(privateFile, 'not part of the run', 'utf8')
+    const denied = await call(route, 'GET', `/auto-testing/api/runs/${encodeURIComponent(final.id)}/asset?path=${encodeURIComponent(privateFile)}`)
+    assert.equal(denied.status, 400)
+    assert.match(denied.json.error, /not a test asset/i)
+
+    const missingPath = await call(route, 'GET', `/auto-testing/api/runs/${encodeURIComponent(final.id)}/asset`)
+    assert.equal(missingPath.status, 400)
   } finally {
     host.dispose()
     removeDirectory(root)

@@ -8,11 +8,14 @@ export const PLUGIN_NAME = 'auto-testing'
 export const TOOL_NAME = 'auto_testing'
 export const SESSION_PREFIX = 'auto-testing-'
 export const RUN_LIMIT = 60
-export const TERMINAL_STATUSES = new Set(['passed', 'failed', 'error', 'cancelled'])
-export const RUN_STATUSES = ['queued', 'running', 'passed', 'failed', 'error', 'cancelled']
+export const TERMINAL_STATUSES = new Set(['passed', 'failed', 'error', 'cancelled', 'skipped'])
+export const RUN_STATUSES = ['queued', 'running', 'passed', 'failed', 'error', 'cancelled', 'skipped']
 export const DEFAULT_PR_INTERVAL_SECONDS = 60
 export const MIN_PR_INTERVAL_SECONDS = 15
 export const MAX_PR_INTERVAL_SECONDS = 3600
+export const DEFAULT_CODE_INTERVAL_SECONDS = 300
+export const MIN_CODE_INTERVAL_SECONDS = 60
+export const MAX_CODE_INTERVAL_SECONDS = 24 * 60 * 60
 export const STATE_VERSION = 2
 
 /** Files or directories that identify a conversation workspace as a software project. */
@@ -163,6 +166,18 @@ export function normalizeProject(input, { checkFs = true } = {}) {
     || rawWatch.intervalSeconds < MIN_PR_INTERVAL_SECONDS || rawWatch.intervalSeconds > MAX_PR_INTERVAL_SECONDS)) {
     throw new Error(`prWatch.intervalSeconds must be an integer from ${MIN_PR_INTERVAL_SECONDS} to ${MAX_PR_INTERVAL_SECONDS}`)
   }
+  const rawCodeWatch = input.codeWatch ?? {}
+  const codeWatch = typeof rawCodeWatch === 'boolean' ? { enabled: rawCodeWatch } : rawCodeWatch
+  if (!codeWatch || typeof codeWatch !== 'object' || Array.isArray(codeWatch)) throw new Error('codeWatch must be an object')
+  if (codeWatch.enabled !== undefined && typeof codeWatch.enabled !== 'boolean') throw new Error('codeWatch.enabled must be true or false')
+  if (codeWatch.intervalSeconds !== undefined && (!Number.isInteger(codeWatch.intervalSeconds)
+    || codeWatch.intervalSeconds < MIN_CODE_INTERVAL_SECONDS || codeWatch.intervalSeconds > MAX_CODE_INTERVAL_SECONDS)) {
+    throw new Error(`codeWatch.intervalSeconds must be an integer from ${MIN_CODE_INTERVAL_SECONDS} to ${MAX_CODE_INTERVAL_SECONDS}`)
+  }
+  if (input.codeIntervalMinutes !== undefined && (!Number.isInteger(input.codeIntervalMinutes)
+    || input.codeIntervalMinutes < 1 || input.codeIntervalMinutes > 1440)) {
+    throw new Error('codeIntervalMinutes must be an integer from 1 to 1440')
+  }
   return {
     repo: repoInfo.repo,
     repoUrl: repoInfo.url,
@@ -171,6 +186,12 @@ export function normalizeProject(input, { checkFs = true } = {}) {
     prWatch: {
       enabled: !!repoInfo.repo && (rawWatch.enabled ?? true),
       intervalSeconds: rawWatch.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
+    },
+    codeWatch: {
+      enabled: codeWatch.enabled ?? false,
+      intervalSeconds: input.codeIntervalMinutes !== undefined
+        ? input.codeIntervalMinutes * 60
+        : (codeWatch.intervalSeconds ?? DEFAULT_CODE_INTERVAL_SECONDS),
     },
   }
 }
@@ -191,6 +212,14 @@ export function publicProject(project) {
     prWatch: {
       enabled: !!parsed && (project.prWatch?.enabled ?? true),
       intervalSeconds: project.prWatch?.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
+    },
+    codeWatch: {
+      enabled: project.codeWatch?.enabled === true,
+      intervalSeconds: Number.isInteger(project.codeWatch?.intervalSeconds)
+        && project.codeWatch.intervalSeconds >= MIN_CODE_INTERVAL_SECONDS
+        && project.codeWatch.intervalSeconds <= MAX_CODE_INTERVAL_SECONDS
+        ? project.codeWatch.intervalSeconds
+        : DEFAULT_CODE_INTERVAL_SECONDS,
     },
   }
 }
@@ -255,6 +284,14 @@ function sanitizeProjectRecord(value, pr, now) {
     && rawWatch.intervalSeconds <= MAX_PR_INTERVAL_SECONDS
     ? rawWatch.intervalSeconds
     : DEFAULT_PR_INTERVAL_SECONDS
+  const rawCodeWatch = value.codeWatch && typeof value.codeWatch === 'object' && !Array.isArray(value.codeWatch)
+    ? value.codeWatch
+    : {}
+  const codeIntervalSeconds = Number.isInteger(rawCodeWatch.intervalSeconds)
+    && rawCodeWatch.intervalSeconds >= MIN_CODE_INTERVAL_SECONDS
+    && rawCodeWatch.intervalSeconds <= MAX_CODE_INTERVAL_SECONDS
+    ? rawCodeWatch.intervalSeconds
+    : DEFAULT_CODE_INTERVAL_SECONDS
   const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim().slice(0, 160) : newProjectId()
   const name = typeof value.name === 'string' && value.name.trim()
     ? value.name.trim().slice(0, 120)
@@ -271,6 +308,14 @@ function sanitizeProjectRecord(value, pr, now) {
       intervalSeconds,
     },
     pr: sanitizePrTracking(pr, repo),
+    codeWatch: {
+      enabled: rawCodeWatch.enabled === true,
+      intervalSeconds: codeIntervalSeconds,
+      initialized: rawCodeWatch.initialized === true,
+      lastCheckAt: typeof rawCodeWatch.lastCheckAt === 'string' ? rawCodeWatch.lastCheckAt : null,
+      lastError: typeof rawCodeWatch.lastError === 'string' ? rawCodeWatch.lastError : null,
+      lastChangeAt: typeof rawCodeWatch.lastChangeAt === 'string' ? rawCodeWatch.lastChangeAt : null,
+    },
     createdAt: typeof value.createdAt === 'string' && value.createdAt ? value.createdAt : now,
     updatedAt: typeof value.updatedAt === 'string' && value.updatedAt
       ? value.updatedAt
@@ -458,15 +503,21 @@ function nonNegativeInteger(value) {
  * Validate the structured result a session or the Host writes for a run.
  * `requireCounts` and `requireUnitDoc` are set for agent-authored generate runs.
  */
-export function validateTestResult(value, { requireCounts = false, requireUnitDoc = false } = {}) {
+export function validateTestResult(value, { requireCounts = false, requireUnitDoc = false, allowSkipped = false } = {}) {
   let data = value
   if (typeof data === 'string') {
     try { data = JSON.parse(data) } catch { throw new Error('The result is not valid JSON') }
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The result must be a JSON object')
-  if (!['passed', 'failed'].includes(data.status)) throw new Error('The result status must be "passed" or "failed"')
+  const allowedStatuses = allowSkipped ? ['passed', 'failed', 'skipped'] : ['passed', 'failed']
+  if (!allowedStatuses.includes(data.status)) {
+    throw new Error(allowSkipped
+      ? 'The result status must be "passed", "failed", or "skipped"'
+      : 'The result status must be "passed" or "failed"')
+  }
+  const skipped = data.status === 'skipped'
   const command = typeof data.command === 'string' ? data.command.trim() : ''
-  if (!command) throw new Error('The result must include the command that was run')
+  if (!skipped && !command) throw new Error('The result must include the command that was run')
   let tests = null
   if (data.tests !== undefined && data.tests !== null) {
     if (typeof data.tests !== 'object' || Array.isArray(data.tests)) throw new Error('tests must be an object')
@@ -476,21 +527,21 @@ export function validateTestResult(value, { requireCounts = false, requireUnitDo
     const total = data.tests.total === undefined ? passed + failed : nonNegativeInteger(data.tests.total)
     if (total === undefined || total < passed + failed) throw new Error('tests.total must be an integer at least tests.passed + tests.failed')
     tests = { passed, failed, total }
-  } else if (requireCounts) {
+  } else if (requireCounts && !skipped) {
     throw new Error('The result must include tests.passed, tests.failed and tests.total')
   }
-  if (requireCounts && tests.total === 0 && data.status === 'passed') throw new Error('A passing run must include at least one unit test')
+  if (requireCounts && !skipped && tests && tests.total === 0 && data.status === 'passed') throw new Error('A passing run must include at least one unit test')
   if (tests && data.status === 'passed' && tests.failed > 0) throw new Error('A passing result cannot include failed tests')
   if (requireCounts && data.status === 'passed' && tests.total !== tests.passed) throw new Error('A passing result must report tests.total equal to tests.passed')
   const unitDoc = typeof data.unitDoc === 'string' ? data.unitDoc.trim() : ''
-  if (requireUnitDoc && !unitDoc) throw new Error('The result must name the unit test document in unitDoc')
+  if (requireUnitDoc && !skipped && !unitDoc) throw new Error('The result must name the unit test document in unitDoc')
   const testFiles = data.testFiles === undefined ? [] : data.testFiles
   if (!Array.isArray(testFiles) || testFiles.some(item => typeof item !== 'string' || !item.trim())) throw new Error('testFiles must be an array of paths')
   const error = typeof data.error === 'string' ? data.error.trim() : ''
   if (data.status === 'failed' && !(tests && tests.failed > 0) && !error) throw new Error('A failed result must report failed tests or an error')
   const summary = typeof data.summary === 'string' && data.summary.trim()
     ? data.summary.trim().slice(0, 4000)
-    : data.status === 'passed' ? 'Unit tests passed' : 'Unit tests failed'
+    : data.status === 'passed' ? 'Unit tests passed' : data.status === 'skipped' ? 'No feature change needs unit tests' : 'Unit tests failed'
   const codeFlow = data.codeFlow === undefined ? [] : data.codeFlow
   if (!Array.isArray(codeFlow) || codeFlow.some(item => typeof item !== 'string')) throw new Error('codeFlow must be an array of strings')
   return {
@@ -590,11 +641,28 @@ export function isTerminal(run) {
   return !!run && TERMINAL_STATUSES.has(run.status)
 }
 
-/** Prompt for an agent session that adds and runs unit tests, then writes the test document. */
-export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtime = {}, platform = process.platform, configCommand = '' }) {
+/**
+ * Prompt for an agent session that adds and runs unit tests, then writes the test document.
+ * `inline` marks a follow-up delivered into the user's existing conversation.
+ * `allowSkip` is used by conversations opened for detected local code changes.
+ */
+export function buildGeneratePrompt({
+  project, run, stateDir, focus = '', runtime = {}, platform = process.platform, configCommand = '',
+  resultFile = '', inline = false, changeSummary = '', allowSkip = false,
+}) {
   const preferredCommand = configCommand || project.testCommand || ''
+  const artifactsDir = join(stateDir, 'runs', run.id)
+  const resultPath = resultFile || join(artifactsDir, 'result.json')
   const lines = []
   lines.push('You are the Auto testing unit-test agent. Work only on unit tests for the project described below.')
+  if (inline) {
+    lines.push('')
+    lines.push('This task is a follow-up in the user\'s existing conversation, queued by the auto_testing tool. Continue in this conversation; do not create, fork, or open another conversation. Proceed directly with the work below.')
+  }
+  if (allowSkip) {
+    lines.push('')
+    lines.push('This task was triggered by local source changes. First decide whether the change set adds, modifies, or deletes a feature that needs unit tests. If it does not, use the skipped result described in step 6 and stop.')
+  }
   lines.push('')
   lines.push('## Project')
   lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
@@ -606,10 +674,18 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(the current local changes and the behaviour most recently developed)'}`)
   if (preferredCommand) lines.push(`- Preferred test command from the sidebar: ${preferredCommand}`)
   lines.push('')
+  if (changeSummary) {
+    lines.push('## Local source changes')
+    lines.push(changeSummary.trim())
+    lines.push('')
+  }
   lines.push('## Your job')
-  lines.push('1. Read the project README, requirement/design documents, manifests, existing tests, and the code that implements the requested feature. Trace the real code flow: entry point, call path, inputs, outputs, branches, errors, and side effects.')
+  if (allowSkip) {
+    lines.push('0. Review the local code changes above. If they are only refactoring, comments, formatting, generated files, documentation, or other changes that do not add, modify, or delete a user-visible or public feature needing new tests, write a skipped result in step 6 and stop. When in doubt, add focused tests for the changed behaviour.')
+  }
+  lines.push('1. Read the project README, requirement/design documents, manifests, existing tests, and the code that implements the requested feature or, for a code-change task, the changed behaviour. Trace the real code flow: entry point, call path, inputs, outputs, branches, errors, and side effects.')
   lines.push('2. Identify the unit-testable behaviour and the important edge cases. Reuse the project\'s test framework and conventions. If no framework exists, use the platform\'s standard runner (for example node:test, Python unittest/pytest) without adding an unneeded dependency.')
-  lines.push('3. Add or extend focused, deterministic unit tests for the requested feature and its critical edge cases. Tests must assert behaviour through public or stable interfaces, not assert that source text contains a string. Use temporary files/directories for filesystem tests and restore any global state you change. Do not use real network services, live APIs, browsers, timers that make the test slow, or random data without a fixed seed.')
+  lines.push('3. Add or extend focused, deterministic unit tests for the requested feature or changed behaviour and its critical edge cases. Tests must assert behaviour through public or stable interfaces, not assert that source text contains a string. Use temporary files/directories for filesystem tests and restore any global state you change. Do not use real network services, live APIs, browsers, timers that make the test slow, or random data without a fixed seed.')
   lines.push('4. Run the unit tests and record the exact command, pass/fail counts and any skipped tests. Use the actual output; do not invent numbers. If a test cannot run in this environment, report the blocker instead of claiming success.')
   lines.push('   If the request asks for coverage, or the project already has a coverage command, run that coverage command with the tests and record the coverage percentage, the command, and the important uncovered areas in the test document and the result summary. Do not add a coverage dependency unless the project already provides one; if coverage cannot run, say so.')
   lines.push('5. Write or update the test document `docs/testing/unit-tests.md` (keep an existing equivalent document if the project already has one and preserve useful content). Write it in the project\'s documentation language; if that is unclear, use Chinese. It must include:')
@@ -622,10 +698,19 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   lines.push('{ "status": "passed", "command": "the exact command you ran", "tests": { "passed": 0, "failed": 0, "total": 0 }, "testFiles": ["test/file.test.mjs"], "unitDoc": "docs/testing/unit-tests.md", "summary": "one short paragraph", "codeFlow": ["entry -> ..."] }')
   lines.push('```')
   lines.push('`status` is "passed" only when the unit test command exited successfully with at least one test and no failed tests. Use "failed" when tests fail, and include `"error"` with the reason when the run is blocked by a production bug, missing tool, or other blocker. The path in `unitDoc` must stay inside the project. `command` must be the real command, not a placeholder.')
+  if (allowSkip) {
+    lines.push('For this code-change task, if the change set does not add, modify, or delete a feature that needs new tests, do not add or change tests or the test document, and write a skipped result such as:')
+    lines.push('```json')
+    lines.push('{ "status": "skipped", "summary": "one short paragraph explaining why no feature change needs tests", "error": "" }')
+    lines.push('```')
+    lines.push('A skipped result may omit `command`, `tests`, `unitDoc`, `testFiles`, and `codeFlow`.')
+  }
   lines.push('Write `summary` in the same language as the test document (and the final reply). Keep test file paths and the command literal.')
   lines.push('')
   lines.push('## Rules')
   lines.push('- Only add or change tests, test support, and test documentation. Do not change production code merely to make a test pass. If you find a production bug, keep the failing test, report it in the result and test document, and set status to "failed".')
+  if (allowSkip) lines.push('- When writing a skipped result, do not add or change tests or the test document.')
+  if (inline) lines.push('- This task runs in the user\'s current conversation. Do not create, fork, or open another conversation, and do not switch workspaces.')
   lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration. Leave the working tree changes for review.')
   lines.push('- Do not install packages from the network unless the project already requires it and it is available. Do not modify lockfiles, CI, or unrelated files.')
   lines.push('- This run is unit tests only. Do not add combination, API end-to-end, session snapshot, browser end-to-end, or performance tests. Do not call the auto_testing tool from this conversation.')
@@ -633,8 +718,9 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   lines.push('')
   lines.push('## Host facts')
   lines.push(`- Run id: ${run.id}`)
-  lines.push(`- Run artifacts directory: ${join(stateDir, 'runs', run.id)}`)
-  lines.push(`- Result file to write last: ${join(stateDir, 'runs', run.id, 'result.json')}`)
+  lines.push(`- Run artifacts directory: ${artifactsDir}`)
+  lines.push(`- Result file to write last: ${resultPath}`)
+  if (inline) lines.push('- The result file above is inside the current conversation workspace. Do not write it under the host run artifacts directory.')
   if (runtime.node) {
     const runtimePath = platform === 'win32' ? win32 : posix
     lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the tests.`)
@@ -642,6 +728,25 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
   lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
   lines.push('')
-  lines.push('When you are done, reply in the test document\'s language with a short summary naming the test files, the test command and result, and the test document path. Do not present assumptions as verified facts.')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the test files, the test command and result, and the test document path. If you wrote a skipped result, reply with the reason instead. Do not present assumptions as verified facts.')
   return lines.join('\n')
+}
+
+/** Stable message id used to find the queued inline task in conversation events. */
+export function followupMessageId(runId) {
+  return `auto-testing:${runId}`
+}
+
+/**
+ * Message delivered through DSH's Agent.followup API. Its producer source marks
+ * it as automation rather than text typed by the user; unknown source kinds are
+ * part of the message-source contract and are rendered as opaque context.
+ */
+export function inlineFollowupMessage(runId, prompt) {
+  return {
+    id: followupMessageId(runId),
+    role: 'user',
+    content: [{ type: 'text', text: prompt }],
+    source: { kind: 'auto-testing', form: 'relay' },
+  }
 }

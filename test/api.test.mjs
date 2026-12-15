@@ -129,11 +129,15 @@ test('the management API saves a project, starts verification and exposes its re
       directory: projectDir,
       testCommand: command,
       prWatch: { enabled: false },
+      codeWatch: { enabled: true, intervalSeconds: 120 },
     })
     assert.equal(saved.status, 200)
     assert.equal(saved.json.project.repo, 'owner/name')
     assert.equal(saved.json.project.directory, projectDir)
     assert.equal(saved.json.project.testCommand, command)
+    assert.equal(saved.json.project.codeWatch.enabled, true)
+    assert.equal(saved.json.project.codeWatch.intervalSeconds, 120)
+    assert.equal(saved.json.project.codeWatchState.initialized, true)
 
     const started = await call(route, 'POST', '/auto-testing/api/run', { action: 'verify' })
     assert.equal(started.status, 200)

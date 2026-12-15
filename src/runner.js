@@ -1,16 +1,19 @@
 /** Run queue, DSH conversation runner, direct unit-test runner, and PR polling. */
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import {
   SESSION_PREFIX,
+  DEFAULT_CODE_INTERVAL_SECONDS,
   buildGeneratePrompt,
   deriveProjectName,
   detectTestCommand,
   directoriesEqual,
   directoryContains,
   emptyPrTracking,
+  followupMessageId,
   findRuntimePaths,
+  inlineFollowupMessage,
   isTerminal,
   looksLikeProjectDirectory,
   newProjectId,
@@ -24,6 +27,7 @@ import {
   validateTestResult,
   withExtraPath,
 } from './core.js'
+import { checkProjectCode, clearCodeSnapshot } from './code-watch.js'
 import { findGh, listOpenPrs } from './gh.js'
 import { createPrWorktree, removeWorktree } from './git.js'
 
@@ -91,6 +95,7 @@ export class AutoTesting {
     this.activeChild = null
     this.prChecks = new Map()
     this.prTimer = null
+    this.codeTimer = null
     this.startupTimers = new Set()
     this.stopped = false
     this.started = false
@@ -112,10 +117,21 @@ export class AutoTesting {
     }))
     await this.resume()
     this.ensurePrTimer()
+    this.ensureCodeTimer()
     for (const project of this.watchedProjects()) {
       const timer = setTimeout(() => {
         this.startupTimers.delete(timer)
         void this.checkPrs('startup', project.id)
+      }, 1500)
+      if (timer.unref) timer.unref()
+      this.startupTimers.add(timer)
+    }
+    for (const project of this.watchedCodeProjects()) {
+      const timer = setTimeout(() => {
+        this.startupTimers.delete(timer)
+        try { this.checkCodeChanges(project.id, 'startup') } catch (error) {
+          this.logger?.warn?.('auto-testing code check failed: %s', errorMessage(error))
+        }
       }, 1500)
       if (timer.unref) timer.unref()
       this.startupTimers.add(timer)
@@ -155,6 +171,7 @@ export class AutoTesting {
     this.stopped = true
     this.lifetime.abort()
     if (this.prTimer) { clearInterval(this.prTimer); this.prTimer = null }
+    if (this.codeTimer) { clearInterval(this.codeTimer); this.codeTimer = null }
     for (const timer of this.startupTimers) clearTimeout(timer)
     this.startupTimers.clear()
     for (const watch of this.watches.values()) { if (watch.timer) clearInterval(watch.timer) }
@@ -229,6 +246,10 @@ export class AutoTesting {
     return this.state.projects.filter(project => project.repo && project.prWatch?.enabled)
   }
 
+  watchedCodeProjects() {
+    return this.state.projects.filter(project => project.codeWatch?.enabled === true)
+  }
+
   /* ---------------------------------------------------------------- public state */
 
   emptyWatcher() {
@@ -287,6 +308,8 @@ export class AutoTesting {
         local: runProject.local,
       } : null,
       pr: run.pr ?? null,
+      inline: run.inline === true,
+      changeFiles: Array.isArray(run.changeFiles) ? run.changeFiles : [],
       sessionId: run.sessionId ?? null,
       createdAt: run.createdAt ?? null,
       startedAt: run.startedAt ?? null,
@@ -318,6 +341,12 @@ export class AutoTesting {
     const projects = this.state.projects.map(project => ({
       ...publicProject(project),
       watcher: this.watcherForProject(project),
+      codeWatchState: {
+        initialized: project.codeWatch?.initialized === true,
+        lastCheckAt: project.codeWatch?.lastCheckAt ?? null,
+        lastError: project.codeWatch?.lastError ?? null,
+        lastChangeAt: project.codeWatch?.lastChangeAt ?? null,
+      },
       createdAt: project.createdAt ?? null,
       updatedAt: project.updatedAt ?? null,
       runCount: this.state.runs.filter(run => run.projectId === project.id).length,
@@ -400,14 +429,28 @@ export class AutoTesting {
       : (typeof input.prWatch === 'boolean'
           ? { enabled: input.prWatch, intervalSeconds: previous?.prWatch?.intervalSeconds ?? 60 }
           : input.prWatch)
+    let codeWatchInput
+    if (input.codeWatch === undefined) {
+      codeWatchInput = previous?.codeWatch ?? { enabled: false, intervalSeconds: DEFAULT_CODE_INTERVAL_SECONDS }
+    } else if (typeof input.codeWatch === 'boolean') {
+      codeWatchInput = { ...(previous?.codeWatch ?? {}), enabled: input.codeWatch }
+    } else if (input.codeWatch && typeof input.codeWatch === 'object' && !Array.isArray(input.codeWatch)) {
+      codeWatchInput = { ...(previous?.codeWatch ?? {}), ...input.codeWatch }
+    } else {
+      codeWatchInput = input.codeWatch
+    }
     const normalized = normalizeProject({
       repo: repoInput,
       directory: directoryInput,
       testCommand: commandInput,
       prWatch: watchInput,
+      codeWatch: codeWatchInput,
+      ...(input.codeIntervalMinutes === undefined ? {} : { codeIntervalMinutes: input.codeIntervalMinutes }),
     }, { checkFs: true })
     const now = nowIso()
+    let resetCodeWatch = false
     if (!project) {
+      resetCodeWatch = true
       project = {
         id: newProjectId(),
         name: deriveProjectName(normalized),
@@ -416,29 +459,50 @@ export class AutoTesting {
         directory: normalized.directory,
         testCommand: normalized.testCommand,
         prWatch: normalized.prWatch,
+        codeWatch: {
+          ...normalized.codeWatch,
+          initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null,
+        },
         pr: emptyPrTracking(normalized.repo),
         createdAt: now,
         updatedAt: now,
       }
       this.state.projects.unshift(project)
     } else {
-      const resetTracking = project.repo !== normalized.repo || !directoriesEqual(project.directory, normalized.directory)
+      const directoryChanged = !directoriesEqual(project.directory, normalized.directory)
+      const resetTracking = project.repo !== normalized.repo || directoryChanged
+      const previousCodeWatch = project.codeWatch && typeof project.codeWatch === 'object' ? project.codeWatch : {}
+      resetCodeWatch = directoryChanged || (previousCodeWatch.enabled === true) !== (normalized.codeWatch.enabled === true)
       project.name = deriveProjectName(normalized)
       project.repo = normalized.repo
       project.repoUrl = normalized.repoUrl
       project.directory = normalized.directory
       project.testCommand = normalized.testCommand
       project.prWatch = normalized.prWatch
+      project.codeWatch = {
+        ...normalized.codeWatch,
+        ...(resetCodeWatch
+          ? { initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null }
+          : {
+              initialized: previousCodeWatch.initialized === true,
+              lastCheckAt: typeof previousCodeWatch.lastCheckAt === 'string' ? previousCodeWatch.lastCheckAt : null,
+              lastError: typeof previousCodeWatch.lastError === 'string' ? previousCodeWatch.lastError : null,
+              lastChangeAt: typeof previousCodeWatch.lastChangeAt === 'string' ? previousCodeWatch.lastChangeAt : null,
+            }),
+      }
       project.updatedAt = now
       if (!project.pr || typeof project.pr !== 'object') project.pr = emptyPrTracking(normalized.repo)
       if (resetTracking) project.pr = emptyPrTracking(normalized.repo)
       else project.pr.repo = normalized.repo
     }
+    if (resetCodeWatch) clearCodeSnapshot(this.config.stateDir, project.id)
     this.state.selectedProjectId = project.id
     this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
     this.persist()
     this.ensurePrTimer()
+    this.ensureCodeTimer()
     if (project.prWatch.enabled && !this.stopped) await this.checkPrs('config', project.id)
+    if (project.codeWatch.enabled && resetCodeWatch && !this.stopped) this.checkCodeChanges(project.id, 'config')
     return this.getState()
   }
 
@@ -446,11 +510,13 @@ export class AutoTesting {
    * Pick the project for a chat action, or register the local directory
    * currently open in the conversation when it has not been configured yet.
    */
-  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, prWatch } = {}) {
+  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, prWatch, codeWatch, codeIntervalMinutes } = {}) {
     const patch = {}
     if (repo !== undefined) patch.repo = repo
     if (testCommand !== undefined) patch.testCommand = testCommand
     if (prWatch !== undefined) patch.prWatch = prWatch
+    if (codeWatch !== undefined) patch.codeWatch = codeWatch
+    if (codeIntervalMinutes !== undefined) patch.codeIntervalMinutes = codeIntervalMinutes
     let project = null
     let newDirectory = ''
     let cwdDirectory = ''
@@ -490,6 +556,8 @@ export class AutoTesting {
         repo: repo === undefined ? '' : repo,
         ...(testCommand === undefined ? {} : { testCommand }),
         ...(prWatch === undefined ? {} : { prWatch }),
+        ...(codeWatch === undefined ? {} : { codeWatch }),
+        ...(codeIntervalMinutes === undefined ? {} : { codeIntervalMinutes }),
       })
       return this.getSelectedProject() ?? this.findProjectByDirectory(newDirectory)
     }
@@ -503,7 +571,10 @@ export class AutoTesting {
 
   /* ---------------------------------------------------------------- run queue */
 
-  createRun({ mode, trigger, focus = '', pr = null, projectId = this.state.selectedProjectId }) {
+  createRun({
+    mode, trigger, focus = '', pr = null, projectId = this.state.selectedProjectId,
+    inline = false, sessionId = null, changeSummary = '', changeFiles = [],
+  }) {
     const record = this.findProject(projectId)
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
     const project = publicProject(record)
@@ -516,6 +587,7 @@ export class AutoTesting {
     const run = {
       id, mode, trigger, type: 'unit', status: 'queued', title,
       focus: mode === 'generate' ? (typeof focus === 'string' ? focus.trim().slice(0, 2000) : '') : '',
+      inline: inline === true,
       projectId: record.id,
       project: {
         id: project.id, name: project.name, repo: project.repo, repoUrl: project.repoUrl, directory: project.directory,
@@ -525,7 +597,13 @@ export class AutoTesting {
         number: pr.number, title: pr.title, url: pr.url, headSha: pr.headSha,
         headRefName: pr.headRefName ?? '', baseRefName: pr.baseRefName ?? '', isDraft: !!pr.isDraft,
       } : null,
-      sessionId: null, createdAt: nowIso(), startedAt: null, finishedAt: null,
+      changeSummary: mode === 'generate' && typeof changeSummary === 'string' ? changeSummary.slice(0, 64 * 1024) : '',
+      changeFiles: mode === 'generate' && Array.isArray(changeFiles) ? changeFiles.slice(0, 200) : [],
+      markerId: inline ? followupMessageId(id) : null,
+      startSeq: null,
+      resultSourceFile: null,
+      sessionId: inline && typeof sessionId === 'string' && sessionId ? sessionId : null,
+      createdAt: nowIso(), startedAt: null, finishedAt: null,
       summary: '', error: '', tests: null, command: '', testFiles: [], unitDoc: null, unitDocPath: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
       stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
@@ -548,8 +626,14 @@ export class AutoTesting {
     }
   }
 
-  queueGenerate({ trigger = 'sidebar', focus = '', projectId = this.state.selectedProjectId } = {}) {
-    const run = this.createRun({ mode: 'generate', trigger, focus, projectId })
+  queueGenerate({
+    trigger = 'sidebar', focus = '', projectId = this.state.selectedProjectId,
+    inline = false, sessionId = null, changeSummary = '', changeFiles = [],
+  } = {}) {
+    if (inline && !(typeof sessionId === 'string' && sessionId)) {
+      throw new Error('An inline unit-test run needs the current conversation session')
+    }
+    const run = this.createRun({ mode: 'generate', trigger, focus, projectId, inline, sessionId, changeSummary, changeFiles })
     this.persist()
     this.pump()
     return this.getRun(run.id)
@@ -751,6 +835,96 @@ export class AutoTesting {
     }
   }
 
+  /* ---------------------------------------------------------------- local code watch */
+
+  ensureCodeTimer() {
+    if (this.codeTimer) { clearInterval(this.codeTimer); this.codeTimer = null }
+    if (this.stopped) return
+    const watched = this.watchedCodeProjects()
+    if (!watched.length) return
+    const seconds = Math.min(...watched.map(project => project.codeWatch.intervalSeconds ?? DEFAULT_CODE_INTERVAL_SECONDS))
+    this.codeTimer = setInterval(() => { this.checkDueCodeChanges('timer') }, Math.max(1, seconds) * 1000)
+    if (this.codeTimer.unref) this.codeTimer.unref()
+  }
+
+  checkDueCodeChanges(trigger) {
+    if (this.stopped) return
+    const now = Date.now()
+    for (const project of this.watchedCodeProjects()) {
+      if (this.stopped) return
+      const last = project.codeWatch?.lastCheckAt ? Date.parse(project.codeWatch.lastCheckAt) : 0
+      const interval = (project.codeWatch.intervalSeconds ?? DEFAULT_CODE_INTERVAL_SECONDS) * 1000
+      if (!last || !Number.isFinite(last) || now - last >= interval) {
+        try { this.checkCodeChanges(project.id, trigger) } catch (error) {
+          this.logger?.warn?.('auto-testing code check failed: %s', errorMessage(error))
+        }
+      }
+    }
+  }
+
+  hasPendingCodeChange(projectId) {
+    return this.state.runs.some(run => run.projectId === projectId && run.trigger === 'change' && !isTerminal(run))
+  }
+
+  isInlineSession(sessionId) {
+    return !!sessionId && this.state.runs.some(run => run.inline && run.sessionId === sessionId && !isTerminal(run))
+  }
+
+  checkCodeChanges(projectId = this.state.selectedProjectId, trigger = 'timer') {
+    const checkedAt = nowIso()
+    const project = projectId ? this.findProject(projectId) : this.getSelectedProject()
+    if (!project) return { checkedAt, skipped: true, error: 'Configure a project first' }
+    if (!project.codeWatch?.enabled) return { checkedAt, skipped: true, error: 'Code watch is disabled for this project' }
+    if (this.hasPendingCodeChange(project.id)) {
+      project.codeWatch.lastCheckAt = checkedAt
+      try { this.persist() } catch { /* Keep the previous durable state. */ }
+      return { checkedAt, skipped: true, busy: true, projectId: project.id }
+    }
+    let result
+    try {
+      result = checkProjectCode({ directory: project.directory, stateDir: this.config.stateDir, projectId: project.id })
+    } catch (error) {
+      project.codeWatch.lastCheckAt = checkedAt
+      project.codeWatch.lastError = errorMessage(error)
+      try { this.persist() } catch { /* An unsaved diagnostic is not worth breaking a poll. */ }
+      this.logger?.warn?.('auto-testing local code check failed: %s', project.codeWatch.lastError)
+      return { checkedAt, error: project.codeWatch.lastError, projectId: project.id, trigger }
+    }
+    project.codeWatch.initialized = true
+    project.codeWatch.lastCheckAt = checkedAt
+    project.codeWatch.lastError = null
+    if (result.baseline) {
+      try { this.persist() } catch { /* Keep the previous durable state. */ }
+      return { checkedAt, baseline: true, projectId: project.id, fileCount: result.fileCount, trigger }
+    }
+    if (!result.changed) {
+      try { this.persist() } catch { /* Keep the previous durable state. */ }
+      return { checkedAt, changed: false, projectId: project.id, fileCount: result.fileCount, trigger }
+    }
+    project.codeWatch.lastChangeAt = checkedAt
+    if (this.stopped) {
+      try { this.persist() } catch { /* Keep the previous durable state. */ }
+      return { checkedAt, skipped: true, projectId: project.id }
+    }
+    let run
+    try {
+      run = this.createRun({
+        mode: 'generate', trigger: 'change', focus: result.focus ?? '', projectId: project.id,
+        changeSummary: result.summary ?? '', changeFiles: result.changes ?? [],
+      })
+      this.persist()
+      this.pump()
+    } catch (error) {
+      project.codeWatch.lastError = errorMessage(error)
+      try { this.persist() } catch { /* Keep the previous durable state. */ }
+      return { checkedAt, error: project.codeWatch.lastError, projectId: project.id, trigger }
+    }
+    return {
+      checkedAt, changed: true, baseline: false, projectId: project.id, runId: run.id,
+      changes: result.changes, trigger,
+    }
+  }
+
   /* ---------------------------------------------------------------- generate conversation */
 
   async resolveAgent(run) {
@@ -768,6 +942,10 @@ export class AutoTesting {
     const directory = this.runDir(run.id)
     mkdirSync(directory, { recursive: true })
     const runtime = findRuntimePaths()
+    if (run.inline) {
+      await this.startInlineGenerate(run, project, directory, runtime)
+      return
+    }
     const generated = await this.ctx.sessionController.create({
       sessionId: `${SESSION_PREFIX}${run.id}`,
       workspaceId: (await this.ctx.workspaceRegistry.create(project.directory)).id,
@@ -785,6 +963,7 @@ export class AutoTesting {
     const prompt = buildGeneratePrompt({
       project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
       runtime, platform: process.platform, configCommand: project.testCommand,
+      changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
     })
     writeFileSync(join(directory, 'prompt.md'), prompt, 'utf8')
     const resultFile = join(directory, 'result.json')
@@ -805,10 +984,47 @@ export class AutoTesting {
     this.watchGenerate(run, agent)
   }
 
+  async startInlineGenerate(run, project, directory, runtime) {
+    const sessionId = typeof run.sessionId === 'string' && run.sessionId ? run.sessionId : ''
+    if (!sessionId) throw new Error('The current conversation is not available for the inline unit-test task')
+    const live = this.ctx.agents?.get?.(sessionId)
+    const agent = live ?? await this.resolveAgent(run)
+    if (!agent || typeof agent.followup !== 'function') {
+      throw new Error('The current conversation cannot accept a queued unit-test task')
+    }
+    run.sessionId = agent.id ?? sessionId
+    const sessionCwd = typeof agent.session?.header?.cwd === 'string' && agent.session.header.cwd.trim()
+      ? agent.session.header.cwd
+      : project.directory
+    const resultDirectory = join(sessionCwd, '.auto-testing', run.id)
+    mkdirSync(resultDirectory, { recursive: true })
+    const resultFile = join(resultDirectory, 'result.json')
+    rmSync(resultFile, { force: true })
+    run.markerId = run.markerId || followupMessageId(run.id)
+    run.resultSourceFile = resultFile
+    run.startSeq = Number(agent.session?.snapshotEvents?.()?.at(-1)?.seq ?? 0)
+    const prompt = buildGeneratePrompt({
+      project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
+      runtime, platform: process.platform, configCommand: project.testCommand,
+      resultFile, inline: true, changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
+    })
+    writeFileSync(join(directory, 'prompt.md'), prompt, 'utf8')
+    this.persist()
+    if (this.stopped) return
+    try {
+      await agent.followup(inlineFollowupMessage(run.id, prompt))
+    } catch (error) {
+      throw new Error(`Could not queue the unit-test task in the current conversation: ${errorMessage(error)}`)
+    }
+    if (this.stopped) return
+    this.watchGenerate(run, agent)
+  }
+
   watchGenerate(run, agent) {
     if (this.watches.has(run.id)) return
     const watch = {
-      agent, startSeq: Number(run.startSeq ?? 0), lastAgentError: '', lastAgentErrorAt: 0,
+      agent, startSeq: Number(run.startSeq ?? 0), markerId: run.markerId ?? null, inline: run.inline === true,
+      lastAgentError: '', lastAgentErrorAt: 0,
       startedAt: Date.now(), timer: null,
     }
     watch.timer = setInterval(() => this.tickGenerate(run.id), 2000)
@@ -827,7 +1043,27 @@ export class AutoTesting {
     const entry = [...this.watches.entries()].find(([, watch]) => watch.agent?.id === sessionId)
     if (!entry) return
     const [runId, watch] = entry
-    if (seq > watch.startSeq) this.scheduleGenerateFinalize(runId, 250, 0)
+    let events = []
+    try { events = watch.agent.session.snapshotEvents() } catch { events = [] }
+    if (this.taskFinished(watch, events, seq)) this.scheduleGenerateFinalize(runId, 250, 0)
+  }
+
+  markerEvent(watch, events) {
+    if (!watch.markerId) return null
+    return events.find(event => Number(event.seq ?? 0) > watch.startSeq
+      && event.type === 'user/message' && event.data?.id === watch.markerId) ?? null
+  }
+
+  taskFinished(watch, events, turnEndSeq = null) {
+    if (!watch.markerId) {
+      if (turnEndSeq !== null) return turnEndSeq > watch.startSeq
+      return events.some(event => event.type === 'turn/end' && Number(event.seq ?? 0) > watch.startSeq)
+    }
+    const marker = this.markerEvent(watch, events)
+    if (!marker) return false
+    const markerSeq = Number(marker.seq ?? 0)
+    if (turnEndSeq !== null) return turnEndSeq > markerSeq
+    return events.some(event => event.type === 'turn/end' && Number(event.seq ?? 0) > markerSeq)
   }
 
   tickGenerate(runId) {
@@ -837,7 +1073,7 @@ export class AutoTesting {
     if (this.stopped) { this.unwatchGenerate(runId); return }
     let events = []
     try { events = watch.agent.session.snapshotEvents() } catch { events = [] }
-    if (events.some(event => Number(event.seq) > watch.startSeq && event.type === 'turn/end')) {
+    if (this.taskFinished(watch, events)) {
       this.scheduleGenerateFinalize(runId, 250, 0)
       return
     }
@@ -846,7 +1082,8 @@ export class AutoTesting {
       this.scheduleGenerateFinalize(runId, 250, 0)
       return
     }
-    if (watch.lastAgentError && Date.now() - watch.lastAgentErrorAt > 5000 && watch.agent.status === 'idle') {
+    const taskStarted = !watch.markerId || !!this.markerEvent(watch, events)
+    if (taskStarted && watch.lastAgentError && Date.now() - watch.lastAgentErrorAt > 5000 && watch.agent.status === 'idle') {
       this.unwatchGenerate(runId)
       this.finishRun(runId, {
         status: 'error', summary: 'The unit-test conversation failed.',
@@ -856,10 +1093,14 @@ export class AutoTesting {
     }
     if (Date.now() - watch.startedAt > this.config.generateTimeoutMs) {
       this.unwatchGenerate(runId)
-      try { watch.agent.cancel({ kind: 'user' }, { keepInbox: false }) } catch { /* Ignore a stale agent. */ }
+      if (!watch.inline) {
+        try { watch.agent.cancel({ kind: 'user' }, { keepInbox: false }) } catch { /* Ignore a stale agent. */ }
+      }
       this.finishRun(runId, {
         status: 'error', summary: 'The unit-test conversation timed out.',
-        error: `The conversation did not finish within ${Math.round(this.config.generateTimeoutMs / 60_000)} minutes and was cancelled.`,
+        error: watch.inline
+          ? `The unit-test task did not finish within ${Math.round(this.config.generateTimeoutMs / 60_000)} minutes. The plugin stopped tracking it and did not cancel the user's conversation.`
+          : `The conversation did not finish within ${Math.round(this.config.generateTimeoutMs / 60_000)} minutes and was cancelled.`,
       })
     }
   }
@@ -881,51 +1122,73 @@ export class AutoTesting {
     const run = this.findRun(runId)
     if (!run || isTerminal(run) || this.stopped) return
     const directory = this.runDir(runId)
-    const resultFile = join(directory, 'result.json')
-    if (!existsSync(resultFile)) {
+    const resultPath = join(directory, 'result.json')
+    const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    if (!existsSync(sourceFile)) {
       if (attempt < 2) { this.scheduleGenerateFinalize(runId, 750, attempt + 1); return }
       const watch = this.watches.get(runId)
       const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
       this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
         summary: 'The unit-test conversation ended without a result.',
-        error: `The session finished without writing ${resultFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+        error: `The session finished without writing ${sourceFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
       return
     }
     try {
-      const value = validateTestResult(readFileSync(resultFile, 'utf8'), { requireCounts: true, requireUnitDoc: true })
-      const unitDocPath = resolveInside(run.project.directory, value.unitDoc)
-      if (!existsSync(unitDocPath) || !statSync(unitDocPath).isFile()) {
-        throw new Error(`The test document named in unitDoc does not exist: ${unitDocPath}`)
+      const value = validateTestResult(readFileSync(sourceFile, 'utf8'), {
+        requireCounts: true, requireUnitDoc: true, allowSkipped: run.trigger === 'change',
+      })
+      let unitDocPath = null
+      if (value.status !== 'skipped') {
+        unitDocPath = resolveInside(run.project.directory, value.unitDoc)
+        if (!existsSync(unitDocPath) || !statSync(unitDocPath).isFile()) {
+          throw new Error(`The test document named in unitDoc does not exist: ${unitDocPath}`)
+        }
       }
       const testFiles = value.testFiles.map(file => {
         try { return resolveInside(run.project.directory, file) } catch { return file }
       })
+      if (sourceFile !== resultPath) copyFileSync(sourceFile, resultPath)
       this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: value.status,
         command: value.command,
         tests: value.tests,
         testFiles,
-        unitDoc: value.unitDoc.replace(/\\/g, '/'),
+        unitDoc: value.unitDoc ? value.unitDoc.replace(/\\/g, '/') : null,
         unitDocPath,
         codeFlow: value.codeFlow,
         summary: value.summary,
         error: value.error,
-        resultPath: resultFile,
+        resultPath,
       })
     } catch (error) {
       const watch = this.watches.get(runId)
       const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+      if (sourceFile !== resultPath) {
+        try { copyFileSync(sourceFile, join(directory, 'invalid-result.json')) } catch { /* Best-effort diagnostic. */ }
+      }
       this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
         summary: 'The unit-test conversation returned an invalid result.',
         error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
     }
+  }
+
+  cleanupInlineResultSource(run) {
+    if (!run.inline || !run.resultSourceFile) return
+    const source = run.resultSourceFile
+    try { rmSync(source, { force: true }) } catch { /* The assistant may have moved it. */ }
+    const directory = dirname(source)
+    try { rmdirSync(directory) } catch { /* Keep a non-empty directory. */ }
+    try { rmdirSync(dirname(directory)) } catch { /* Keep a non-empty .auto-testing directory. */ }
   }
 
   lastAssistantText(agent) {
@@ -1100,10 +1363,17 @@ export class AutoTesting {
   /* ---------------------------------------------------------------- reports */
 
   reportMarkdown(run) {
+    const mode = run.mode === 'generate'
+      ? (run.inline
+          ? 'generate unit tests in the current conversation'
+          : run.trigger === 'change'
+            ? 'generate unit tests in a new conversation after local code changes'
+            : 'generate unit tests in a new conversation')
+      : 'run the unit-test command'
     const lines = [
       `# Auto testing run ${run.id}`, '',
       `- Status: **${run.status}**`,
-      `- Mode: ${run.mode === 'generate' ? 'generate unit tests in a new conversation' : 'run the unit-test command'}`,
+      `- Mode: ${mode}`,
       `- Trigger: ${run.trigger}`,
       `- Project: ${run.project?.name ?? deriveProjectName(run.project ?? {})}`,
       `- Repository: ${run.project?.repo || '(local project)'}`,
@@ -1123,6 +1393,11 @@ export class AutoTesting {
     if (run.exitCode !== null && run.exitCode !== undefined) lines.push(`- Exit code: ${run.exitCode}${run.timedOut ? ' (timed out)' : ''}`)
     lines.push('', '## Summary', '', run.summary || run.error || '(none)', '')
     if (run.error) lines.push('## Error', '', '```text', run.error, '```', '')
+    if (run.changeFiles?.length) {
+      lines.push('## Local source changes', '')
+      for (const change of run.changeFiles) lines.push(`- ${change.status}: \`${change.path}\``)
+      lines.push('')
+    }
     if (run.codeFlow?.length) {
       lines.push('## Code flow', '')
       for (const step of run.codeFlow) lines.push(`- ${step}`)

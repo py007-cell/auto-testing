@@ -10,7 +10,8 @@ Implemented:
 - reading the current conversation workspace (session header `cwd`) and registering a local project when the user asks for tests;
 - a `auto_testing` Agent tool with `unit`, `verify`, `status`, `configure`, `check_prs`;
 - serial run queue;
-- generation runs that create a new DSH conversation and validate its result;
+- generation runs that continue a chat request in the current conversation or create a new DSH conversation (sidebar generation and detected local code changes), validating the result;
+- optional local source-change watching with filesystem snapshots and prompt diffs;
 - direct unit-test command verification;
 - PR polling per watched GitHub project, per-head deduplication and detached worktrees;
 - per-project runs, test assets and test logs, readable through the sidebar API.
@@ -23,6 +24,7 @@ Not implemented: combination, API e2e, session snapshot, browser e2e or performa
 |---|---|
 | `index.js` | Cordis plugin `apply`: resolves Host config, owns the service, registers the tool, registers `/auto-testing/api/*`, starts/stops the service. |
 | `src/core.js` | Pure helpers, including input normalization, local-project detection, legacy state migration, command discovery, result validation, test count parsing and PR tracking. |
+| `src/code-watch.js` | Scans watched source files, stores content-addressed snapshots and builds bounded diff briefs for code-change conversations. |
 | `src/store.js` | Atomic `state.json` persistence, migration and corrupt-file recovery. |
 | `src/runner.js` | `AutoTesting`: state, queue, DSH session orchestration, shell execution, PR polling, reports. |
 | `src/gh.js` | Finds the GitHub CLI, reads PR rows and normalizes them. |
@@ -38,7 +40,7 @@ Not implemented: combination, API e2e, session snapshot, browser e2e or performa
    - queued runs are simply eligible for the next `pump()`;
    - an interrupted verify run becomes `error` because its subprocess is gone;
    - an interrupted generate run is reattached to its DSH conversation if that conversation can be resolved.
-5. A PR poll timer starts when at least one GitHub project has PR watch enabled. A startup check runs shortly after boot for every watched project.
+5. A PR poll timer starts when at least one GitHub project has PR watch enabled, and a local code-watch timer starts when at least one project has code watch enabled. Startup checks run shortly after boot for every watched project.
 
 ## Sidebar API
 
@@ -51,7 +53,7 @@ All routes are under `/auto-testing` and require:
 | Method and path | Operation |
 |---|---|
 | `GET /auto-testing/api/state` | Projects, selected project, per-project watcher state, queue/active run, recent run summaries. |
-| `PUT /auto-testing/api/project` | Create or update a project (optional `id`), validate and save settings. On first GitHub watch enable, wait for the PR baseline check. |
+| `PUT /auto-testing/api/project` | Create or update a project (optional `id`), validate and save settings. On first GitHub PR-watch enable it waits for the PR baseline check; enabling or changing local code watch resets/establishes its local baseline. |
 | `POST /auto-testing/api/project/select` | Select one registered project for the sidebar. |
 | `POST /auto-testing/api/run` | Queue `generate` or `verify` for the selected or specified `projectId`. |
 | `POST /auto-testing/api/pr/check` | Run one PR check immediately for a GitHub project. |
@@ -62,17 +64,19 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 
 ## Tool
 
-`ctx.tools.register` registers `auto_testing` for the Agent. It uses the same `AutoTesting` methods as the sidebar. It refuses calls made from an auto-testing worker conversation to avoid recursive runs.
+`ctx.tools.register` registers `auto_testing` for the Agent. It uses the same `AutoTesting` methods as the sidebar. It refuses calls made from an auto-testing worker conversation to avoid recursive runs, and it blocks non-`status` auto-testing calls while a queued inline run is active in the caller's conversation.
 
 | Action | Implementation |
 |---|---|
-| `unit` | Resolve/create the target project from explicit `projectId`/`directory`, containing project for the session `cwd`, a project-like `cwd`, or the selected project; `queueGenerate`, then optionally `waitForRun`. |
+| `unit` | Resolve/create the target project from explicit `projectId`/`directory`, containing project for the session `cwd`, a project-like `cwd`, or the selected project; queue an inline generation task in the caller's current conversation. |
 | `verify` | Same target resolution; `queueVerify`, then optionally `waitForRun`. |
 | `status` | `getState`/`getRun`. |
-| `configure` | Resolve/create/update a project; repo is optional, directory/projectId identifies the target. |
+| `configure` | Resolve/create/update a project; repo is optional, directory/projectId identifies the target. `codeWatch` and `codeIntervalMinutes` configure optional local source watching. |
 | `check_prs` | `checkPrs('tool', projectId)` for a GitHub project. |
 
-`unit` returns immediately after creating the conversation by default (`wait: false`), so the initiating conversation stays interactive; `wait: true` blocks for up to `maxWaitSeconds` (default 600, accepted range 5–600). `verify` waits by default. The tool call itself has an 11-minute timeout, enough for the maximum wait plus overhead. If the wait ends while the run is still in progress, the run continues; later `status` calls can read it.
+`unit` queues a follow-up through DSH's `Agent.followup` in the caller's current conversation and returns immediately; `wait` is ignored for `unit`. The follow-up uses a stable message id (`auto-testing:<run-id>`) and the plugin's message source with `form: "relay"`; the agent does not create, fork, or open another conversation. The current conversation resumes the test task in the next turn after the tool call's turn finishes. Sidebar `generate` still creates a new conversation.
+
+`verify` waits by default; pass `wait: false` to return after queueing. The tool call itself has an 11-minute timeout, enough for the maximum wait plus overhead. If a wait ends while the run is still in progress, the run continues; later `status` calls can read it.
 
 Target resolution for chat actions (highest priority first):
 
@@ -99,6 +103,7 @@ Persisted state in `<stateDir>/state.json`:
       id, name, repo, repoUrl, directory, testCommand,
       prWatch: { enabled, intervalSeconds },
       pr: { repo, initialized, seen: { "<pr-number>": "<head-sha>" }, lastCheckAt, lastError, lastOpenCount },
+      codeWatch: { enabled, intervalSeconds, initialized, lastCheckAt, lastError, lastChangeAt },
       createdAt, updatedAt
     }
   ],
@@ -109,7 +114,7 @@ Persisted state in `<stateDir>/state.json`:
 
 Legacy v1 state (`project` + `pr`) is migrated on load. Projects are derived from the legacy selected project plus distinct run project snapshots, and runs receive their `projectId` by directory. `projectRevision` increases on project saves and selection; the sidebar uses it to pull changes made by another caller (such as the chat `configure` action) into a clean form, without overwriting unsaved local edits. The selected project is exposed as a compatibility `project` property and its watcher as `watcher` in `getState()`.
 
-A run summary contains its `projectId`, project name/directory/local flag, mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`), status, optional repository, trigger PR, conversation ID (generate only), focus, test command, counts, test files, unit doc, code flow, report/result paths, stdout/stderr log paths and log tails. It never contains a GitHub token.
+A run summary contains its `projectId`, project name/directory/local flag, mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`/`change`), status, `inline` marker, optional repository, trigger PR, conversation ID (generate only), focus, changed-file list for code-change runs, test command, counts, test files, unit doc, code flow, report/result paths, stdout/stderr log paths and log tails. It never contains a GitHub token.
 
 Run assets are the recorded `testFiles`, `unitDocPath`, `reportPath`, `resultPath`, `stdoutLogPath` and `stderrLogPath`. `getRunAsset` only reads one of those recorded paths (test files must resolve inside the run's project directory) and returns text capped at 512 KiB.
 
@@ -120,10 +125,11 @@ Run status:
 ```text
 queued ─▶ running ─┬─▶ passed
                   ├─▶ failed
+                  ├─▶ skipped
                   └─▶ error
 ```
 
-`cancelled` is reserved in the data model but not currently produced by any path.
+`skipped` is produced only by a code-change generation conversation whose assistant decides the changed source does not need new tests. `cancelled` is reserved in the data model but not currently produced by any path.
 
 ## Queue
 
@@ -134,24 +140,56 @@ queued ─▶ running ─┬─▶ passed
 
 ## Generation run (`unit`)
 
-1. Check the project directory still exists.
-2. Build a prompt from project settings, focus, Host runtime paths and the result file path; persist it in `runs/<id>/prompt.md`.
+### New-conversation path (sidebar and local code changes)
+
+1. Check the project directory still exists and create `runs/<id>/`.
+2. Build a prompt from project settings, focus, Host runtime paths, the result file path and, for a code-change run, the bounded diff brief; persist it in `runs/<id>/prompt.md`.
 3. `ctx.workspaceRegistry.create(projectDir)` obtains or creates the DSH workspace.
 4. `ctx.sessionController.create` creates a new conversation with `agentPreset: 'standard'` and a deterministic id prefix `auto-testing-`.
 5. `permissionPresets.set(..., 'danger-full-access')` allows unattended file edits and shell execution.
-6. Rename the conversation to the run title: plugin name, project name and short run id, or a PR number. The run history separately shows the requested focus, so generated runs with the same project remain distinguishable.
+6. Rename the conversation to the run title: plugin name, project name and short run id; PR runs use a PR title.
 7. Record the session's current last event sequence and submit the prompt through `ctx.sessionController.prompt`.
-8. A watcher polls for `turn/end` and `agent/error`; the `session/event` listener also schedules finalization immediately when the turn ends.
-9. Finalization reads `runs/<id>/result.json` and validates it:
-   - status must be `passed` or `failed`;
-   - command must be present;
+
+### Inline chat path
+
+The `unit` tool passes the caller's `exec.agent.id` and `inline: true` to `queueGenerate`. `startGenerate` then:
+
+1. Resolves the current conversation's live Agent (or resumes it) and never calls `sessionController.create`, `workspaceRegistry.create`, `sessionController.rename` or `permissionPresets.set`. The conversation's existing permissions and model stay in place.
+2. Places the result handoff at `<session-header-cwd>/.auto-testing/<run-id>/result.json`, inside the current conversation workspace, and writes the prompt to the plugin run directory.
+3. Calls `Agent.followup` with a `user` message whose stable id is `auto-testing:<run-id>` and whose source is `{ kind: "auto-testing", form: "relay" }`. The message is a plugin-sourced context relay in the same conversation and wakes the next turn; no new conversation window is created.
+4. Watches for that specific marker message in session events. The `turn/end` of the turn that queued the task is ignored; finalization is scheduled only after the marker appeared and a later turn ended. This prevents the main conversation's current turn from being mistaken for the test task.
+5. On timeout, the run becomes `error` and the watcher stops, but the user's conversation is **not cancelled**. The workspace result file is left in place because the conversation may still be running.
+
+### Shared finalization
+
+The watcher polls for `turn/end` and `agent/error`; the `session/event` listener also schedules finalization immediately after the task turn ends.
+
+1. Read the result from `run.resultSourceFile` (inline) or `runs/<id>/result.json` (new conversation).
+2. Validate it:
+   - status must be `passed` or `failed`; a `change`-triggered code-change run may also end as `skipped`;
+   - command must be present for passed/failed runs;
    - counts must be non-negative and internally consistent;
    - a passing run needs at least one test and zero failures;
    - a failed run needs a failed test or an explicit error;
-   - `unitDoc` is required and must resolve to a file inside the project.
-10. The run record receives the count, files, document path and code-flow strings; `report.md` is written; waiters are notified.
+   - `unitDoc` is required and must resolve to a file inside the project for passed/failed runs;
+   - a `skipped` result needs only a summary and may omit command, tests, unitDoc, testFiles and codeFlow.
+3. For an inline result, copy the workspace result into the plugin run directory as `result.json`, then remove the temporary result file and its empty run directory. Invalid inline results may leave an `invalid-result.json` diagnostic in the run directory.
+4. Record counts, files, document path and code-flow strings; write `report.md`; notify waiters.
 
-The agent may only add tests/test support/docs. The prompt forbids commits, pushes, PR creation and production-code changes made solely to make tests pass. If the run times out, the conversation is cancelled and the run becomes `error`. If the conversation ends without a valid result, the run also becomes `error`, with the last assistant message attached to the error for diagnosis.
+The agent may only add tests/test support/docs. The prompt forbids commits, pushes, PR creation and production-code changes made solely to make tests pass. New-conversation runs use `danger-full-access`; inline runs use the current conversation's permissions and workspace rules. Writing outside the workspace or running a command that needs a wider sandbox (for example Node's test runner spawning child processes) can raise the conversation's normal approval prompt in that same conversation, and the plugin does not bypass it. If a run times out, a new-conversation run's conversation is cancelled; an inline run's conversation is left alone. If a conversation ends without a valid result, the run becomes `error`, with the last assistant message attached for diagnosis.
+
+## Local source watching
+
+Each project may enable `codeWatch` independently (off by default). `codeWatch.intervalSeconds` allows 60–86400 seconds and the sidebar exposes it in whole minutes (1–1440, default 5).
+
+1. `ensureCodeTimer` schedules checks for all projects with code watch enabled; `checkDueCodeChanges` checks each project when its own interval is due. Enabling code watch, or changing its directory, clears the stored snapshot and runs a baseline check synchronously.
+2. `src/code-watch.js` scans local files under the project directory. It keeps code extensions plus known project manifests, skips test directories/files, docs, examples, vendor/dependency/build/cache trees and `.auto-testing`, skips binary and files larger than 512 KiB, and fails the check with `lastError` above 5000 watched files.
+3. The snapshot is stored under `<stateDir>/code-watch/<project-hash>/` as a manifest of paths/hashes plus content-addressed file objects. The first check records a baseline and creates no run. Later checks compare hashes and classify each change as `added`, `modified` or `deleted`.
+4. A bounded summary lists all changed paths and includes added/deleted file contents or unified-style line diffs for modified files (first 3 context lines, capped per file and overall).
+5. A detected change set creates a **new-conversation generation run** with `trigger: 'change'`, the diff brief in the prompt, and a focus line naming the changed files. The conversation's prompt uses `allowSkip`; its assistant decides whether a feature was added, modified or deleted and needs tests. When no tests are needed it writes `status: "skipped"`; when needed it follows the normal test-generation path.
+6. Only one non-terminal code-change run per project is allowed. While one is queued/running, further checks record the time but do not queue another conversation; changes remain relative to the last snapshotted baseline and are considered again after the run finishes.
+
+The watcher checks **local files only**. GitHub repository changes continue to be detected by the existing PR watcher; there is no default-branch polling. Local projects without git are supported because detection uses filesystem snapshots, not `git diff`. Generated tests and docs are excluded so the auto-testing writeback does not loop back into another conversation.
 
 ## Direct verification run (`verify` and PR checks)
 
@@ -201,11 +239,12 @@ It uses only React from the module table and no Harness Client component package
 
 - polls `GET /state` every 2.5 seconds (slower while the page is hidden);
 - lists projects, switches the selected project through `POST /project/select`, and creates/edits projects with an optional GitHub repository;
+- configures optional local code watching (switch, interval in minutes and baseline/last-change status) independently from GitHub PR watch;
 - can pick a directory through `ctx.uiWorkspace.pickDirectory()`;
 - starts generation/verification runs;
 - checks PRs manually;
 - opens the generated conversation through the Client Session catalog and `ctx.uiWorkspace.openSession`;
-- shows active progress and only the selected project's recent runs, test counts, errors, document paths and PR links;
+- shows active progress and only the selected project's recent runs, test counts, errors, document paths, inline/code-change trigger labels, skipped outcomes and PR links;
 - lists the selected project's generated test files/test documents/reports and reads them through `GET /runs/:id/asset`; run details also open full stdout/stderr logs and report contents;
 - uses theme tokens (`--dsw-alias-*`) and has Chinese and English strings.
 

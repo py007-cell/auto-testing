@@ -111,6 +111,11 @@ test('the tool refuses recursive calls and rejects invalid arguments', async () 
     assert.equal(parseToolArgs({ action: 'unit' }).wait, false)
     assert.equal(parseToolArgs({ action: 'unit', wait: true }).wait, true)
     assert.equal(parseToolArgs({ action: 'verify' }).wait, true)
+    const parsed = parseToolArgs({ action: 'configure', codeWatch: true, codeIntervalMinutes: 5 })
+    assert.equal(parsed.codeWatch, true)
+    assert.equal(parsed.codeIntervalMinutes, 5)
+    await assert.rejects(tool.execute({ action: 'configure', codeWatch: 'yes' }), /codeWatch must be true or false/i)
+    await assert.rejects(tool.execute({ action: 'configure', codeIntervalMinutes: 0 }), /codeIntervalMinutes/i)
 
     const status = await tool.execute({ action: 'status' }, {})
     assert.equal(status.action, 'status')
@@ -137,11 +142,16 @@ test('the tool configures and verifies a local project without a GitHub reposito
       action: 'configure',
       directory: projectDir,
       testCommand: command,
+      codeWatch: true,
+      codeIntervalMinutes: 2,
     }, {})
     assert.equal(configured.action, 'configure')
     assert.equal(configured.project.repo, '')
     assert.equal(configured.project.local, true)
     assert.equal(configured.project.prWatch.enabled, false)
+    assert.equal(configured.project.codeWatch.enabled, true)
+    assert.equal(configured.project.codeWatch.intervalSeconds, 120)
+    assert.equal(configured.project.codeWatchState.initialized, true)
     assert.equal(configured.projects.length, 1)
     assert.equal(configured.selectedProjectId, configured.project.id)
 

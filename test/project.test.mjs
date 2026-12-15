@@ -75,7 +75,7 @@ test('a new local project can be registered explicitly without a GitHub reposito
   }
 })
 
-test('the unit tool targets the current conversation workspace and opens a new conversation for a local project', async () => {
+test('the unit tool targets the current conversation workspace and queues the task in the current conversation', async () => {
   const root = tempDirectory('auto-testing-local-tool-')
   try {
     const directory = join(root, 'local-feature')
@@ -102,6 +102,8 @@ test('the unit tool targets the current conversation workspace and opens a new c
           mode: 'generate',
           trigger: 'chat',
           status: 'queued',
+          inline: true,
+          sessionId: options.sessionId,
           title: 'auto-testing · local-feature · gen-local',
           projectId: project.id,
           project,
@@ -113,6 +115,7 @@ test('the unit tool targets the current conversation workspace and opens a new c
     const result = await tool.execute({
       action: 'unit',
       focus: 'the local feature I just wrote',
+      wait: true,
     }, {
       agent: { id: 'main-agent', session: { header: { cwd: directory } } },
     })
@@ -122,12 +125,17 @@ test('the unit tool targets the current conversation workspace and opens a new c
     assert.equal(calls[1].kind, 'queue')
     assert.equal(calls[1].options.projectId, project.id)
     assert.equal(calls[1].options.focus, 'the local feature I just wrote')
+    assert.equal(calls[1].options.inline, true)
+    assert.equal(calls[1].options.sessionId, 'main-agent')
     assert.equal(result.action, 'unit')
     assert.equal(result.runId, 'gen-local')
     assert.equal(result.status, 'queued')
     assert.equal(result.projectId, project.id)
     assert.equal(result.projectName, 'local-feature')
     assert.equal(result.directory, directory)
+    assert.equal(result.inline, true)
+    assert.equal(result.newConversation, false)
+    assert.equal(result.sessionId, 'main-agent')
   } finally {
     removeDirectory(root)
   }

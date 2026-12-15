@@ -21,6 +21,10 @@ test('StateStore keeps the same state reference while saving and reloads it', ()
       testCommand: '',
       prWatch: { enabled: false, intervalSeconds: 60 },
       pr: { repo: 'owner/name', initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 },
+      codeWatch: {
+        enabled: true, intervalSeconds: 120, initialized: true,
+        lastCheckAt: '2026-01-01T00:00:00.000Z', lastError: null, lastChangeAt: '2026-01-01T01:00:00.000Z',
+      },
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     })
@@ -37,6 +41,10 @@ test('StateStore keeps the same state reference while saving and reloads it', ()
     const reloaded = new StateStore(directory).get()
     assert.equal(reloaded.projects[0].repo, 'owner/name')
     assert.equal(reloaded.projects[0].directory, otherDir)
+    assert.equal(reloaded.projects[0].codeWatch.enabled, true)
+    assert.equal(reloaded.projects[0].codeWatch.initialized, true)
+    assert.equal(reloaded.projects[0].codeWatch.intervalSeconds, 120)
+    assert.equal(reloaded.projects[0].codeWatch.lastChangeAt, '2026-01-01T01:00:00.000Z')
     assert.equal(reloaded.selectedProjectId, 'project-1')
     assert.equal(reloaded.runs.length, 1)
     assert.ok(!readdirSync(directory).some(name => name.endsWith('.tmp')))
@@ -90,6 +98,7 @@ test('StateStore migrates legacy single-project state and keeps one project per 
     assert.equal(selected.pr.initialized, true)
     assert.deepEqual(selected.pr.seen, { 1: 'a' })
     assert.equal(loaded.projects.find(project => project.directory === second).repo, '')
+    assert.equal(loaded.projects.find(project => project.directory === first).codeWatch.enabled, false)
     assert.equal(loaded.runs.find(run => run.id === 'run-a').projectId, selected.id)
     assert.equal(loaded.runs.find(run => run.id === 'run-b').projectId, loaded.projects.find(project => project.directory === second).id)
   } finally { rmSync(directory, { recursive: true, force: true }) }

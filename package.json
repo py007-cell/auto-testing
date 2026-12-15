@@ -2,7 +2,7 @@
   "name": "auto-testing",
   "version": "0.1.0",
   "private": true,
-  "description": "Automated unit testing for local and GitHub projects: a multi-project sidebar, a unit-test agent tool, per-project test assets and logs, and pull-request-triggered verification.",
+  "description": "Automated unit testing for local and GitHub projects: a multi-project sidebar, same-conversation chat follow-ups, optional local code-change checks, per-project test assets and logs, and pull-request-triggered verification.",
   "license": "MIT",
   "type": "module",
   "exports": {

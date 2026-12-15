@@ -11,12 +11,12 @@ window.__ModuleLoader__.load({
     const zh = {
       panel: 'Auto testing',
       title: 'Auto testing',
-      subtitle: '为侧边栏中的本地项目或 GitHub 项目运行单元测试。生成会在新对话里编写并运行单元测试、记录代码流程；GitHub 项目可按新 PR 提交运行检查。',
+      subtitle: '为侧边栏中的本地项目或 GitHub 项目运行单元测试。侧边栏生成会在新对话里编写并运行测试；在对话里要求测试时会继续在当前对话执行。可选定期检查本地代码变化。',
       loading: '加载中…',
       loadFailed: '无法加载 Auto testing 状态。',
       apiOffline: '无法连接 Auto testing。请刷新页面或确认插件已启用。',
       'settings.title': '项目设置',
-      'settings.description': '选择本地项目或 GitHub 项目；每个项目独立保存测试命令、运行记录和测试资产。',
+      'settings.description': '选择本地项目或 GitHub 项目；每个项目独立保存测试命令、本地代码检查、运行记录和测试资产。',
       'settings.newDescription': '填写本地目录即可创建项目，GitHub 仓库可以留空。',
       'repo.label': 'GitHub 仓库（可选）',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -32,6 +32,15 @@ window.__ModuleLoader__.load({
       'prWatch.description': '仅 GitHub 项目可用：轮询打开的 PR，并在独立工作树中运行单元测试命令。开启时已打开的 PR 只记录为基线；之后的新 PR 和新推送会运行。',
       'prWatch.note': '目前 PR 检查只运行单元测试套件。',
       'prWatch.local': '本地项目没有 PR 检查；填写 GitHub 仓库后可开启。',
+      'codeWatch.label': '定期检查本地代码变化',
+      'codeWatch.description': '按间隔检查本地源码文件；首次启用只建立基线，之后检测到源码新增、修改或删除时会新开对话，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化仍由 PR 监听处理。',
+      'codeWatch.intervalLabel': '检查间隔（分钟）',
+      'codeWatch.intervalHint': '1 到 1440 分钟。代码变化会在下一次检查时触发。',
+      'codeWatch.initializing': '等待首次基线检查…',
+      'codeWatch.lastCheck': '上次检查 {time}',
+      'codeWatch.lastChange': '上次发现变化 {time}',
+      'codeWatch.error': '代码检查失败：{message}',
+      'codeWatch.invalidInterval': '检查间隔必须是 1 到 1440 之间的整数分钟。',
       'projects.title': '项目',
       'projects.description': '每个项目独立保存设置、运行记录、测试资产和测试日志。切换项目即可查看对应内容。',
       'projects.label': '选择项目',
@@ -64,7 +73,7 @@ window.__ModuleLoader__.load({
       'watcher.disabled': '自动 PR 监听已关闭。可以用「立即检查 PR」手动检查一次；启用并保存后会定时检查。',
       'watcher.dirty': '请先保存设置，再检查 PR。',
       'run.title': '运行单元测试',
-      'run.description': '生成会在新对话中编写并运行单元测试、写入 docs/testing/unit-tests.md 并梳理代码流程，适用于本地或 GitHub 项目。运行现有测试会直接在本地工作树执行已保存的测试命令。',
+      'run.description': '侧边栏生成会在新对话中编写并运行单元测试、写入 docs/testing/unit-tests.md 并梳理代码流程；在对话里让助手测试会在当前对话继续执行。运行现有测试会直接在本地工作树执行已保存的测试命令。',
       'run.focusLabel': '生成测试的关注点（可选）',
       'run.focusPlaceholder': '例如：新增的配置校验和错误分支',
       'run.generate': '生成单元测试',
@@ -77,20 +86,22 @@ window.__ModuleLoader__.load({
       'run.active': '当前运行',
       'run.progress': '单元测试运行中',
       'run.queuedCount': '另有 {count} 个排队的运行',
-      'run.chatHint': '也可以直接在对话里让助手测试当前项目，包括刚新建的本地项目。',
+      'run.chatHint': '在对话里让助手测试当前项目时，测试任务会在当前对话继续执行，不新开对话；侧边栏的生成按钮会新开对话。',
       'run.viewReport': '查看报告',
       'run.viewStdout': '查看完整输出',
       'run.viewStderr': '查看完整错误',
       'history.title': '测试日志与运行记录',
       'history.description': '仅显示当前项目的运行；展开运行可查看错误、完整测试输出和报告。',
-      'history.empty': '当前项目还没有运行记录。生成单元测试、运行现有单元测试或检查 PR 来开始。',
+      'history.empty': '当前项目还没有运行记录。生成单元测试、运行现有单元测试、检查 PR 或检测到本地代码变化来开始。',
       'history.open': '打开对话',
       'history.opening': '正在打开…',
-      'history.sessionNotListed': '新对话尚未出现在会话列表中，请稍后再试。',
+      'history.sessionNotListed': '对话尚未出现在会话列表中，请稍后再试。',
       'history.openFor': '打开对话：{title}',
       'mode.generate': '生成测试',
       'mode.verify': '单元测试验证',
       'trigger.chat': '对话',
+      'trigger.chatInline': '当前对话',
+      'trigger.change': '代码变化',
       'trigger.sidebar': '侧边栏',
       'trigger.pr': 'PR #{number}',
       'status.queued': '排队中',
@@ -99,6 +110,7 @@ window.__ModuleLoader__.load({
       'status.failed': '失败',
       'status.error': '错误',
       'status.cancelled': '已取消',
+      'status.skipped': '无需测试',
       tests: '{passed} 通过 · {failed} 失败 · {total} 总计',
       noTests: '无测试计数',
       'run.error': '错误',
@@ -134,12 +146,12 @@ window.__ModuleLoader__.load({
     const en = {
       panel: 'Auto testing',
       title: 'Auto testing',
-      subtitle: 'Unit tests for local projects and GitHub projects in your sidebar. Generate writes and runs tests in a separate conversation and documents the code flow; GitHub projects can run checks on every new PR head.',
+      subtitle: 'Unit tests for local projects and GitHub projects in your sidebar. Sidebar Generate opens a new conversation; tests requested in a chat continue in that conversation. Optional local code-change checks can trigger a new conversation.',
       loading: 'Loading…',
       loadFailed: 'Could not load Auto testing state.',
       apiOffline: 'Auto testing could not be reached. Refresh the page or check that the plugin is active.',
       'settings.title': 'Project settings',
-      'settings.description': 'Use a local project or a GitHub project; each project keeps its own test command, runs and test assets.',
+      'settings.description': 'Use a local project or a GitHub project; each project keeps its own test command, local code checks, runs and test assets.',
       'settings.newDescription': 'Enter a local directory to create a project. The GitHub repository can be left empty.',
       'repo.label': 'GitHub repository (optional)',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -155,6 +167,15 @@ window.__ModuleLoader__.load({
       'prWatch.description': 'GitHub projects only: polls open pull requests and runs the unit-test command in a detached worktree. Already-open PRs are recorded as a baseline when watching starts; new PRs and new pushes run.',
       'prWatch.note': 'PR checks currently run the unit-test suite only.',
       'prWatch.local': 'Local projects do not have PR checks. Add a GitHub repository to enable them.',
+      'codeWatch.label': 'Periodically check local code changes',
+      'codeWatch.description': 'Checks local source files on an interval. The first check only records a baseline; later changes to added, modified or deleted source open a new conversation so the test assistant can decide whether tests are needed. GitHub PR changes continue through PR watch.',
+      'codeWatch.intervalLabel': 'Check interval (minutes)',
+      'codeWatch.intervalHint': '1 to 1440 minutes. A code change triggers on the next check.',
+      'codeWatch.initializing': 'Waiting for the first baseline check…',
+      'codeWatch.lastCheck': 'Last checked {time}',
+      'codeWatch.lastChange': 'Last change detected {time}',
+      'codeWatch.error': 'Code check failed: {message}',
+      'codeWatch.invalidInterval': 'The check interval must be a whole number of minutes from 1 to 1440.',
       'projects.title': 'Projects',
       'projects.description': 'Each project keeps its own settings, runs, test assets and test logs. Switch projects to view the matching content.',
       'projects.label': 'Project',
@@ -187,7 +208,7 @@ window.__ModuleLoader__.load({
       'watcher.disabled': 'Automatic PR watch is off. Use Check PRs now for a one-off check, or enable it and save to check automatically.',
       'watcher.dirty': 'Save settings before checking PRs.',
       'run.title': 'Run unit tests',
-      'run.description': 'Generate writes unit tests, runs them, writes docs/testing/unit-tests.md and maps the code flow in a new conversation for local or GitHub projects. Run existing executes the saved test command in the current local tree.',
+      'run.description': 'Sidebar Generate writes tests, runs them, writes docs/testing/unit-tests.md and maps the code flow in a new conversation; tests requested through chat continue in that same conversation. Run existing executes the saved test command in the current local tree.',
       'run.focusLabel': 'Focus for generated tests (optional)',
       'run.focusPlaceholder': 'For example: the new config validation and its error cases',
       'run.generate': 'Generate unit tests',
@@ -200,20 +221,22 @@ window.__ModuleLoader__.load({
       'run.active': 'Active run',
       'run.progress': 'Unit-test run',
       'run.queuedCount': '{count} more queued',
-      'run.chatHint': 'You can also ask the assistant in chat to test the current project, including a newly created local project.',
+      'run.chatHint': 'When you ask the assistant in chat to test the current project, the task continues in that conversation without opening a new one. The sidebar Generate button still opens a new conversation.',
       'run.viewReport': 'View report',
       'run.viewStdout': 'View full output',
       'run.viewStderr': 'View full error',
       'history.title': 'Test logs and runs',
       'history.description': 'Only the current project\'s runs are shown. Expand a run to see errors, full test output and the report.',
-      'history.empty': 'This project has no runs yet. Generate unit tests, run existing tests or check a pull request to start one.',
+      'history.empty': 'This project has no runs yet. Generate unit tests, run existing tests, check a pull request or detect local code changes to start one.',
       'history.open': 'Open conversation',
       'history.opening': 'Opening…',
-      'history.sessionNotListed': 'The new conversation is not in the session list yet. Try again in a moment.',
+      'history.sessionNotListed': 'The conversation is not in the session list yet. Try again in a moment.',
       'history.openFor': 'Open conversation: {title}',
       'mode.generate': 'Generated tests',
       'mode.verify': 'Unit verification',
       'trigger.chat': 'Conversation',
+      'trigger.chatInline': 'This conversation',
+      'trigger.change': 'Code change',
       'trigger.sidebar': 'Sidebar',
       'trigger.pr': 'PR #{number}',
       'status.queued': 'Queued',
@@ -222,6 +245,7 @@ window.__ModuleLoader__.load({
       'status.failed': 'Failed',
       'status.error': 'Error',
       'status.cancelled': 'Cancelled',
+      'status.skipped': 'No tests needed',
       tests: '{passed} passed · {failed} failed · {total} total',
       noTests: 'No test count',
       'run.error': 'Error',
@@ -330,6 +354,7 @@ window.__ModuleLoader__.load({
 .at-run-status[data-status='failed'], .at-run-status[data-status='error'] { color: var(--dsw-alias-state-error-primary); }
 .at-run-status[data-status='running'] { color: var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary)); }
 .at-run-status[data-status='queued'] { color: var(--dsw-alias-state-warn-primary); }
+.at-run-status[data-status='skipped'] { color: var(--dsw-alias-label-secondary); }
 .at-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); overflow-wrap: anywhere; }
 .at-run-summary { color: var(--dsw-alias-label-secondary) !important; overflow-wrap: anywhere; }
 .at-mono { font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; }
@@ -471,6 +496,8 @@ window.__ModuleLoader__.load({
         directory: project?.directory ?? '',
         testCommand: project?.testCommand ?? '',
         prWatch: project?.prWatch?.enabled ?? false,
+        codeWatch: project?.codeWatch?.enabled ?? false,
+        codeIntervalMinutes: String(Math.round((project?.codeWatch?.intervalSeconds ?? 300) / 60)),
       }
     }
 
@@ -578,14 +605,23 @@ window.__ModuleLoader__.load({
 
       const save = async () => {
         if ((!dirty && !form.isNew) || busy) return
+        const codeMinutes = Number(form.codeIntervalMinutes)
+        if (form.codeWatch && (!Number.isInteger(codeMinutes) || codeMinutes < 1 || codeMinutes > 1440)) {
+          setActionError(t('codeWatch.invalidInterval'))
+          return
+        }
         setBusy('save')
         setActionError('')
         setNotice('')
         try {
           const currentSaved = state.data?.projects?.find(project => project.id === form.id)
+          const codeIntervalSeconds = form.codeWatch
+            ? codeMinutes * 60
+            : (currentSaved?.codeWatch?.intervalSeconds ?? 300)
           const payload = {
             repo: form.repo, directory: form.directory, testCommand: form.testCommand,
             prWatch: { enabled: form.prWatch, intervalSeconds: currentSaved?.prWatch?.intervalSeconds ?? 60 },
+            codeWatch: { enabled: form.codeWatch, intervalSeconds: codeIntervalSeconds },
           }
           if (form.id) payload.id = form.id
           const next = await api('project', 'PUT', payload)
@@ -876,6 +912,23 @@ window.__ModuleLoader__.load({
             'aria-labelledby': 'at-pr-watch-label', disabled: !!busy || !repoPresent,
             onClick: () => update({ prWatch: !form.prWatch }),
           }, h('span', { className: 'at-switch-thumb' }))),
+        h('div', { className: 'at-switch-row' },
+          h('div', { className: 'at-switch-text' },
+            h('strong', { id: 'at-code-watch-label' }, t('codeWatch.label')),
+            h('span', null, t('codeWatch.description'))),
+          h('button', {
+            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.codeWatch,
+            'aria-labelledby': 'at-code-watch-label', disabled: !!busy,
+            onClick: () => update({ codeWatch: !form.codeWatch }),
+          }, h('span', { className: 'at-switch-thumb' }))),
+        form.codeWatch ? h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-code-interval' }, t('codeWatch.intervalLabel')),
+          h('input', {
+            id: 'at-code-interval', className: 'at-input', type: 'number', min: 1, max: 1440, step: 1,
+            value: form.codeIntervalMinutes, disabled: !!busy,
+            onChange: event => update({ codeIntervalMinutes: event.target.value }),
+          }),
+          h('small', null, t('codeWatch.intervalHint'))) : null,
         h('div', { className: 'at-actions' },
           h('button', { type: 'submit', className: 'at-button at-primary', disabled: !dirty || !!busy },
           busy === 'save' ? h(Spin) : null,
@@ -900,6 +953,16 @@ window.__ModuleLoader__.load({
             : [watcher.lastCheckAt ? t('watcher.last', { time: formatTime(watcher.lastCheckAt) ?? watcher.lastCheckAt }) : t('watcher.never'),
               watcher.lastOpenCount ? t('watcher.open', { count: watcher.lastOpenCount }) : null].filter(Boolean).join(' · ')) : null,
         project && !project.local ? h('p', { className: 'at-footnote' }, t('prWatch.note')) : null,
+        project && project.codeWatch?.enabled ? h('div', {
+          className: 'at-status', role: 'status', 'aria-live': 'polite',
+          'data-tone': project.codeWatchState?.lastError ? 'error' : 'normal',
+        },
+        project.codeWatchState?.lastError ? t('codeWatch.error', { message: project.codeWatchState.lastError })
+          : !project.codeWatchState?.initialized || !project.codeWatchState?.lastCheckAt ? t('codeWatch.initializing')
+          : [t('codeWatch.lastCheck', { time: formatTime(project.codeWatchState.lastCheckAt) ?? project.codeWatchState.lastCheckAt }),
+            project.codeWatchState.lastChangeAt
+              ? t('codeWatch.lastChange', { time: formatTime(project.codeWatchState.lastChangeAt) ?? project.codeWatchState.lastChangeAt })
+              : null].filter(Boolean).join(' · ')) : null,
         h('p', { className: 'at-footnote' }, t('stateDir'), ' ', h('code', { className: 'at-mono at-code' }, data?.stateDir ?? '—')))
 
       const focusField = h('div', { className: 'at-field' },
@@ -952,7 +1015,8 @@ window.__ModuleLoader__.load({
             ? h('a', { className: 'at-link', href: run.pr.url, target: '_blank', rel: 'noreferrer' }, t('trigger.pr', { number: run.pr.number }))
             : t('trigger.pr', { number: run.pr.number })
         }
-        if (run.trigger === 'chat') return t('trigger.chat')
+        if (run.trigger === 'chat') return run.inline ? t('trigger.chatInline') : t('trigger.chat')
+        if (run.trigger === 'change') return t('trigger.change')
         return t('trigger.sidebar')
       }
 

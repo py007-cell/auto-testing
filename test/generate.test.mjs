@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { followupMessageId } from '../src/core.js'
 import { configureProject, createService, removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
 
 const DOCUMENT = 'docs/testing/unit-tests.md'
@@ -301,6 +302,211 @@ test('startGenerate wraps a prompt submission failure', async () => {
         /Could not submit the prompt to the unit-test conversation: inbox unavailable/,
       )
       assert.equal(service.watches.has(run.id), false)
+    } finally {
+      service.dispose()
+    }
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('startGenerate queues a plugin follow-up in the current conversation without creating a session', async () => {
+  const root = tempDirectory('auto-testing-inline-start-')
+  try {
+    const events = []
+    const followups = []
+    const unexpected = []
+    const agent = {
+      id: 'main-conversation',
+      status: 'running',
+      session: { header: { cwd: root }, snapshotEvents: () => events },
+      followup(message) { followups.push(message) },
+    }
+    const ctx = {
+      sessionController: {
+        create: async args => { unexpected.push('create'); return { sessionId: args.sessionId } },
+        resolveAgent: async () => { unexpected.push('resolveAgent'); return { agent } },
+        rename: async () => { unexpected.push('rename') },
+        prompt: async () => { unexpected.push('prompt') },
+      },
+      workspaceRegistry: { create: async () => { unexpected.push('workspace'); return { id: 'workspace-1' } } },
+      permissionPresets: { set: () => { unexpected.push('permission') } },
+      agents: { get: id => (id === agent.id ? agent : undefined) },
+    }
+    const { service, projectDir } = createService({ root, ctx })
+    await configureProject(service, { directory: projectDir })
+    const project = service.getSelectedProject()
+    const run = service.createRun({
+      mode: 'generate', trigger: 'chat', focus: 'the inline feature', inline: true,
+      sessionId: agent.id, projectId: project.id,
+    })
+    run.status = 'running'
+    service.state.activeRunId = run.id
+    mkdirSync(service.runDir(run.id), { recursive: true })
+    service.persist()
+
+    try {
+      await service.startGenerate(run)
+
+      assert.deepEqual(unexpected, [])
+      assert.equal(run.sessionId, agent.id)
+      assert.equal(run.markerId, followupMessageId(run.id))
+      assert.equal(run.startSeq, 0)
+      assert.equal(followups.length, 1)
+      const message = followups[0]
+      assert.equal(message.id, run.markerId)
+      assert.equal(message.role, 'user')
+      assert.deepEqual(message.source, { kind: 'auto-testing', form: 'relay' })
+      assert.equal(message.content[0].type, 'text')
+      const prompt = readFileSync(join(service.runDir(run.id), 'prompt.md'), 'utf8')
+      assert.equal(message.content[0].text, prompt)
+      assert.match(prompt, /the inline feature/)
+      assert.match(prompt, /follow-up in the user's existing conversation/i)
+      assert.match(prompt, /do not create, fork, or open another conversation/i)
+      const expectedResult = join(root, '.auto-testing', run.id, 'result.json')
+      assert.equal(run.resultSourceFile, expectedResult)
+      assert.ok(prompt.includes(expectedResult))
+      assert.equal(existsSync(join(root, '.auto-testing', run.id)), true)
+      assert.equal(service.watches.has(run.id), true)
+
+      service.onTurnEnd(agent.id, 5)
+      assert.equal(service.pendingFinalize.size, 0, 'the turn that queued the task is not the task turn')
+      events.push({ seq: 6, type: 'user/message', data: message })
+      service.onTurnEnd(agent.id, 10)
+      assert.equal(service.pendingFinalize.has(`${run.id}:0`), true)
+    } finally {
+      service.dispose()
+    }
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('finalizeGenerate reads an inline result from the conversation workspace and copies it into run artifacts', async () => {
+  const root = tempDirectory('auto-testing-inline-finalize-')
+  try {
+    const { service, projectDir, stateDir } = createService({ root })
+    await configureProject(service, { directory: projectDir })
+    const documentFile = writeUnitDocument(projectDir)
+    const project = service.getSelectedProject()
+    const run = service.createRun({
+      mode: 'generate', trigger: 'chat', inline: true, sessionId: 'main-conversation', projectId: project.id,
+    })
+    run.status = 'running'
+    service.state.activeRunId = run.id
+    const directory = service.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    const sourceFile = join(root, '.auto-testing', run.id, 'result.json')
+    mkdirSync(join(root, '.auto-testing', run.id), { recursive: true })
+    run.resultSourceFile = sourceFile
+    writeFileSync(sourceFile, resultJson(), 'utf8')
+    service.persist()
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'passed')
+    assert.equal(run.resultPath, join(directory, 'result.json'))
+    assert.equal(run.unitDocPath, documentFile)
+    assert.equal(existsSync(run.resultPath), true)
+    assert.equal(existsSync(sourceFile), false)
+    assert.equal(existsSync(join(root, '.auto-testing', run.id)), false)
+    assert.equal(existsSync(join(stateDir, 'runs', run.id, 'report.md')), true)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('a code-change run can complete with skipped when no feature needs new tests', async () => {
+  const root = tempDirectory('auto-testing-change-skipped-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, { directory: projectDir })
+    const project = service.getSelectedProject()
+    const run = service.createRun({ mode: 'generate', trigger: 'change', focus: 'local changes', projectId: project.id })
+    run.status = 'running'
+    service.state.activeRunId = run.id
+    const directory = service.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'result.json'), JSON.stringify({
+      status: 'skipped', summary: 'Only comments changed; no feature needs tests.', error: '',
+    }), 'utf8')
+    service.persist()
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'skipped')
+    assert.equal(run.tests, null)
+    assert.equal(run.command, '')
+    assert.equal(run.unitDoc, null)
+    assert.equal(run.unitDocPath, null)
+    assert.equal(run.summary, 'Only comments changed; no feature needs tests.')
+    assert.equal(run.resultPath, join(directory, 'result.json'))
+    assert.equal(service.getState().activeRunId, null)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('a skipped result is rejected for an ordinary chat generation run', async () => {
+  const root = tempDirectory('auto-testing-chat-skipped-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, { directory: projectDir })
+    const { run, directory } = prepareGenerateRun(service)
+    writeFileSync(join(directory, 'result.json'), JSON.stringify({
+      status: 'skipped', summary: 'not allowed for a direct test request',
+    }), 'utf8')
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'error')
+    assert.match(run.error, /status must be "passed" or "failed"/i)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('startGenerate for a code-change run opens a new conversation with the diff and skip instructions', async () => {
+  const root = tempDirectory('auto-testing-change-start-')
+  try {
+    const calls = []
+    const agent = { id: 'agent-change', session: { snapshotEvents: () => [] }, status: 'idle' }
+    const ctx = {
+      sessionController: {
+        create: async args => { calls.push(['create', args]); return { sessionId: args.sessionId } },
+        resolveAgent: async sessionId => { calls.push(['resolve', sessionId]); return { agent } },
+        rename: async args => { calls.push(['rename', args]) },
+        prompt: async (args, signal) => { calls.push(['prompt', args, signal]) },
+      },
+      workspaceRegistry: { create: async directory => { calls.push(['workspace', directory]); return { id: 'workspace-change' } } },
+      permissionPresets: { set: (session, preset) => { calls.push(['permission', session, preset]) } },
+      agents: { get: () => agent },
+    }
+    const { service, projectDir } = createService({ root, ctx })
+    await configureProject(service, { directory: projectDir })
+    const project = service.getSelectedProject()
+    const run = service.createRun({
+      mode: 'generate', trigger: 'change', focus: 'Local source changes (1 file): modified src/app.py',
+      changeSummary: 'Local source changes since the previous check (1 file):\n- modified: src/app.py\n\n-return "hi"\n+return "hello"',
+      projectId: project.id,
+    })
+    run.status = 'running'
+    service.state.activeRunId = run.id
+    mkdirSync(service.runDir(run.id), { recursive: true })
+    service.persist()
+
+    try {
+      await service.startGenerate(run)
+
+      assert.equal(run.sessionId, `auto-testing-${run.id}`)
+      assert.equal(run.inline, false)
+      const prompt = readFileSync(join(service.runDir(run.id), 'prompt.md'), 'utf8')
+      assert.match(prompt, /## Local source changes/)
+      assert.match(prompt, /- modified: src\/app\.py/)
+      assert.match(prompt, /"status": "skipped"/)
+      assert.match(prompt, /When in doubt, add focused tests/)
+      assert.equal(calls.find(call => call[0] === 'create')[1].sessionId, `auto-testing-${run.id}`)
+      assert.equal(calls.find(call => call[0] === 'prompt')[1].content[0].text, prompt)
     } finally {
       service.dispose()
     }

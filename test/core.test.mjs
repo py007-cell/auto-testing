@@ -8,7 +8,9 @@ import {
   deriveProjectName,
   detectTestCommand,
   directoryContains,
+  followupMessageId,
   findRuntimePaths,
+  inlineFollowupMessage,
   looksLikeProjectDirectory,
   normalizeProject,
   parseRepo,
@@ -74,6 +76,27 @@ test('normalizeProject validates and normalizes sidebar settings', () => {
   } finally { project.remove() }
 })
 
+test('normalizeProject validates optional local code watching and publishes its configuration', () => {
+  const project = temporaryProject()
+  try {
+    const defaults = normalizeProject({ directory: project.directory })
+    assert.deepEqual(defaults.codeWatch, { enabled: false, intervalSeconds: 300 })
+    const enabled = normalizeProject({
+      directory: project.directory,
+      codeWatch: { enabled: true, intervalSeconds: 120 },
+    })
+    assert.deepEqual(enabled.codeWatch, { enabled: true, intervalSeconds: 120 })
+    const minutes = normalizeProject({ directory: project.directory, codeWatch: true, codeIntervalMinutes: 15 })
+    assert.deepEqual(minutes.codeWatch, { enabled: true, intervalSeconds: 900 })
+    assert.equal(publicProject({ ...enabled, id: 'project-code', name: 'code' }).codeWatch.enabled, true)
+    assert.throws(() => normalizeProject({ directory: project.directory, codeWatch: { intervalSeconds: 59 } }), /codeWatch\.intervalSeconds/i)
+    assert.throws(() => normalizeProject({ directory: project.directory, codeWatch: { intervalSeconds: 86401 } }), /codeWatch\.intervalSeconds/i)
+    assert.throws(() => normalizeProject({ directory: project.directory, codeIntervalMinutes: 0 }), /codeIntervalMinutes/i)
+    assert.throws(() => normalizeProject({ directory: project.directory, codeIntervalMinutes: 1441 }), /codeIntervalMinutes/i)
+    assert.throws(() => normalizeProject({ directory: project.directory, codeIntervalMinutes: 1.5 }), /codeIntervalMinutes/i)
+  } finally { project.remove() }
+})
+
 test('local project helpers identify project folders and derive portable names', () => {
   const project = temporaryProject()
   try {
@@ -133,6 +156,20 @@ test('validateTestResult enforces honest result shapes', () => {
   const failed = validateTestResult({ status: 'failed', command: 'x', tests: { passed: 1, failed: 1 }, error: 'one failure' })
   assert.equal(failed.tests.total, 2)
   assert.equal(failed.status, 'failed')
+})
+
+test('validateTestResult accepts a skipped code-change result only when explicitly allowed', () => {
+  assert.throws(() => validateTestResult({ status: 'skipped', summary: 'docs only' }), /passed.*failed/i)
+  const skipped = validateTestResult({ status: 'skipped', summary: 'docs only', error: '' }, {
+    requireCounts: true, requireUnitDoc: true, allowSkipped: true,
+  })
+  assert.equal(skipped.status, 'skipped')
+  assert.equal(skipped.command, '')
+  assert.equal(skipped.tests, null)
+  assert.equal(skipped.unitDoc, '')
+  assert.equal(skipped.summary, 'docs only')
+  const defaultSummary = validateTestResult({ status: 'skipped' }, { allowSkipped: true })
+  assert.match(defaultSummary.summary, /No feature change needs unit tests/i)
 })
 
 test('parseTestCounts reads Node, Jest, Vitest, pytest and Mocha output', () => {
@@ -217,6 +254,39 @@ test('buildGeneratePrompt marks a local project without a GitHub repository', ()
   assert.match(prompt, /Repository: none \(local project\)/)
   assert.match(prompt, /Do not attempt any GitHub/)
   assert.doesNotMatch(prompt, /Repository: https:\/\/github\.com/)
+})
+
+test('buildGeneratePrompt describes an inline follow-up and the skip path for local code changes', () => {
+  const inline = buildGeneratePrompt({
+    project: { name: 'local-agent', repo: '', repoUrl: '', directory: 'C:\\work\\local-agent', testCommand: '' },
+    run: { id: 'gen-inline' }, stateDir: 'C:\\state\\auto-testing\\desktop', inline: true,
+    resultFile: 'C:\\work\\local-agent\\.auto-testing\\gen-inline\\result.json',
+  })
+  assert.match(inline, /follow-up in the user's existing conversation/i)
+  assert.match(inline, /do not create, fork, or open another conversation/i)
+  assert.match(inline, /Result file to write last: C:\\work\\local-agent\\\.auto-testing\\gen-inline\\result\.json/)
+  assert.match(inline, /Do not write it under the host run artifacts directory/)
+
+  const changed = buildGeneratePrompt({
+    project: { name: 'local-agent', repo: '', repoUrl: '', directory: 'C:\\work\\local-agent', testCommand: '' },
+    run: { id: 'gen-change' }, stateDir: 'C:\\state\\auto-testing\\desktop', allowSkip: true,
+    changeSummary: 'Local source changes since the previous check (1 file):\n- modified: src/app.py\n\n- old\n+ new',
+  })
+  assert.match(changed, /## Local source changes/)
+  assert.match(changed, /modified: src\/app\.py/)
+  assert.match(changed, /"status": "skipped"/)
+  assert.match(changed, /When in doubt, add focused tests/)
+  assert.match(changed, /A skipped result may omit/)
+  assert.match(changed, /When writing a skipped result/)
+
+  const runId = 'gen-followup'
+  assert.equal(followupMessageId(runId), 'auto-testing:gen-followup')
+  assert.deepEqual(inlineFollowupMessage(runId, 'do the work'), {
+    id: 'auto-testing:gen-followup',
+    role: 'user',
+    content: [{ type: 'text', text: 'do the work' }],
+    source: { kind: 'auto-testing', form: 'relay' },
+  })
 })
 
 test('findRuntimePaths finds bundled runtimes and withExtraPath prepends them', () => {

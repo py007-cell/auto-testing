@@ -90,7 +90,10 @@ function apiError(res, error) {
 
 export function parseToolArgs(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('auto_testing arguments must be an object')
-  const allowed = new Set(['action', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand', 'prWatch'])
+  const allowed = new Set([
+    'action', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand',
+    'prWatch', 'codeWatch', 'codeIntervalMinutes',
+  ])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
   if (!['unit', 'verify', 'status', 'configure', 'check_prs'].includes(input.action)) {
     throw new Error('action must be one of: unit, verify, status, configure, check_prs')
@@ -102,6 +105,11 @@ export function parseToolArgs(input) {
   if (input.directory !== undefined && (typeof input.directory !== 'string' || input.directory.length > 2000)) throw new Error('directory must be a string of at most 2000 characters')
   if (input.testCommand !== undefined && (typeof input.testCommand !== 'string' || input.testCommand.length > 4000)) throw new Error('testCommand must be a string of at most 4000 characters')
   if (input.prWatch !== undefined && typeof input.prWatch !== 'boolean') throw new Error('prWatch must be true or false')
+  if (input.codeWatch !== undefined && typeof input.codeWatch !== 'boolean') throw new Error('codeWatch must be true or false')
+  if (input.codeIntervalMinutes !== undefined && (!Number.isInteger(input.codeIntervalMinutes)
+    || input.codeIntervalMinutes < 1 || input.codeIntervalMinutes > 1440)) {
+    throw new Error('codeIntervalMinutes must be an integer from 1 to 1440')
+  }
   if (input.wait !== undefined && typeof input.wait !== 'boolean') throw new Error('wait must be true or false')
   if (input.maxWaitSeconds !== undefined && (!Number.isInteger(input.maxWaitSeconds) || input.maxWaitSeconds < 5 || input.maxWaitSeconds > 600)) {
     throw new Error('maxWaitSeconds must be an integer from 5 to 600')
@@ -115,6 +123,8 @@ export function parseToolArgs(input) {
     directory: input.directory === undefined ? undefined : input.directory.trim(),
     testCommand: input.testCommand,
     prWatch: input.prWatch,
+    codeWatch: input.codeWatch,
+    codeIntervalMinutes: input.codeIntervalMinutes,
     wait: input.wait ?? input.action !== 'unit',
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
@@ -136,6 +146,8 @@ function projectSummary(project) {
     local: project.local ?? !project.repo,
     testCommand: project.testCommand ?? '',
     prWatch: project.prWatch ?? null,
+    codeWatch: project.codeWatch ?? null,
+    codeWatchState: project.codeWatchState ?? null,
     watcher: project.watcher ?? null,
     runCount: project.runCount,
   }
@@ -149,13 +161,15 @@ function runResult(action, run, extra = {}) {
     status: run?.status ?? null,
     title: run?.title ?? null,
     sessionId: run?.sessionId ?? null,
-    newConversation: Boolean(run?.sessionId),
+    newConversation: Boolean(run?.sessionId) && run?.inline !== true,
+    inline: run?.inline === true,
     projectId: run?.projectId ?? run?.project?.id ?? null,
     projectName: run?.project?.name ?? null,
     directory: run?.project?.directory ?? null,
     local: run?.project?.local ?? !run?.project?.repo,
     repository: run?.project?.repo ?? null,
     tests: run?.tests ?? null,
+    changeFiles: run?.changeFiles ?? [],
     command: run?.command || null,
     summary: run?.summary ?? '',
     error: run?.error ?? '',
@@ -171,13 +185,13 @@ export function toolDefinition(service) {
     name: TOOL_NAME,
     description: [
       'Automated unit testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
-      "Use action 'unit' when the user asks to write or generate unit tests, asks to test a newly developed project, or otherwise wants a dedicated test-generation conversation:",
-      'it opens a separate DSH conversation that reads the local project docs and code, adds and runs unit tests, writes the test document, and returns the result.',
+      "Use action 'unit' when the user asks to write or generate unit tests, asks to test a newly developed project, or otherwise wants automated unit tests.",
+      "From a chat, unit queues a follow-up task in the current conversation: the current assistant continues in the same conversation window, reads the project docs and code, adds and runs unit tests, writes the test document, and returns the result. It does not open a new conversation.",
       'Local projects are registered automatically when an absolute directory is supplied; if directory is omitted, the tool uses a registered project containing the conversation workspace, auto-registers a project-like workspace, or falls back to the selected project only when that selected project lies inside the workspace. An unrelated workspace requires an explicit directory or projectId.',
-      "Use action 'verify' to run the configured or detected unit-test command in the local tree without opening a new conversation.",
-      "Use action 'status' to inspect a run or list the registered projects. Use action 'configure' to create or update a project; repo is optional for local projects.",
+      "Use action 'verify' to run the configured or detected unit-test command in the local tree in this conversation without opening a new conversation.",
+      "Use action 'status' to inspect a run or list the registered projects. Use action 'configure' to create or update a project; repo is optional for local projects. Configure can also enable optional local source-change watching through codeWatch and codeIntervalMinutes; GitHub repository changes continue to be handled by the existing PR watch.",
       "Use action 'check_prs' for an immediate pull-request check on a GitHub project.",
-      'A unit call returns immediately after starting the new conversation by default, so the main conversation stays interactive; pass wait=true to block up to 600 seconds. A verify call waits by default; pass wait=false to return after queueing.',
+      'A unit call returns immediately after queueing its follow-up in the current conversation; wait is ignored for unit. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -191,8 +205,10 @@ export function toolDefinition(service) {
         directory: { type: 'string', description: 'Absolute path to the project root. unit/verify target and auto-register a local project; configure creates or updates one.' },
         testCommand: { type: 'string', description: 'Optional unit-test command. For a local project that should measure coverage, include the coverage command. Omit to keep the current value.' },
         prWatch: { type: 'boolean', description: 'configure only: turn GitHub pull-request watching on or off. PR watch is unavailable for local projects.' },
-        wait: { type: 'boolean', description: 'unit: wait for completion (default false). verify: wait for completion (default true).' },
-        maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'unit/verify: maximum wait in seconds (default 600).' },
+        codeWatch: { type: 'boolean', description: 'configure only: turn periodic local source-change watching on or off. Off by default; GitHub repository PR changes are watched separately.' },
+        codeIntervalMinutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'configure only: minutes between local source-change checks (1-1440, default 5).' },
+        wait: { type: 'boolean', description: 'unit: ignored (the task always continues in this conversation). verify: wait for completion (default true).' },
+        maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'verify: maximum wait in seconds (default 600).' },
       },
       required: ['action'],
     },
@@ -205,6 +221,9 @@ export function toolDefinition(service) {
       const args = parseToolArgs(rawArgs)
       if (exec?.agent?.id?.startsWith(SESSION_PREFIX)) {
         throw new Error('An auto-testing conversation cannot start another auto-testing run. Complete the current run instead.')
+      }
+      if (args.action !== 'status' && service.isInlineSession?.(exec?.agent?.id)) {
+        throw new Error('The current conversation is already executing a queued auto-testing task. Let that task finish before starting another run.')
       }
       if (args.action === 'status') {
         if (args.runId) {
@@ -238,6 +257,8 @@ export function toolDefinition(service) {
             repo: args.repo,
             testCommand: args.testCommand,
             prWatch: args.prWatch,
+            codeWatch: args.codeWatch,
+            codeIntervalMinutes: args.codeIntervalMinutes,
           })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
@@ -281,6 +302,10 @@ export function toolDefinition(service) {
         }
       }
       if (args.action === 'unit') {
+        const sessionId = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
+        if (!sessionId) {
+          throw new Error('A chat unit-test task needs the current conversation. Use the Auto testing sidebar to start a separate conversation instead.')
+        }
         const project = await service.resolveProjectTarget({
           projectId: args.projectId,
           directory: args.directory,
@@ -288,18 +313,17 @@ export function toolDefinition(service) {
           repo: args.repo,
           testCommand: args.testCommand,
           prWatch: args.prWatch,
+          codeWatch: args.codeWatch,
+          codeIntervalMinutes: args.codeIntervalMinutes,
         })
-        const queued = service.queueGenerate({ trigger: 'chat', focus: args.focus, projectId: project.id })
+        const queued = service.queueGenerate({
+          trigger: 'chat', focus: args.focus, projectId: project.id, inline: true, sessionId,
+        })
         if (!queued) throw new Error('Could not queue a unit-test run')
-        if (!args.wait) return runResult('unit', queued, {
-          note: `Started in project "${project.name}". The test-generation work runs asynchronously in a new conversation; the main conversation stays available. Use action status with runId to get the sessionId and result.`,
-        })
-        const waited = await service.waitForRun(queued.id, { timeoutMs: args.maxWaitSeconds * 1000, signal: exec?.signal })
-        const run = waited.run ?? service.getRun(queued.id)
-        return runResult('unit', run, {
-          timedOut: waited.timedOut,
-          projectId: project.id,
-          note: run?.sessionId ? 'The test-generation work runs in the conversation identified by sessionId. Use action status for updates if this call timed out.' : '',
+        return runResult('unit', queued, {
+          inline: true,
+          newConversation: false,
+          note: `Queued for project "${project.name}" in this same conversation. The test-generation task will run as the next turn after you finish this response; no new conversation window is opened. Do not wait for it in this turn.`,
         })
       }
       const project = await service.resolveProjectTarget({
@@ -309,6 +333,8 @@ export function toolDefinition(service) {
         repo: args.repo,
         testCommand: args.testCommand,
         prWatch: args.prWatch,
+        codeWatch: args.codeWatch,
+        codeIntervalMinutes: args.codeIntervalMinutes,
       })
       const queued = service.queueVerify({ trigger: 'chat', projectId: project.id })
       if (!queued) throw new Error('Could not queue a unit-test verification run')

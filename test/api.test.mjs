@@ -1,0 +1,164 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { apply } from '../index.js'
+import { nodeCommand, removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
+
+const ORIGIN = 'http://127.0.0.1:49976'
+const GOOD_HEADERS = {
+  host: '127.0.0.1:49976',
+  origin: ORIGIN,
+  'x-auto-testing-request': '1',
+}
+
+/** Minimal Host context exposing only what `apply` registers. */
+function createHost() {
+  const disposers = []
+  const tools = new Map()
+  const routes = []
+  const ctx = {
+    logger: { info() {}, warn() {} },
+    effect(effect) {
+      const dispose = effect()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
+    },
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition)
+        return () => tools.delete(definition.name)
+      },
+    },
+    webServer: {
+      getOrigin: () => ORIGIN,
+      register(route) {
+        routes.push(route)
+        return () => {
+          const index = routes.indexOf(route)
+          if (index >= 0) routes.splice(index, 1)
+        }
+      },
+    },
+    on: () => () => {},
+  }
+  return {
+    ctx,
+    tools,
+    routes,
+    dispose() {
+      for (const dispose of disposers.reverse()) dispose()
+    },
+  }
+}
+
+function request(method, url, body, headers = GOOD_HEADERS) {
+  const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8')
+  const req = { method, url, headers }
+  req[Symbol.asyncIterator] = async function* () {
+    if (payload) yield payload
+  }
+  return req
+}
+
+function response() {
+  let complete
+  const finished = new Promise(resolve => { complete = resolve })
+  const res = {
+    statusCode: 0,
+    body: '',
+    writeHead(status) { this.statusCode = status },
+    end(body = '') {
+      this.body = String(body)
+      complete(this)
+    },
+  }
+  return { res, finished }
+}
+
+async function call(route, method, path, body, headers = GOOD_HEADERS) {
+  const { res, finished } = response()
+  await route.handler(request(method, path, body, headers), res)
+  await finished
+  return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : undefined }
+}
+
+async function routeFor(context) {
+  return context.routes.find(route => route.path === '/auto-testing')
+}
+
+test('the management API rejects requests without the same-origin signal', async () => {
+  const root = tempDirectory('auto-testing-api-guard-')
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const noHeader = await call(route, 'GET', '/auto-testing/api/state', undefined, { host: '127.0.0.1:49976' })
+    assert.equal(noHeader.status, 403)
+    const wrongHost = await call(route, 'GET', '/auto-testing/api/state', undefined, {
+      ...GOOD_HEADERS, host: 'evil.example:49976',
+    })
+    assert.equal(wrongHost.status, 403)
+    const wrongOrigin = await call(route, 'POST', '/auto-testing/api/run', { action: 'verify' }, {
+      ...GOOD_HEADERS, origin: 'http://evil.example',
+    })
+    assert.equal(wrongOrigin.status, 403)
+    // A loopback spelling of the same origin is accepted on this local management API.
+    const localhost = await call(route, 'GET', '/auto-testing/api/state', undefined, {
+      host: 'localhost:49976', origin: 'http://localhost:49976', 'x-auto-testing-request': '1',
+    })
+    assert.equal(localhost.status, 200)
+    assert.equal(localhost.json.project, null)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})
+
+test('the management API saves a project, starts verification and exposes its result', async () => {
+  const root = tempDirectory('auto-testing-api-flow-')
+  const projectDir = join(root, 'project')
+  mkdirSync(projectDir, { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const command = nodeCommand("console.log('# tests 1'); console.log('# pass 1'); console.log('# fail 0')", 0)
+    const saved = await call(route, 'PUT', '/auto-testing/api/project', {
+      repo: 'https://github.com/owner/name',
+      directory: projectDir,
+      testCommand: command,
+      prWatch: { enabled: false },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.json.project.repo, 'owner/name')
+    assert.equal(saved.json.project.directory, projectDir)
+    assert.equal(saved.json.project.testCommand, command)
+
+    const started = await call(route, 'POST', '/auto-testing/api/run', { action: 'verify' })
+    assert.equal(started.status, 200)
+    assert.equal(started.json.run.mode, 'verify')
+    assert.equal(started.json.run.status, 'running')
+
+    let final
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await call(route, 'GET', '/auto-testing/api/state')
+      assert.equal(state.status, 200)
+      final = state.json.runs[0]
+      if (final.status === 'passed' && state.json.activeRunId === null) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(final.status, 'passed')
+    assert.deepEqual(final.tests, { passed: 1, failed: 0, total: 1 })
+    assert.equal(final.command, command)
+
+    const run = await call(route, 'GET', `/auto-testing/api/runs/${encodeURIComponent(final.id)}`)
+    assert.equal(run.status, 200)
+    assert.equal(run.json.run.id, final.id)
+    const missing = await call(route, 'GET', '/auto-testing/api/runs/does-not-exist')
+    assert.equal(missing.status, 404)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

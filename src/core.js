@@ -1,0 +1,414 @@
+/** Pure helpers shared by the Host plugin, the Client API and the unit tests. */
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, posix, relative, resolve, win32 } from 'node:path'
+import { randomBytes } from 'node:crypto'
+
+export const PLUGIN_NAME = 'auto-testing'
+export const TOOL_NAME = 'auto_testing'
+export const SESSION_PREFIX = 'auto-testing-'
+export const RUN_LIMIT = 60
+export const TERMINAL_STATUSES = new Set(['passed', 'failed', 'error', 'cancelled'])
+export const RUN_STATUSES = ['queued', 'running', 'passed', 'failed', 'error', 'cancelled']
+export const DEFAULT_PR_INTERVAL_SECONDS = 60
+export const MIN_PR_INTERVAL_SECONDS = 15
+export const MAX_PR_INTERVAL_SECONDS = 3600
+
+const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/
+const REPO_PATTERN = /^[A-Za-z0-9._-]+$/
+
+/** Short, collision-resistant identity used for a run and its conversation. */
+export function newRunId(prefix = 'run') {
+  return `${prefix}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
+}
+
+/**
+ * Normalize a GitHub repository link or `owner/name` spelling.
+ * Only github.com and one repository path segment are accepted.
+ */
+export function parseRepo(input) {
+  if (typeof input !== 'string' || !input.trim()) throw new Error('Enter a GitHub repository such as https://github.com/owner/name')
+  let text = input.trim().replace(/^git\+/, '')
+  let owner
+  let name
+  if (/^https?:\/\//i.test(text)) {
+    let url
+    try { url = new URL(text) } catch { throw new Error('The GitHub link is not a valid URL') }
+    if (!['github.com', 'www.github.com'].includes(url.hostname.toLowerCase())) throw new Error('Only github.com repositories are supported')
+    const parts = url.pathname.replace(/\/+$/, '').split('/').filter(Boolean).map(part => decodeURIComponent(part))
+    if (parts.length !== 2) throw new Error('Use the repository root link, for example https://github.com/owner/name')
+    ;[owner, name] = parts
+  } else if (/^(?:git@github\.com:|ssh:\/\/git@github\.com\/)/i.test(text)) {
+    const match = text.match(/^(?:git@github\.com:|ssh:\/\/git@github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i)
+    if (!match) throw new Error('The SSH GitHub link must name one repository')
+    owner = match[1]
+    name = match[2]
+  } else {
+    const match = text.match(/^([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/)
+    if (!match) throw new Error('Enter a GitHub link or owner/name')
+    owner = match[1]
+    name = match[2]
+  }
+  name = name.replace(/\.git$/i, '')
+  if (!OWNER_PATTERN.test(owner)) throw new Error(`Invalid GitHub owner: ${owner}`)
+  if (!REPO_PATTERN.test(name) || name === '.' || name === '..') throw new Error(`Invalid repository name: ${name}`)
+  return { repo: `${owner}/${name}`, url: `https://github.com/${owner}/${name}`, owner, name }
+}
+
+/** Validate and normalize an absolute local directory. */
+export function normalizeDirectory(input, { check = true } = {}) {
+  if (typeof input !== 'string') throw new Error('Enter the project\'s local directory')
+  let text = input.trim()
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith('\'') && text.endsWith('\'')))) text = text.slice(1, -1)
+  if (!text) throw new Error('Enter the project\'s local directory')
+  if (text.includes('\0')) throw new Error('The local directory contains an invalid character')
+  if (process.platform === 'win32' ? !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(text) : !isAbsolute(text)) {
+    throw new Error('The local directory must be an absolute path')
+  }
+  const directory = resolve(text)
+  if (check) {
+    let info
+    try { info = statSync(directory) } catch { throw new Error(`The local directory does not exist: ${directory}`) }
+    if (!info.isDirectory()) throw new Error(`The local directory is not a folder: ${directory}`)
+  }
+  return directory
+}
+
+/** Accept project settings from the sidebar or the Host API. */
+export function normalizeProject(input, { checkFs = true } = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Project settings must be an object')
+  const repoInfo = parseRepo(input.repo ?? input.url ?? '')
+  const directory = normalizeDirectory(input.directory ?? '', { check: checkFs })
+  if (input.testCommand !== undefined && typeof input.testCommand !== 'string') throw new Error('testCommand must be a string')
+  const testCommand = (input.testCommand ?? '').trim()
+  if (testCommand.length > 4000) throw new Error('testCommand is limited to 4000 characters')
+  if (testCommand.includes('\0')) throw new Error('testCommand contains an invalid character')
+  const rawWatch = input.prWatch ?? {}
+  if (!rawWatch || typeof rawWatch !== 'object' || Array.isArray(rawWatch)) throw new Error('prWatch must be an object')
+  if (rawWatch.enabled !== undefined && typeof rawWatch.enabled !== 'boolean') throw new Error('prWatch.enabled must be true or false')
+  if (rawWatch.intervalSeconds !== undefined && (!Number.isInteger(rawWatch.intervalSeconds)
+    || rawWatch.intervalSeconds < MIN_PR_INTERVAL_SECONDS || rawWatch.intervalSeconds > MAX_PR_INTERVAL_SECONDS)) {
+    throw new Error(`prWatch.intervalSeconds must be an integer from ${MIN_PR_INTERVAL_SECONDS} to ${MAX_PR_INTERVAL_SECONDS}`)
+  }
+  return {
+    repo: repoInfo.repo,
+    repoUrl: repoInfo.url,
+    directory,
+    testCommand,
+    prWatch: {
+      enabled: rawWatch.enabled ?? true,
+      intervalSeconds: rawWatch.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
+    },
+  }
+}
+
+/** Stable public representation stored with a run and returned by the API. */
+export function publicProject(project) {
+  const parsed = parseRepo(project.repo)
+  return {
+    repo: parsed.repo,
+    repoUrl: parsed.url,
+    directory: project.directory,
+    testCommand: project.testCommand ?? '',
+    prWatch: {
+      enabled: project.prWatch?.enabled ?? true,
+      intervalSeconds: project.prWatch?.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
+    },
+  }
+}
+
+/** Empty persisted state. */
+export function emptyState() {
+  return {
+    version: 1,
+    projectRevision: 0,
+    project: { repo: '', directory: '', testCommand: '', prWatch: { enabled: true, intervalSeconds: DEFAULT_PR_INTERVAL_SECONDS } },
+    pr: { repo: '', initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 },
+    runs: [],
+    activeRunId: null,
+  }
+}
+
+function dedupe(items) {
+  return [...new Set(items.filter(Boolean))]
+}
+
+/**
+ * Locate the Node and Python runtimes bundled with DSH so local test commands can use them
+ * even when the Host's PATH does not. Returns executable paths and directories to prepend.
+ */
+export function findRuntimePaths({ env = process.env, home = homedir(), platform = process.platform } = {}) {
+  const paths = []
+  const result = { node: null, python: null, paths }
+  const roots = dedupe([
+    env.DSH_HOME ? join(env.DSH_HOME, 'dsh-runtimes') : null,
+    join(home, '.dsh', 'dsh-runtimes'),
+  ])
+  for (const root of roots) {
+    let runtimes
+    try { runtimes = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()) } catch { continue }
+    for (const runtime of runtimes) {
+      const deps = join(root, runtime.name, 'dependencies')
+      const nodeDir = join(deps, 'node', 'bin')
+      const node = join(nodeDir, platform === 'win32' ? 'node.exe' : 'node')
+      if (existsSync(node)) {
+        result.node ??= node
+        paths.push(nodeDir)
+      }
+      const pythonDirs = [join(deps, 'python'), join(deps, 'python', 'bin')]
+      const python = platform === 'win32'
+        ? [join(deps, 'python', 'python.exe')].find(existsSync)
+        : [join(deps, 'python', 'bin', 'python3'), join(deps, 'python', 'bin', 'python')].find(existsSync)
+      if (python) {
+        result.python ??= python
+        paths.push(...pythonDirs.filter(existsSync))
+        const scripts = join(pythonDirs[0], 'Scripts')
+        if (existsSync(scripts)) paths.push(scripts)
+      }
+    }
+  }
+  result.paths = dedupe(paths)
+  return result
+}
+
+/** Copy an environment with extra directories placed first on the platform PATH key. */
+export function withExtraPath(env, extraPaths, platform = process.platform) {
+  const result = { ...env }
+  const key = platform === 'win32'
+    ? (Object.keys(result).find(name => name.toLowerCase() === 'path') ?? 'Path')
+    : 'PATH'
+  const current = result[key] ?? ''
+  const separator = platform === 'win32' ? ';' : ':'
+  result[key] = dedupe([...extraPaths, ...String(current).split(separator)]).join(separator)
+  return result
+}
+
+function hasFile(directory, names) {
+  return names.some(name => existsSync(join(directory, name)))
+}
+
+/**
+ * Discover a unit-test command from the project itself. A package.json test script is run
+ * directly so a local verification does not require npm/pnpm on PATH.
+ */
+export function detectTestCommand(directory) {
+  const packageFile = join(directory, 'package.json')
+  if (existsSync(packageFile)) {
+    let pkg
+    try { pkg = JSON.parse(readFileSync(packageFile, 'utf8')) } catch { pkg = undefined }
+    if (pkg && typeof pkg === 'object') {
+      const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {}
+      for (const key of ['test:unit', 'test']) {
+        if (typeof scripts[key] === 'string' && scripts[key].trim()) {
+          return { command: scripts[key].trim(), source: `package.json scripts.${key}` }
+        }
+      }
+      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) }
+      if (hasFile(directory, ['vitest.config.ts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.mts', 'vitest.config.cjs'])
+        || deps.vitest) return { command: 'vitest run', source: 'vitest' }
+      if (hasFile(directory, ['jest.config.ts', 'jest.config.js', 'jest.config.mjs', 'jest.config.cjs'])
+        || deps.jest) return { command: 'jest', source: 'jest' }
+    }
+  }
+  const pyproject = join(directory, 'pyproject.toml')
+  if (hasFile(directory, ['pytest.ini', 'tox.ini', 'setup.cfg'])
+    || (existsSync(pyproject) && /\[tool\.pytest/.test(readFileSync(pyproject, 'utf8')))) {
+    return { command: 'python -m pytest -q', source: existsSync(pyproject) && /\[tool\.pytest/.test(readFileSync(pyproject, 'utf8')) ? 'pyproject.toml' : 'pytest configuration' }
+  }
+  if (existsSync(join(directory, 'go.mod'))) return { command: 'go test ./...', source: 'go.mod' }
+  if (existsSync(join(directory, 'Cargo.toml'))) return { command: 'cargo test', source: 'Cargo.toml' }
+  return null
+}
+
+function nonNegativeInteger(value) {
+  return Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
+/**
+ * Validate the structured result a session or the Host writes for a run.
+ * `requireCounts` and `requireUnitDoc` are set for agent-authored generate runs.
+ */
+export function validateTestResult(value, { requireCounts = false, requireUnitDoc = false } = {}) {
+  let data = value
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data) } catch { throw new Error('The result is not valid JSON') }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The result must be a JSON object')
+  if (!['passed', 'failed'].includes(data.status)) throw new Error('The result status must be "passed" or "failed"')
+  const command = typeof data.command === 'string' ? data.command.trim() : ''
+  if (!command) throw new Error('The result must include the command that was run')
+  let tests = null
+  if (data.tests !== undefined && data.tests !== null) {
+    if (typeof data.tests !== 'object' || Array.isArray(data.tests)) throw new Error('tests must be an object')
+    const passed = nonNegativeInteger(data.tests.passed)
+    const failed = nonNegativeInteger(data.tests.failed)
+    if (passed === undefined || failed === undefined) throw new Error('tests.passed and tests.failed must be non-negative integers')
+    const total = data.tests.total === undefined ? passed + failed : nonNegativeInteger(data.tests.total)
+    if (total === undefined || total < passed + failed) throw new Error('tests.total must be an integer at least tests.passed + tests.failed')
+    tests = { passed, failed, total }
+  } else if (requireCounts) {
+    throw new Error('The result must include tests.passed, tests.failed and tests.total')
+  }
+  if (requireCounts && tests.total === 0 && data.status === 'passed') throw new Error('A passing run must include at least one unit test')
+  if (tests && data.status === 'passed' && tests.failed > 0) throw new Error('A passing result cannot include failed tests')
+  if (requireCounts && data.status === 'passed' && tests.total !== tests.passed) throw new Error('A passing result must report tests.total equal to tests.passed')
+  const unitDoc = typeof data.unitDoc === 'string' ? data.unitDoc.trim() : ''
+  if (requireUnitDoc && !unitDoc) throw new Error('The result must name the unit test document in unitDoc')
+  const testFiles = data.testFiles === undefined ? [] : data.testFiles
+  if (!Array.isArray(testFiles) || testFiles.some(item => typeof item !== 'string' || !item.trim())) throw new Error('testFiles must be an array of paths')
+  const error = typeof data.error === 'string' ? data.error.trim() : ''
+  if (data.status === 'failed' && !(tests && tests.failed > 0) && !error) throw new Error('A failed result must report failed tests or an error')
+  const summary = typeof data.summary === 'string' && data.summary.trim()
+    ? data.summary.trim().slice(0, 4000)
+    : data.status === 'passed' ? 'Unit tests passed' : 'Unit tests failed'
+  const codeFlow = data.codeFlow === undefined ? [] : data.codeFlow
+  if (!Array.isArray(codeFlow) || codeFlow.some(item => typeof item !== 'string')) throw new Error('codeFlow must be an array of strings')
+  return {
+    status: data.status,
+    command,
+    tests,
+    testFiles: testFiles.slice(0, 200).map(item => item.trim()),
+    unitDoc,
+    summary,
+    error: error.slice(0, 4000),
+    codeFlow: codeFlow.slice(0, 100).map(item => item.trim()).filter(Boolean),
+  }
+}
+
+function counts(passed, failed, skipped = 0, total) {
+  const p = Number(passed)
+  const f = Number(failed)
+  const s = Number(skipped) || 0
+  const declared = Number(total)
+  return { passed: p, failed: f, total: Number.isFinite(declared) && declared >= p + f + s ? declared : p + f + s }
+}
+
+/** Best-effort parsing of counts from common test-runner output; returns null when unknown. */
+export function parseTestCounts(output) {
+  const text = String(output ?? '')
+  // Node 22's default TAP reporter prints "# tests"; newer spec-style output prints "ℹ tests".
+  const node = text.match(/^(?:#|ℹ)\s+tests\s+(\d+)\s*$/m)
+  if (node) {
+    const pass = text.match(/^(?:#|ℹ)\s+pass\s+(\d+)\s*$/m)
+    const fail = text.match(/^(?:#|ℹ)\s+fail\s+(\d+)\s*$/m)
+    const skipped = text.match(/^(?:#|ℹ)\s+skipped\s+(\d+)\s*$/m)
+    return counts(pass?.[1] ?? 0, fail?.[1] ?? 0, skipped?.[1] ?? 0, node[1])
+  }
+  const jest = text.match(/^Tests:\s*(.+)$/m)
+  if (jest) {
+    const passed = jest[1].match(/(\d+)\s+passed/)
+    const failed = jest[1].match(/(\d+)\s+failed/)
+    const total = jest[1].match(/(\d+)\s+total/)
+    if (passed || failed || total) return counts(passed?.[1] ?? 0, failed?.[1] ?? 0, 0, total?.[1])
+  }
+  const vitest = text.match(/^\s*Tests\s+(.+)$/m)
+  if (vitest) {
+    const passed = vitest[1].match(/(\d+)\s+passed/)
+    const failed = vitest[1].match(/(\d+)\s+failed/)
+    const skipped = vitest[1].match(/(\d+)\s+skipped/)
+    if (passed || failed) return counts(passed?.[1] ?? 0, failed?.[1] ?? 0, skipped?.[1] ?? 0)
+  }
+  const pytest = text.match(/(?:^|\n)[^\n]*\b(\d+)\s+passed\b([^\n]*)/)
+  if (pytest) {
+    const failed = pytest[2].match(/(\d+)\s+failed/)
+    const skipped = pytest[2].match(/(\d+)\s+skipped/)
+    return counts(pytest[1], failed?.[1] ?? 0, skipped?.[1] ?? 0)
+  }
+  const mocha = text.match(/(\d+)\s+passing/)
+  if (mocha) {
+    const failing = text.match(/(\d+)\s+failing/)
+    return counts(mocha[1], failing?.[1] ?? 0)
+  }
+  return null
+}
+
+/**
+ * Advance PR tracking. The first successful check establishes a baseline without running;
+ * later head changes trigger, and a closed/reopened PR triggers again because it leaves `seen`.
+ */
+export function stepPrTracking(previous, prs) {
+  const prev = previous && typeof previous === 'object' ? previous : {}
+  const initialized = prev.initialized === true
+  const open = new Map()
+  for (const pr of prs) open.set(String(pr.number), pr)
+  const seen = {}
+  const newPrs = []
+  for (const [number, pr] of open) {
+    if (!initialized) seen[number] = pr.headSha
+    else {
+      if (prev.seen?.[number] !== pr.headSha) newPrs.push(pr)
+      seen[number] = pr.headSha
+    }
+  }
+  return {
+    tracking: { initialized: true, seen, lastOpenCount: open.size },
+    newPrs,
+    baseline: !initialized,
+  }
+}
+
+/** Resolve a documented path inside a project, rejecting escape through `..` or an absolute path. */
+export function resolveInside(root, file) {
+  if (typeof file !== 'string' || !file.trim()) throw new Error('A path is required')
+  const absolute = resolve(root, file)
+  const rel = relative(root, absolute)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`The path leaves the project directory: ${file}`)
+  return absolute
+}
+
+export function isTerminal(run) {
+  return !!run && TERMINAL_STATUSES.has(run.status)
+}
+
+/** Prompt for an agent session that adds and runs unit tests, then writes the test document. */
+export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtime = {}, platform = process.platform, configCommand = '' }) {
+  const preferredCommand = configCommand || project.testCommand || ''
+  const lines = []
+  lines.push('You are the Auto testing unit-test agent. Work only on unit tests for the project described below.')
+  lines.push('')
+  lines.push('## Project')
+  lines.push(`- Repository: ${project.repoUrl}`)
+  lines.push(`- Local working directory: ${project.directory}`)
+  lines.push(`- Working tree: the local directory itself, including uncommitted changes. Do not switch branches or create a worktree.`)
+  lines.push(`- Operating system: ${platform}`)
+  lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(the current local changes and the behaviour most recently developed)'}`)
+  if (preferredCommand) lines.push(`- Preferred test command from the sidebar: ${preferredCommand}`)
+  lines.push('')
+  lines.push('## Your job')
+  lines.push('1. Read the project README, requirement/design documents, manifests, existing tests, and the code that implements the requested feature. Trace the real code flow: entry point, call path, inputs, outputs, branches, errors, and side effects.')
+  lines.push('2. Identify the unit-testable behaviour and the important edge cases. Reuse the project\'s test framework and conventions. If no framework exists, use the platform\'s standard runner (for example node:test, Python unittest/pytest) without adding an unneeded dependency.')
+  lines.push('3. Add or extend focused, deterministic unit tests for the requested feature and its critical edge cases. Tests must assert behaviour through public or stable interfaces, not assert that source text contains a string. Use temporary files/directories for filesystem tests and restore any global state you change. Do not use real network services, live APIs, browsers, timers that make the test slow, or random data without a fixed seed.')
+  lines.push('4. Run the unit tests and record the exact command, pass/fail counts and any skipped tests. Use the actual output; do not invent numbers. If a test cannot run in this environment, report the blocker instead of claiming success.')
+  lines.push('5. Write or update the test document `docs/testing/unit-tests.md` (keep an existing equivalent document if the project already has one and preserve useful content). Write it in the project\'s documentation language; if that is unclear, use Chinese. It must include:')
+  lines.push('   - the test scope and how it maps to the requirements/feature;')
+  lines.push('   - a code-flow section that walks from entry point to the tested behaviour, naming files and symbols;')
+  lines.push('   - a table of test cases and edge cases;')
+  lines.push('   - the exact run command, latest result, counts, and gaps/risks.')
+  lines.push('6. Write the structured result to the absolute path below after the final test run. Use UTF-8 JSON with this shape:')
+  lines.push('```json')
+  lines.push('{ "status": "passed", "command": "the exact command you ran", "tests": { "passed": 0, "failed": 0, "total": 0 }, "testFiles": ["test/file.test.mjs"], "unitDoc": "docs/testing/unit-tests.md", "summary": "one short paragraph", "codeFlow": ["entry -> ..."] }')
+  lines.push('```')
+  lines.push('`status` is "passed" only when the unit test command exited successfully with at least one test and no failed tests. Use "failed" when tests fail, and include `"error"` with the reason when the run is blocked by a production bug, missing tool, or other blocker. The path in `unitDoc` must stay inside the project. `command` must be the real command, not a placeholder.')
+  lines.push('Write `summary` in the same language as the test document (and the final reply). Keep test file paths and the command literal.')
+  lines.push('')
+  lines.push('## Rules')
+  lines.push('- Only add or change tests, test support, and test documentation. Do not change production code merely to make a test pass. If you find a production bug, keep the failing test, report it in the result and test document, and set status to "failed".')
+  lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration. Leave the working tree changes for review.')
+  lines.push('- Do not install packages from the network unless the project already requires it and it is available. Do not modify lockfiles, CI, or unrelated files.')
+  lines.push('- This run is unit tests only. Do not add combination, API end-to-end, session snapshot, browser end-to-end, or performance tests. Do not call the auto_testing tool from this conversation.')
+  lines.push('- If the user-supplied focus names a feature that cannot be found, report that clearly rather than writing unrelated tests.')
+  lines.push('')
+  lines.push('## Host facts')
+  lines.push(`- Run id: ${run.id}`)
+  lines.push(`- Run artifacts directory: ${join(stateDir, 'runs', run.id)}`)
+  lines.push(`- Result file to write last: ${join(stateDir, 'runs', run.id, 'result.json')}`)
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the tests.`)
+  }
+  if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
+  lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
+  lines.push('')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the test files, the test command and result, and the test document path. Do not present assumptions as verified facts.')
+  return lines.join('\n')
+}

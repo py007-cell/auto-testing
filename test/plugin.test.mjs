@@ -1,0 +1,122 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { apply } from '../index.js'
+import { nodeCommand, removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
+
+/** Minimal Host context: records the tool and route registrations and exposes their disposers. */
+function createHost() {
+  const disposers = []
+  const tools = new Map()
+  const routes = []
+  const ctx = {
+    logger: { info() {}, warn() {} },
+    effect(effect) {
+      const dispose = effect()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
+    },
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition)
+        return () => tools.delete(definition.name)
+      },
+    },
+    webServer: {
+      register(route) {
+        routes.push(route)
+        return () => {
+          const index = routes.indexOf(route)
+          if (index >= 0) routes.splice(index, 1)
+        }
+      },
+    },
+    on: () => () => {},
+  }
+  return {
+    ctx,
+    tools,
+    routes,
+    dispose() {
+      for (const dispose of disposers.reverse()) dispose()
+    },
+  }
+}
+
+test('apply registers the auto_testing tool and the run lifecycle works through it', async () => {
+  const root = tempDirectory('auto-testing-plugin-')
+  const projectDir = join(root, 'project')
+  mkdirSync(projectDir, { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+
+    const tool = host.tools.get('auto_testing')
+    assert.ok(tool, 'auto_testing tool is registered')
+    assert.equal(tool.name, 'auto_testing')
+    assert.equal(host.routes.length, 1)
+    assert.equal(host.routes[0].path, '/auto-testing')
+
+    const command = nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0)
+    const configured = await tool.execute({
+      action: 'configure',
+      repo: 'owner/name',
+      directory: projectDir,
+      testCommand: command,
+      prWatch: false,
+    }, {})
+    assert.equal(configured.action, 'configure')
+    assert.equal(configured.project.repo, 'owner/name')
+    assert.equal(configured.project.directory, projectDir)
+    assert.equal(configured.project.testCommand, command)
+    assert.equal(configured.project.prWatch.enabled, false)
+
+    const verified = await tool.execute({ action: 'verify', wait: true, maxWaitSeconds: 10 }, {})
+    assert.equal(verified.action, 'verify')
+    assert.equal(verified.mode, 'verify')
+    assert.equal(verified.status, 'passed')
+    assert.equal(verified.repository, 'owner/name')
+    assert.equal(verified.command, command)
+    assert.deepEqual(verified.tests, { passed: 2, failed: 0, total: 2 })
+    assert.equal(verified.timedOut, false)
+    assert.ok(verified.runId)
+
+    const status = await tool.execute({ action: 'status', runId: verified.runId }, {})
+    assert.equal(status.action, 'status')
+    assert.equal(status.status, 'passed')
+    assert.deepEqual(status.tests, { passed: 2, failed: 0, total: 2 })
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})
+
+test('the tool refuses recursive calls and rejects invalid arguments', async () => {
+  const root = tempDirectory('auto-testing-plugin-guards-')
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const tool = host.tools.get('auto_testing')
+
+    await assert.rejects(
+      tool.execute({ action: 'verify', wait: false }, { agent: { id: 'auto-testing-worker-1' } }),
+      /cannot start another auto-testing run/i,
+    )
+    await assert.rejects(tool.execute({ action: 'nope' }), /action must be one of/i)
+    await assert.rejects(tool.execute({ action: 'verify', unknown: true }), /Unknown auto_testing argument/i)
+    await assert.rejects(tool.execute({ action: 'unit', maxWaitSeconds: 1 }), /maxWaitSeconds/)
+    await assert.rejects(tool.execute({ action: 'status', runId: 'missing-run' }), /No auto-testing run named missing-run/i)
+    await assert.rejects(tool.execute({ action: 'configure', repo: 'owner/name' }), /configure needs both repo and directory/i)
+
+    const status = await tool.execute({ action: 'status' }, {})
+    assert.equal(status.action, 'status')
+    assert.equal(status.activeRunId, null)
+    assert.equal(status.project, null)
+    assert.deepEqual(status.runs, [])
+    assert.equal(status.watcher.enabled, false)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

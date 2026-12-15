@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { apply } from '../index.js'
+import { apply, parseToolArgs } from '../index.js'
 import { nodeCommand, removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
 
 /** Minimal Host context: records the tool and route registrations and exposes their disposers. */
@@ -108,6 +108,9 @@ test('the tool refuses recursive calls and rejects invalid arguments', async () 
     await assert.rejects(tool.execute({ action: 'unit', maxWaitSeconds: 1 }), /maxWaitSeconds/)
     await assert.rejects(tool.execute({ action: 'status', runId: 'missing-run' }), /No auto-testing run named missing-run/i)
     await assert.rejects(tool.execute({ action: 'configure', repo: 'owner/name' }), /configure needs both repo and directory/i)
+    assert.equal(parseToolArgs({ action: 'unit' }).wait, false)
+    assert.equal(parseToolArgs({ action: 'unit', wait: true }).wait, true)
+    assert.equal(parseToolArgs({ action: 'verify' }).wait, true)
 
     const status = await tool.execute({ action: 'status' }, {})
     assert.equal(status.action, 'status')

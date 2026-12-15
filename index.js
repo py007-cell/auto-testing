@@ -88,7 +88,7 @@ function apiError(res, error) {
   json(res, status, { error: message })
 }
 
-function parseToolArgs(input) {
+export function parseToolArgs(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('auto_testing arguments must be an object')
   const allowed = new Set(['action', 'focus', 'runId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand', 'prWatch'])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
@@ -113,7 +113,7 @@ function parseToolArgs(input) {
     directory: input.directory?.trim() ?? '',
     testCommand: input.testCommand,
     prWatch: input.prWatch,
-    wait: input.wait ?? true,
+    wait: input.wait ?? input.action !== 'unit',
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
 }
@@ -150,20 +150,20 @@ function toolDefinition(service) {
       'unit-test command on the current local tree without a new conversation. Use action \'status\' to check a run.',
       'Use action \'configure\' with a GitHub repo and absolute local directory when the user asks to point Auto testing at a project;',
       'use action \'check_prs\' to check pull requests immediately.',
-      'By default a unit/verify call waits up to 600 seconds; pass wait=false to return after queueing.',
+      'A unit call returns immediately after starting the new conversation by default, so the main conversation stays interactive; pass wait=true to block up to 600 seconds. A verify call waits by default; pass wait=false to return after queueing.',
     ].join(' '),
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         action: { type: 'string', enum: ['unit', 'verify', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
-        focus: { type: 'string', description: 'unit only: optional feature, changed files, or behaviour to focus the tests on.' },
+        focus: { type: 'string', description: 'unit only: optional feature, changed files, behaviour, or a request such as measuring coverage.' },
         runId: { type: 'string', description: 'status only: the run to inspect. Omit to list the active and recent runs.' },
         repo: { type: 'string', description: 'configure only: GitHub repository link or owner/name.' },
         directory: { type: 'string', description: 'configure only: absolute path to the local checkout.' },
         testCommand: { type: 'string', description: 'configure only: optional unit-test command; omit to keep the current command.' },
         prWatch: { type: 'boolean', description: 'configure only: turn pull-request watching on or off; omit to keep the current setting.' },
-        wait: { type: 'boolean', description: 'unit/verify: wait for completion (default true).' },
+        wait: { type: 'boolean', description: 'unit: wait for completion (default false). verify: wait for completion (default true).' },
         maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'unit/verify: maximum wait in seconds (default 600).' },
       },
       required: ['action'],
@@ -231,7 +231,9 @@ function toolDefinition(service) {
       if (args.action === 'unit') {
         const queued = service.queueGenerate({ trigger: 'chat', focus: args.focus })
         if (!queued) throw new Error('Could not queue a unit-test run')
-        if (!args.wait) return runResult('unit', queued, { note: 'The run is queued. Use action status with runId to check it.' })
+        if (!args.wait) return runResult('unit', queued, {
+          note: 'The test-generation work runs asynchronously in a new conversation; the main conversation stays available. Use action status with runId to get the sessionId and result.',
+        })
         const waited = await service.waitForRun(queued.id, { timeoutMs: args.maxWaitSeconds * 1000, signal: exec?.signal })
         const run = waited.run ?? service.getRun(queued.id)
         return runResult('unit', run, {

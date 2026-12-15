@@ -1,0 +1,18 @@
+[project]
+name = "mini-agent-demo"
+version = "0.1.0"
+description = "A small deterministic Python agent core used to demonstrate Auto testing."
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true

@@ -171,6 +171,7 @@ test('buildGeneratePrompt includes deliverables, guardrails and runtime paths', 
   assert.match(prompt, /C:\\runtime\\node\\bin;/)
   assert.doesNotMatch(prompt, /node\.exe\\\.\./)
   assert.match(prompt, /Preferred test command from the sidebar: node --test/)
+  assert.match(prompt, /coverage command/)
 })
 
 test('findRuntimePaths finds bundled runtimes and withExtraPath prepends them', () => {

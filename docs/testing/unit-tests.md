@@ -14,7 +14,7 @@
 | `result.json` 校验 | 字段/计数一致性、通过必须有测试、失败必须有失败测试或错误、`unitDoc` 必须存在且在项目内、`testFiles` 解析 | `src/core.js` 的 `validateTestResult`、`resolveInside`；`src/runner.js` 的 `finalizeGenerate` | `test/core.test.mjs`、`test/generate.test.mjs` |
 | 直接验证计数 | 子进程真实执行、退出码与解析计数共同决定状态、零测试、无摘要、stderr 计数、命令识别与配置优先级、无命令报错 | `src/runner.js` 的 `verifyRun`、`runCommand`；`src/core.js` 的 `detectTestCommand`、`parseTestCounts` | `test/verify.test.mjs`、`test/runner.test.mjs`、`test/core.test.mjs` |
 | PR 去重 | 首次基线、按 `(number, headSha)` 去重、关闭/重开后重跑、PR 检查单飞、失败保留基线、配置变更重置/保留跟踪、PR 运行入队 | `src/core.js` 的 `stepPrTracking`；`src/runner.js` 的 `checkPrs`、`runPrCheck`、`saveProject`、`createRun`；`src/gh.js` 的 `normalizePr`、`listOpenPrs` | `test/pr.test.mjs`、`test/core.test.mjs` |
-| 生成运行与提示词 | 新建会话、权限、重命名、提示词落盘、清理旧 `result.json`、提交失败包装、中止信号、无结果重试 | `src/runner.js` 的 `startGenerate`、`watchGenerate`、`finalizeGenerate`、`scheduleGenerateFinalize`；`src/core.js` 的 `buildGeneratePrompt` | `test/generate.test.mjs`、`test/core.test.mjs` |
+| 生成运行与提示词 | 新建会话、权限、重命名、提示词落盘、清理旧 `result.json`、提交失败包装、中止信号、无结果重试、覆盖率指令 | `src/runner.js` 的 `startGenerate`、`watchGenerate`、`finalizeGenerate`、`scheduleGenerateFinalize`；`src/core.js` 的 `buildGeneratePrompt` | `test/generate.test.mjs`、`test/core.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；递归调用与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs` |
 | HTTP API | `/auto-testing/api` 的同源头校验、项目保存、验证启动、状态/结果读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
 | 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全 | `client.js` | `test/client.test.mjs` |
@@ -36,6 +36,7 @@
 ### 2.2 运行入队与串行队列
 
 - 工具 `unit`/`verify` → `toolDefinition.execute`（`index.js`）解析参数并检查递归调用；`unit` 调用 `service.queueGenerate`，`verify` 调用 `service.queueVerify`。
+- 参数解析中 `unit` 默认 `wait=false`（创建后台运行后立即返回，主对话可继续），`verify` 默认 `wait=true`；显式 `wait` 覆盖默认。显式等待的 `maxWaitSeconds` 默认 600。
 - 侧边栏 HTTP `POST /auto-testing/api/run` 同样调用 `queueGenerate`/`queueVerify`。
 - `queueGenerate`/`queueVerify` → `createRun`：确认 `hasProject()`，用 `publicProject` 快照项目设置，用 `newRunId` 生成 ID，构造 `queued` 运行记录（`mode`、`trigger`、`pr`、`focus` 等），`state.runs.unshift(run)` 后 `pruneRuns`。
 - 随后 `persist()` 并通过 `pump()` 启动队列。`pump`：若 `stopped` 直接返回；若已有非终态 `activeRunId` 则等待；否则按 `createdAt` 升序（同一时间戳按写入顺序）选出最老的 `queued` 运行，设置 `activeRunId`、`status = 'running'`、`startedAt`，`persist()` 后异步调用 `execute`，并捕获异常转成 `finishRun(..., status: 'error')`。
@@ -114,7 +115,7 @@
 | `test/pr.test.mjs` | `checkPrs skips before a project is configured` | 未配置项目时返回 skipped 且不写 lastCheckAt |
 | `test/pr.test.mjs` | `normalizePr maps GitHub CLI rows and rejects rows without a head commit` | `headRefOid`→`headSha`、默认标题/URL/author/draft、数字字符串、缺失 number/head 的拒绝 |
 | `test/plugin.test.mjs` | `apply registers the auto_testing tool and the run lifecycle works through it` | `apply` 注册工具与 `/auto-testing` 路由；通过工具 `configure` → `verify` → `status` 驱动真实队列与子进程 |
-| `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments` | 自动测试会话递归调用拒绝；未知 action/参数、非法 maxWaitSeconds、configure 缺参、未知 runId；空状态 status |
+| `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments` | 自动测试会话递归调用拒绝；未知 action/参数、非法 maxWaitSeconds、configure 缺参、未知 runId；`unit` 默认后台/`verify` 默认等待；空状态 status |
 | `test/api.test.mjs` | `the management API rejects requests without the same-origin signal` | 缺少自定义请求头、非回环 Host、跨源 Origin 均返回 403；同端口的 localhost 拼写被接受 |
 | `test/api.test.mjs` | `the management API saves a project, starts verification and exposes its result` | 通过注册的 HTTP 路由处理器保存项目、启动验证、轮询状态、读取单个运行和 404 |
 | `test/client.test.mjs` | `the client module registers both slots and every static locale key exists in zh and en` | 加载浏览器模块工厂但不渲染；校验插件注入、两个槽位注册和静态文案键完整性 |
@@ -130,7 +131,7 @@
 | `test/core.test.mjs` | `parseTestCounts reads Node, Jest, Vitest, pytest and Mocha output` | 五类 runner 摘要解析与未知输出 |
 | `test/core.test.mjs` | `stepPrTracking baselines, triggers head changes, and forgets closed PRs` | 基线、head 变更、关闭后遗忘与重开触发 |
 | `test/core.test.mjs` | `resolveInside rejects path escape` | 文档/文件路径越界拒绝 |
-| `test/core.test.mjs` | `buildGeneratePrompt includes deliverables, guardrails and runtime paths` | 提示词约束、交付物、运行时路径 |
+| `test/core.test.mjs` | `buildGeneratePrompt includes deliverables, guardrails and runtime paths` | 提示词约束、交付物、运行时路径、覆盖率要求 |
 | `test/core.test.mjs` | `findRuntimePaths finds bundled runtimes and withExtraPath prepends them` | 运行时发现与 PATH 前置（含 Windows Path 大小写） |
 | `test/core.test.mjs` | `runtime files exist in the current checkout` | 检查仓库源文件存在 |
 | `test/store.test.mjs` | 3 个用例 | 状态同引用保存/重载、损坏备份、原子写入无临时文件 |
@@ -162,7 +163,7 @@ node --test
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 1851.1335
+ℹ duration_ms 1481.1179
 ```
 
 即：49 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：

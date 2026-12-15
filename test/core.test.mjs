@@ -5,11 +5,15 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   buildGeneratePrompt,
+  deriveProjectName,
   detectTestCommand,
+  directoryContains,
   findRuntimePaths,
+  looksLikeProjectDirectory,
   normalizeProject,
   parseRepo,
   parseTestCounts,
+  publicProject,
   resolveInside,
   stepPrTracking,
   validateTestResult,
@@ -59,6 +63,30 @@ test('normalizeProject validates and normalizes sidebar settings', () => {
     assert.throws(() => normalizeProject({ repo: 'owner/name', directory: join(project.directory, 'missing') }), /does not exist/i)
     assert.throws(() => normalizeProject({ repo: 'owner/name', directory: project.directory, prWatch: { intervalSeconds: 2 } }), /intervalSeconds/i)
     assert.throws(() => normalizeProject({ repo: 'owner/name', directory: project.directory, testCommand: 'x\0y' }), /invalid character/i)
+    const local = normalizeProject({ directory: project.directory, testCommand: 'pytest', prWatch: { enabled: true } })
+    assert.equal(local.repo, '')
+    assert.equal(local.repoUrl, '')
+    assert.equal(local.testCommand, 'pytest')
+    assert.deepEqual(local.prWatch, { enabled: false, intervalSeconds: 60 })
+    const published = publicProject({ ...local, id: 'project-local', name: 'local' })
+    assert.equal(published.local, true)
+    assert.equal(published.repoUrl, '')
+  } finally { project.remove() }
+})
+
+test('local project helpers identify project folders and derive portable names', () => {
+  const project = temporaryProject()
+  try {
+    assert.equal(looksLikeProjectDirectory(project.directory), false)
+    assert.equal(deriveProjectName({ directory: project.directory }), project.directory.split(/[\\/]/).filter(Boolean).at(-1))
+    writeFileSync(join(project.directory, 'pyproject.toml'), '[project]\nname = "demo"\n')
+    assert.equal(looksLikeProjectDirectory(project.directory), true)
+    const dotnet = join(project.directory, 'dotnet')
+    mkdirSync(dotnet)
+    writeFileSync(join(dotnet, 'App.csproj'), '<Project />\n')
+    assert.equal(looksLikeProjectDirectory(dotnet), true)
+    assert.equal(directoryContains(project.directory, join(project.directory, 'nested', 'file')), true)
+    assert.equal(directoryContains(project.directory, join(project.directory, '..', 'elsewhere')), false)
   } finally { project.remove() }
 })
 
@@ -172,6 +200,23 @@ test('buildGeneratePrompt includes deliverables, guardrails and runtime paths', 
   assert.doesNotMatch(prompt, /node\.exe\\\.\./)
   assert.match(prompt, /Preferred test command from the sidebar: node --test/)
   assert.match(prompt, /coverage command/)
+})
+
+test('buildGeneratePrompt marks a local project without a GitHub repository', () => {
+  const prompt = buildGeneratePrompt({
+    project: {
+      name: 'local-agent', repo: '', repoUrl: '', directory: 'C:\\work\\local-agent', testCommand: '',
+    },
+    run: { id: 'gen-local' },
+    stateDir: 'C:\\state\\auto-testing\\desktop',
+    focus: 'a local feature',
+    runtime: {},
+    platform: 'win32',
+  })
+  assert.match(prompt, /Project: local-agent/)
+  assert.match(prompt, /Repository: none \(local project\)/)
+  assert.match(prompt, /Do not attempt any GitHub/)
+  assert.doesNotMatch(prompt, /Repository: https:\/\/github\.com/)
 })
 
 test('findRuntimePaths finds bundled runtimes and withExtraPath prepends them', () => {

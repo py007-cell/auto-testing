@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { StateStore, writeJsonFile } from '../src/store.js'
@@ -10,17 +10,34 @@ test('StateStore keeps the same state reference while saving and reloads it', ()
   try {
     const store = new StateStore(directory)
     const state = store.get()
-    state.project.repo = 'owner/name'
-    state.runs.unshift({ id: 'run-1', status: 'queued' })
+    const projectDir = join(directory, 'work')
+    mkdirSync(projectDir)
+    state.projects.push({
+      id: 'project-1',
+      name: 'work',
+      repo: 'owner/name',
+      repoUrl: 'https://github.com/owner/name',
+      directory: projectDir,
+      testCommand: '',
+      prWatch: { enabled: false, intervalSeconds: 60 },
+      pr: { repo: 'owner/name', initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    state.selectedProjectId = 'project-1'
+    state.runs.unshift({ id: 'run-1', status: 'queued', projectId: 'project-1' })
     store.save()
-    assert.equal(state.project.repo, 'owner/name')
+    assert.equal(state.projects[0].repo, 'owner/name')
     assert.equal(state.runs[0].id, 'run-1')
 
-    state.project.directory = '/work/name'
+    const otherDir = join(directory, 'other')
+    mkdirSync(otherDir)
+    state.projects[0].directory = otherDir
     store.save()
     const reloaded = new StateStore(directory).get()
-    assert.equal(reloaded.project.repo, 'owner/name')
-    assert.equal(reloaded.project.directory, '/work/name')
+    assert.equal(reloaded.projects[0].repo, 'owner/name')
+    assert.equal(reloaded.projects[0].directory, otherDir)
+    assert.equal(reloaded.selectedProjectId, 'project-1')
     assert.equal(reloaded.runs.length, 1)
     assert.ok(!readdirSync(directory).some(name => name.endsWith('.tmp')))
   } finally { rmSync(directory, { recursive: true, force: true }) }
@@ -33,9 +50,48 @@ test('StateStore backs up a corrupt state file and starts empty', () => {
     const warnings = []
     const store = new StateStore(directory, { logger: { warn: message => warnings.push(message) } })
     assert.deepEqual(store.get().runs, [])
-    assert.equal(store.get().project.repo, '')
+    assert.deepEqual(store.get().projects, [])
+    assert.equal(store.get().selectedProjectId, null)
     assert.equal(warnings.length, 1)
     assert.ok(readdirSync(directory).some(name => name.startsWith('state.json.corrupt-')))
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('StateStore migrates legacy single-project state and keeps one project per run directory', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'auto-testing-store-legacy-'))
+  try {
+    const first = join(directory, 'first')
+    const second = join(directory, 'second')
+    mkdirSync(first)
+    mkdirSync(second)
+    writeFileSync(join(directory, 'state.json'), JSON.stringify({
+      version: 1,
+      projectRevision: 3,
+      project: {
+        repo: 'owner/name',
+        directory: first,
+        testCommand: 'npm test',
+        prWatch: { enabled: true, intervalSeconds: 30 },
+      },
+      pr: { repo: 'owner/name', initialized: true, seen: { 1: 'a' }, lastCheckAt: '2026-01-01T00:00:00.000Z', lastError: null, lastOpenCount: 1 },
+      runs: [
+        { id: 'run-a', project: { repo: 'owner/name', directory: first }, status: 'passed' },
+        { id: 'run-b', project: { repo: '', directory: second }, status: 'passed' },
+      ],
+      activeRunId: null,
+    }), 'utf8')
+
+    const loaded = new StateStore(directory).get()
+    assert.equal(loaded.version, 2)
+    assert.equal(loaded.projects.length, 2)
+    assert.equal(loaded.projects.length === new Set(loaded.projects.map(project => project.id)).size, true)
+    assert.equal(loaded.selectedProjectId, loaded.projects.find(project => project.directory === first).id)
+    const selected = loaded.projects.find(project => project.directory === first)
+    assert.equal(selected.pr.initialized, true)
+    assert.deepEqual(selected.pr.seen, { 1: 'a' })
+    assert.equal(loaded.projects.find(project => project.directory === second).repo, '')
+    assert.equal(loaded.runs.find(run => run.id === 'run-a').projectId, selected.id)
+    assert.equal(loaded.runs.find(run => run.id === 'run-b').projectId, loaded.projects.find(project => project.directory === second).id)
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 

@@ -13,6 +13,15 @@ export const RUN_STATUSES = ['queued', 'running', 'passed', 'failed', 'error', '
 export const DEFAULT_PR_INTERVAL_SECONDS = 60
 export const MIN_PR_INTERVAL_SECONDS = 15
 export const MAX_PR_INTERVAL_SECONDS = 3600
+export const STATE_VERSION = 2
+
+/** Files or directories that identify a conversation workspace as a software project. */
+export const PROJECT_MARKERS = [
+  '.git', 'package.json', 'pyproject.toml', 'requirements.txt', 'requirements-dev.txt',
+  'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts',
+  'gradlew', 'setup.py', 'setup.cfg', 'Pipfile', 'Gemfile', 'Rakefile', 'composer.json', 'mix.exs',
+  'Package.swift', 'CMakeLists.txt', 'Makefile', 'build.sbt', 'pubspec.yaml', 'project.clj', 'deps.edn',
+]
 
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/
 const REPO_PATTERN = /^[A-Za-z0-9._-]+$/
@@ -20,6 +29,11 @@ const REPO_PATTERN = /^[A-Za-z0-9._-]+$/
 /** Short, collision-resistant identity used for a run and its conversation. */
 export function newRunId(prefix = 'run') {
   return `${prefix}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`
+}
+
+/** Short, collision-resistant identity for a registered project. */
+export function newProjectId() {
+  return newRunId('project')
 }
 
 /**
@@ -74,10 +88,69 @@ export function normalizeDirectory(input, { check = true } = {}) {
   return directory
 }
 
+/** Compare two absolute paths using the file system's case rules. */
+export function directoriesEqual(left, right) {
+  try {
+    const a = normalizeDirectory(left, { check: false })
+    const b = normalizeDirectory(right, { check: false })
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  } catch {
+    return false
+  }
+}
+
+/** Whether `child` is `parent` itself or a directory below it. */
+export function directoryContains(parent, child) {
+  try {
+    let p = normalizeDirectory(parent, { check: false })
+    let c = normalizeDirectory(child, { check: false })
+    if (process.platform === 'win32') { p = p.toLowerCase(); c = c.toLowerCase() }
+    const rel = relative(p, c)
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  } catch {
+    return false
+  }
+}
+
+/** Whether an existing directory carries the markers of a software project. */
+export function looksLikeProjectDirectory(input) {
+  try {
+    const directory = normalizeDirectory(input, { check: false })
+    if (!statSync(directory).isDirectory()) return false
+    if (PROJECT_MARKERS.some(marker => existsSync(join(directory, marker)))) return true
+    return readdirSync(directory).some(name => /\.(?:sln|csproj|fsproj|vbproj)$/i.test(name))
+  } catch {
+    return false
+  }
+}
+
+/** Human-readable project label: local folder name first, repository name second. */
+export function deriveProjectName(input = {}) {
+  const directory = typeof input.directory === 'string' ? input.directory.trim() : ''
+  if (directory) {
+    const parts = directory.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
+    const folder = parts.at(-1) ?? ''
+    if (folder && !/^[A-Za-z]:$/.test(folder)) return folder.slice(0, 120)
+  }
+  const repo = typeof input.repo === 'string' ? input.repo.trim() : ''
+  if (repo) {
+    try { return parseRepo(repo).name.slice(0, 120) } catch { /* Fall through to the default name. */ }
+  }
+  return 'local-project'
+}
+
+/** Empty PR tracking record for one project. */
+export function emptyPrTracking(repo = '') {
+  return { repo, initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 }
+}
+
 /** Accept project settings from the sidebar or the Host API. */
 export function normalizeProject(input, { checkFs = true } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Project settings must be an object')
-  const repoInfo = parseRepo(input.repo ?? input.url ?? '')
+  const rawRepo = input.repo ?? input.url
+  if (rawRepo !== undefined && typeof rawRepo !== 'string') throw new Error('repo must be a string')
+  const repoText = typeof rawRepo === 'string' ? rawRepo.trim() : ''
+  const repoInfo = repoText ? parseRepo(repoText) : { repo: '', url: '' }
   const directory = normalizeDirectory(input.directory ?? '', { check: checkFs })
   if (input.testCommand !== undefined && typeof input.testCommand !== 'string') throw new Error('testCommand must be a string')
   const testCommand = (input.testCommand ?? '').trim()
@@ -96,7 +169,7 @@ export function normalizeProject(input, { checkFs = true } = {}) {
     directory,
     testCommand,
     prWatch: {
-      enabled: rawWatch.enabled ?? true,
+      enabled: !!repoInfo.repo && (rawWatch.enabled ?? true),
       intervalSeconds: rawWatch.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
     },
   }
@@ -104,14 +177,19 @@ export function normalizeProject(input, { checkFs = true } = {}) {
 
 /** Stable public representation stored with a run and returned by the API. */
 export function publicProject(project) {
-  const parsed = parseRepo(project.repo)
+  if (!project || typeof project !== 'object') throw new Error('Project settings must be an object')
+  const repoText = typeof project.repo === 'string' ? project.repo.trim() : ''
+  const parsed = repoText ? parseRepo(repoText) : null
   return {
-    repo: parsed.repo,
-    repoUrl: parsed.url,
+    id: typeof project.id === 'string' && project.id ? project.id : null,
+    name: typeof project.name === 'string' && project.name.trim() ? project.name.trim() : deriveProjectName(project),
+    repo: parsed?.repo ?? '',
+    repoUrl: parsed?.url ?? '',
     directory: project.directory,
     testCommand: project.testCommand ?? '',
+    local: !parsed,
     prWatch: {
-      enabled: project.prWatch?.enabled ?? true,
+      enabled: !!parsed && (project.prWatch?.enabled ?? true),
       intervalSeconds: project.prWatch?.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
     },
   }
@@ -120,12 +198,164 @@ export function publicProject(project) {
 /** Empty persisted state. */
 export function emptyState() {
   return {
-    version: 1,
+    version: STATE_VERSION,
     projectRevision: 0,
-    project: { repo: '', directory: '', testCommand: '', prWatch: { enabled: true, intervalSeconds: DEFAULT_PR_INTERVAL_SECONDS } },
-    pr: { repo: '', initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 },
+    selectedProjectId: null,
+    projects: [],
     runs: [],
     activeRunId: null,
+  }
+}
+
+function sanitizePrTracking(value, repo = '') {
+  const base = emptyPrTracking(repo)
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return base
+  const seen = {}
+  if (value.seen && typeof value.seen === 'object' && !Array.isArray(value.seen)) {
+    for (const [number, sha] of Object.entries(value.seen)) {
+      if (typeof sha === 'string' && sha) seen[number] = sha
+    }
+  }
+  return {
+    repo,
+    initialized: value.initialized === true,
+    seen,
+    lastCheckAt: typeof value.lastCheckAt === 'string' ? value.lastCheckAt : null,
+    lastError: typeof value.lastError === 'string' ? value.lastError : null,
+    lastOpenCount: Number.isInteger(value.lastOpenCount) && value.lastOpenCount >= 0 ? value.lastOpenCount : 0,
+  }
+}
+
+function sanitizeProjectRecord(value, pr, now) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  let directory = ''
+  if (typeof value.directory === 'string' && value.directory.trim()) {
+    try { directory = normalizeDirectory(value.directory, { check: false }) } catch { return null }
+  } else {
+    return null
+  }
+  let repo = ''
+  let repoUrl = ''
+  const repoText = typeof value.repo === 'string' ? value.repo.trim() : ''
+  if (repoText) {
+    try {
+      const parsed = parseRepo(repoText)
+      repo = parsed.repo
+      repoUrl = parsed.url
+    } catch {
+      repo = ''
+      repoUrl = ''
+    }
+  }
+  const rawWatch = value.prWatch && typeof value.prWatch === 'object' && !Array.isArray(value.prWatch)
+    ? value.prWatch
+    : {}
+  const intervalSeconds = Number.isInteger(rawWatch.intervalSeconds)
+    && rawWatch.intervalSeconds >= MIN_PR_INTERVAL_SECONDS
+    && rawWatch.intervalSeconds <= MAX_PR_INTERVAL_SECONDS
+    ? rawWatch.intervalSeconds
+    : DEFAULT_PR_INTERVAL_SECONDS
+  const id = typeof value.id === 'string' && value.id.trim() ? value.id.trim().slice(0, 160) : newProjectId()
+  const name = typeof value.name === 'string' && value.name.trim()
+    ? value.name.trim().slice(0, 120)
+    : deriveProjectName({ repo, directory })
+  return {
+    id,
+    name,
+    repo,
+    repoUrl,
+    directory,
+    testCommand: typeof value.testCommand === 'string' ? value.testCommand.slice(0, 4000) : '',
+    prWatch: {
+      enabled: !!repo && rawWatch.enabled !== false,
+      intervalSeconds,
+    },
+    pr: sanitizePrTracking(pr, repo),
+    createdAt: typeof value.createdAt === 'string' && value.createdAt ? value.createdAt : now,
+    updatedAt: typeof value.updatedAt === 'string' && value.updatedAt
+      ? value.updatedAt
+      : (typeof value.createdAt === 'string' && value.createdAt ? value.createdAt : now),
+  }
+}
+
+function matchProjectRecord(projects, directory, repo = '') {
+  if (directory) {
+    const byDirectory = projects.find(project => directoriesEqual(project.directory, directory))
+    if (byDirectory) return byDirectory
+  }
+  if (repo) {
+    const normalized = (() => {
+      try { return parseRepo(repo).repo } catch { return '' }
+    })()
+    if (normalized) {
+      const byRepo = projects.find(project => project.repo === normalized)
+      if (byRepo) return byRepo
+    }
+  }
+  return null
+}
+
+/**
+ * Bring loaded state up to the multi-project shape. Legacy state carried one
+ * `project` and one `pr` record; runs already held project snapshots, so those
+ * old snapshots are the best source for separate projects.
+ */
+export function migrateState(value) {
+  const now = new Date().toISOString()
+  const base = emptyState()
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return base
+  const rawRuns = Array.isArray(value.runs) ? value.runs : []
+  const projects = []
+  let selected = null
+
+  if (Array.isArray(value.projects)) {
+    for (const raw of value.projects) {
+      const project = sanitizeProjectRecord(raw, raw?.pr, now)
+      if (!project) continue
+      if (projects.some(item => item.id === project.id)) project.id = newProjectId()
+      projects.push(project)
+    }
+    selected = projects.find(project => project.id === value.selectedProjectId) ?? projects[0] ?? null
+  } else {
+    const legacy = sanitizeProjectRecord(value.project, value.pr, now)
+    if (legacy) {
+      projects.push(legacy)
+      selected = legacy
+    }
+    for (const run of rawRuns) {
+      const source = run?.project
+      if (!source?.directory) continue
+      if (projects.some(project => directoriesEqual(project.directory, source.directory))) continue
+      const project = sanitizeProjectRecord(source, null, now)
+      if (project) projects.push(project)
+    }
+    if (!selected && projects.length) selected = projects[0]
+  }
+
+  const runs = rawRuns
+  for (const run of runs) {
+    if (!run || typeof run !== 'object' || Array.isArray(run)) continue
+    const current = typeof run.projectId === 'string' && projects.some(project => project.id === run.projectId)
+      ? projects.find(project => project.id === run.projectId)
+      : matchProjectRecord(projects, run.project?.directory, run.project?.repo)
+    if (!current) continue
+    // Mutate in place so the queue, watchers, and tests keep valid run references
+    // when the store saves and re-sanitizes the state.
+    run.projectId = current.id
+    if (run.project && typeof run.project === 'object') {
+      if (run.project.id === undefined) run.project.id = current.id
+      if (run.project.name === undefined) run.project.name = current.name
+      if (run.project.local === undefined) run.project.local = !current.repo
+    }
+  }
+
+  return {
+    ...base,
+    projectRevision: Number.isFinite(Number(value.projectRevision)) ? Number(value.projectRevision) : 0,
+    selectedProjectId: selected?.id ?? null,
+    projects,
+    runs,
+    activeRunId: typeof value.activeRunId === 'string' ? value.activeRunId : null,
   }
 }
 
@@ -367,7 +597,9 @@ export function buildGeneratePrompt({ project, run, stateDir, focus = '', runtim
   lines.push('You are the Auto testing unit-test agent. Work only on unit tests for the project described below.')
   lines.push('')
   lines.push('## Project')
-  lines.push(`- Repository: ${project.repoUrl}`)
+  lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
+  if (project.repoUrl) lines.push(`- Repository: ${project.repoUrl}`)
+  else lines.push('- Repository: none (local project). Do not attempt any GitHub, remote fetch, push, or pull-request operation.')
   lines.push(`- Local working directory: ${project.directory}`)
   lines.push(`- Working tree: the local directory itself, including uncommitted changes. Do not switch branches or create a worktree.`)
   lines.push(`- Operating system: ${platform}`)

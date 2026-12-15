@@ -1,14 +1,21 @@
 /** Run queue, DSH conversation runner, direct unit-test runner, and PR polling. */
 import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import {
   SESSION_PREFIX,
   buildGeneratePrompt,
+  deriveProjectName,
   detectTestCommand,
+  directoriesEqual,
+  directoryContains,
+  emptyPrTracking,
   findRuntimePaths,
   isTerminal,
+  looksLikeProjectDirectory,
+  newProjectId,
   newRunId,
+  normalizeDirectory,
   normalizeProject,
   parseTestCounts,
   publicProject,
@@ -82,7 +89,7 @@ export class AutoTesting {
     this.finalizeTimers = new Set()
     this.pendingFinalize = new Set()
     this.activeChild = null
-    this.checkInFlight = null
+    this.prChecks = new Map()
     this.prTimer = null
     this.startupTimers = new Set()
     this.stopped = false
@@ -105,8 +112,11 @@ export class AutoTesting {
     }))
     await this.resume()
     this.ensurePrTimer()
-    if (this.hasProject() && this.state.project.prWatch.enabled) {
-      const timer = setTimeout(() => { this.startupTimers.delete(timer); void this.checkPrs('startup') }, 1500)
+    for (const project of this.watchedProjects()) {
+      const timer = setTimeout(() => {
+        this.startupTimers.delete(timer)
+        void this.checkPrs('startup', project.id)
+      }, 1500)
       if (timer.unref) timer.unref()
       this.startupTimers.add(timer)
     }
@@ -168,7 +178,7 @@ export class AutoTesting {
   }
 
   hasProject() {
-    return !!(this.state.project?.repo && this.state.project?.directory)
+    return this.state.projects.length > 0
   }
 
   runDir(runId) {
@@ -179,9 +189,81 @@ export class AutoTesting {
     return this.state.runs.find(run => run.id === id)
   }
 
+  findProject(id) {
+    return this.state.projects.find(project => project.id === id)
+  }
+
+  getSelectedProject() {
+    return this.findProject(this.state.selectedProjectId) ?? this.state.projects[0] ?? null
+  }
+
+  findProjectByDirectory(directory) {
+    let normalized
+    try { normalized = normalizeDirectory(directory, { check: false }) } catch { return null }
+    return this.state.projects.find(project => directoriesEqual(project.directory, normalized)) ?? null
+  }
+
+  findProjectContainingDirectory(directory) {
+    let normalized
+    try { normalized = normalizeDirectory(directory, { check: false }) } catch { return null }
+    let best = null
+    for (const project of this.state.projects) {
+      if (!directoryContains(project.directory, normalized)) continue
+      if (!best || project.directory.length > best.directory.length) best = project
+    }
+    return best
+  }
+
+  selectProject(id) {
+    const project = this.findProject(id)
+    if (!project) throw new Error(`No auto-testing project named ${id}`)
+    if (this.state.selectedProjectId !== project.id) {
+      this.state.selectedProjectId = project.id
+      this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
+      this.persist()
+    }
+    return this.getState()
+  }
+
+  watchedProjects() {
+    return this.state.projects.filter(project => project.repo && project.prWatch?.enabled)
+  }
+
   /* ---------------------------------------------------------------- public state */
 
+  emptyWatcher() {
+    return {
+      enabled: false,
+      intervalSeconds: 60,
+      initialized: false,
+      lastCheckAt: null,
+      lastError: null,
+      lastOpenCount: 0,
+      running: false,
+      ghFound: !!this.ghPath,
+      ghPath: this.ghPath,
+    }
+  }
+
+  watcherForProject(project) {
+    return {
+      enabled: !!(project.repo && project.prWatch?.enabled),
+      intervalSeconds: project.prWatch?.intervalSeconds ?? 60,
+      initialized: project.pr?.initialized === true,
+      lastCheckAt: project.pr?.lastCheckAt ?? null,
+      lastError: project.pr?.lastError ?? null,
+      lastOpenCount: project.pr?.lastOpenCount ?? 0,
+      running: this.prChecks.has(project.id),
+      ghFound: !!this.ghPath,
+      ghPath: this.ghPath,
+    }
+  }
+
   summarizeRun(run) {
+    let runProject = null
+    if (run.project) {
+      try { runProject = publicProject(run.project) } catch { runProject = null }
+    }
     return {
       id: run.id,
       mode: run.mode,
@@ -190,11 +272,19 @@ export class AutoTesting {
       type: 'unit',
       title: run.title,
       focus: run.focus ?? '',
-      project: run.project ? {
-        repo: run.project.repo,
-        repoUrl: publicProject(run.project).repoUrl,
-        directory: run.project.directory,
-        testCommand: run.project.testCommand ?? '',
+      projectId: run.projectId ?? runProject?.id ?? null,
+      projectName: runProject?.name ?? null,
+      directory: runProject?.directory ?? null,
+      local: runProject?.local ?? true,
+      repository: runProject?.repo ?? '',
+      project: runProject ? {
+        id: runProject.id,
+        name: runProject.name,
+        repo: runProject.repo,
+        repoUrl: runProject.repoUrl,
+        directory: runProject.directory,
+        testCommand: runProject.testCommand ?? '',
+        local: runProject.local,
       } : null,
       pr: run.pr ?? null,
       sessionId: run.sessionId ?? null,
@@ -211,9 +301,12 @@ export class AutoTesting {
       codeFlow: run.codeFlow ?? [],
       reportPath: run.reportPath ?? null,
       resultPath: run.resultPath ?? null,
+      stdoutLogPath: run.stdoutLogPath ?? null,
+      stderrLogPath: run.stderrLogPath ?? null,
       worktreePath: run.worktreePath ?? null,
       worktreeRemoved: run.worktreeRemoved ?? false,
       exitCode: run.exitCode ?? null,
+      durationMs: run.durationMs ?? null,
       timedOut: run.timedOut ?? false,
       stdoutTail: run.stdoutTail ?? '',
       stderrTail: run.stderrTail ?? '',
@@ -221,27 +314,24 @@ export class AutoTesting {
   }
 
   getState() {
-    let project = null
-    if (this.hasProject()) {
-      try { project = publicProject(this.state.project) } catch { project = null }
-    }
+    const selected = this.getSelectedProject()
+    const projects = this.state.projects.map(project => ({
+      ...publicProject(project),
+      watcher: this.watcherForProject(project),
+      createdAt: project.createdAt ?? null,
+      updatedAt: project.updatedAt ?? null,
+      runCount: this.state.runs.filter(run => run.projectId === project.id).length,
+    }))
+    const project = selected ? (projects.find(item => item.id === selected.id) ?? null) : null
     return {
       plugin: 'auto-testing',
       stateDir: this.config.stateDir,
       platform: process.platform,
       activeRunId: this.state.activeRunId,
+      selectedProjectId: selected?.id ?? null,
+      projects,
       project,
-      watcher: {
-        enabled: project?.prWatch.enabled ?? false,
-        intervalSeconds: project?.prWatch.intervalSeconds ?? 60,
-        initialized: this.state.pr.initialized === true,
-        lastCheckAt: this.state.pr.lastCheckAt ?? null,
-        lastError: this.state.pr.lastError ?? null,
-        lastOpenCount: this.state.pr.lastOpenCount ?? 0,
-        running: this.checkInFlight !== null,
-        ghFound: !!this.ghPath,
-        ghPath: this.ghPath,
-      },
+      watcher: project?.watcher ?? this.emptyWatcher(),
       capabilities: {
         unit: true,
         combination: false,
@@ -252,7 +342,36 @@ export class AutoTesting {
       },
       runtime: findRuntimePaths(),
       projectRevision: Number(this.state.projectRevision ?? 0),
-      runs: this.state.runs.slice(0, 30).map(run => this.summarizeRun(run)),
+      runs: this.state.runs.map(run => this.summarizeRun(run)),
+    }
+  }
+
+  getRunAsset(runId, filePath) {
+    const run = this.findRun(runId)
+    if (!run) throw new Error(`No auto-testing run named ${runId}`)
+    if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('A file path is required')
+    const target = resolve(filePath.trim())
+    const allowed = new Set()
+    const add = value => { if (typeof value === 'string' && value) allowed.add(resolve(value)) }
+    add(run.unitDocPath)
+    add(run.reportPath)
+    add(run.resultPath)
+    add(run.stdoutLogPath)
+    add(run.stderrLogPath)
+    for (const file of run.testFiles ?? []) {
+      try { allowed.add(resolveInside(run.project.directory, file)) } catch { /* The assistant may have returned an escaped path. */ }
+    }
+    if (!allowed.has(target)) throw new Error('The requested file is not a test asset recorded for this run')
+    let info
+    try { info = statSync(target) } catch { throw new Error(`The test asset no longer exists: ${target}`) }
+    if (!info.isFile()) throw new Error(`The test asset is not a file: ${target}`)
+    const bytes = readFileSync(target)
+    const limit = 512 * 1024
+    return {
+      path: target,
+      content: bytes.subarray(0, limit).toString('utf8'),
+      truncated: bytes.length > limit,
+      size: bytes.length,
     }
   }
 
@@ -264,43 +383,143 @@ export class AutoTesting {
   /* ---------------------------------------------------------------- project settings */
 
   async saveProject(input) {
-    const normalized = normalizeProject(input, { checkFs: true })
-    // Let an in-flight poll finish before resetting PR tracking for a new project.
-    if (this.checkInFlight) await this.checkInFlight.catch(() => {})
-    const previous = this.state.project
-    const resetTracking = !previous?.repo || previous.repo !== normalized.repo || previous.directory !== normalized.directory
-      || this.state.pr.repo !== normalized.repo
-    this.state.project = normalized
-    this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
-    if (resetTracking) {
-      this.state.pr = {
-        repo: normalized.repo, initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0,
-      }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Project settings must be an object')
+    // Let in-flight polls finish before resetting PR tracking or changing project paths.
+    if (this.prChecks.size) await Promise.allSettled([...this.prChecks.values()])
+    let project = typeof input.id === 'string' && input.id.trim() ? this.findProject(input.id.trim()) : null
+    if (input.id && !project) throw new Error(`No auto-testing project named ${input.id}`)
+    if (!project && typeof input.directory === 'string' && input.directory.trim()) {
+      project = this.findProjectByDirectory(input.directory)
     }
-    this.state.pr.repo = normalized.repo
+    const previous = project
+    const directoryInput = input.directory === undefined ? previous?.directory : input.directory
+    const repoInput = input.repo === undefined ? (previous?.repo ?? '') : input.repo
+    const commandInput = input.testCommand === undefined ? (previous?.testCommand ?? '') : input.testCommand
+    const watchInput = input.prWatch === undefined
+      ? (previous?.prWatch ?? { enabled: false, intervalSeconds: 60 })
+      : (typeof input.prWatch === 'boolean'
+          ? { enabled: input.prWatch, intervalSeconds: previous?.prWatch?.intervalSeconds ?? 60 }
+          : input.prWatch)
+    const normalized = normalizeProject({
+      repo: repoInput,
+      directory: directoryInput,
+      testCommand: commandInput,
+      prWatch: watchInput,
+    }, { checkFs: true })
+    const now = nowIso()
+    if (!project) {
+      project = {
+        id: newProjectId(),
+        name: deriveProjectName(normalized),
+        repo: normalized.repo,
+        repoUrl: normalized.repoUrl,
+        directory: normalized.directory,
+        testCommand: normalized.testCommand,
+        prWatch: normalized.prWatch,
+        pr: emptyPrTracking(normalized.repo),
+        createdAt: now,
+        updatedAt: now,
+      }
+      this.state.projects.unshift(project)
+    } else {
+      const resetTracking = project.repo !== normalized.repo || !directoriesEqual(project.directory, normalized.directory)
+      project.name = deriveProjectName(normalized)
+      project.repo = normalized.repo
+      project.repoUrl = normalized.repoUrl
+      project.directory = normalized.directory
+      project.testCommand = normalized.testCommand
+      project.prWatch = normalized.prWatch
+      project.updatedAt = now
+      if (!project.pr || typeof project.pr !== 'object') project.pr = emptyPrTracking(normalized.repo)
+      if (resetTracking) project.pr = emptyPrTracking(normalized.repo)
+      else project.pr.repo = normalized.repo
+    }
+    this.state.selectedProjectId = project.id
+    this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
     this.persist()
     this.ensurePrTimer()
-    if (normalized.prWatch.enabled && !this.stopped) await this.checkPrs('config')
+    if (project.prWatch.enabled && !this.stopped) await this.checkPrs('config', project.id)
     return this.getState()
+  }
+
+  /**
+   * Pick the project for a chat action, or register the local directory
+   * currently open in the conversation when it has not been configured yet.
+   */
+  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, prWatch } = {}) {
+    const patch = {}
+    if (repo !== undefined) patch.repo = repo
+    if (testCommand !== undefined) patch.testCommand = testCommand
+    if (prWatch !== undefined) patch.prWatch = prWatch
+    let project = null
+    let newDirectory = ''
+    let cwdDirectory = ''
+    if (projectId) {
+      project = this.findProject(projectId)
+      if (!project) throw new Error(`No auto-testing project named ${projectId}`)
+      if (directory !== undefined) patch.directory = normalizeDirectory(directory, { check: true })
+    } else if (directory) {
+      const normalized = normalizeDirectory(directory, { check: true })
+      project = this.findProjectByDirectory(normalized)
+      if (!project) newDirectory = normalized
+    } else if (cwd) {
+      try { cwdDirectory = normalizeDirectory(cwd, { check: true }) } catch { cwdDirectory = '' }
+      if (cwdDirectory) {
+        project = this.findProjectContainingDirectory(cwdDirectory)
+        if (!project && looksLikeProjectDirectory(cwdDirectory)) newDirectory = cwdDirectory
+      }
+    }
+    if (!project && !newDirectory) {
+      const selected = this.getSelectedProject()
+      if (cwdDirectory) {
+        if (selected && directoryContains(cwdDirectory, selected.directory)) {
+          project = selected
+        } else if (selected) {
+          throw new Error(`The conversation workspace "${cwdDirectory}" is not a registered project and does not contain the selected project. Pass the project directory or projectId explicitly.`)
+        } else {
+          throw new Error(`The conversation workspace "${cwdDirectory}" is not a recognized project. Pass the project directory for the local project you want to test.`)
+        }
+      } else {
+        project = selected
+        if (!project) throw new Error('No auto-testing project is selected. Pass the project directory to test a local project.')
+      }
+    }
+    if (!project) {
+      await this.saveProject({
+        directory: newDirectory,
+        repo: repo === undefined ? '' : repo,
+        ...(testCommand === undefined ? {} : { testCommand }),
+        ...(prWatch === undefined ? {} : { prWatch }),
+      })
+      return this.getSelectedProject() ?? this.findProjectByDirectory(newDirectory)
+    }
+    if (Object.keys(patch).length) {
+      await this.saveProject({ id: project.id, ...patch })
+      return this.getSelectedProject() ?? this.findProject(project.id)
+    }
+    this.selectProject(project.id)
+    return this.getSelectedProject() ?? this.findProject(project.id)
   }
 
   /* ---------------------------------------------------------------- run queue */
 
-  createRun({ mode, trigger, focus = '', pr = null }) {
-    if (!this.hasProject()) throw new Error('Configure the GitHub repository and local directory in the Auto testing sidebar first')
-    const project = publicProject(this.state.project)
+  createRun({ mode, trigger, focus = '', pr = null, projectId = this.state.selectedProjectId }) {
+    const record = this.findProject(projectId)
+    if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    const project = publicProject(record)
     const id = newRunId(mode === 'generate' ? 'gen' : 'ver')
-    const repoName = project.repo
+    const label = pr ? (project.repo || project.name) : project.name
     let title
-    if (pr) title = `auto-testing · PR #${pr.number} · ${repoName}`
-    else title = `auto-testing · ${repoName} · ${id.slice(-6)}`
+    if (pr) title = `auto-testing · PR #${pr.number} · ${label}`
+    else title = `auto-testing · ${label} · ${id.slice(-6)}`
     title = title.slice(0, MAX_TITLE)
     const run = {
       id, mode, trigger, type: 'unit', status: 'queued', title,
       focus: mode === 'generate' ? (typeof focus === 'string' ? focus.trim().slice(0, 2000) : '') : '',
+      projectId: record.id,
       project: {
-        repo: project.repo, repoUrl: project.repoUrl, directory: project.directory,
-        testCommand: project.testCommand, prWatch: project.prWatch,
+        id: project.id, name: project.name, repo: project.repo, repoUrl: project.repoUrl, directory: project.directory,
+        testCommand: project.testCommand, prWatch: project.prWatch, local: project.local,
       },
       pr: pr ? {
         number: pr.number, title: pr.title, url: pr.url, headSha: pr.headSha,
@@ -309,7 +528,7 @@ export class AutoTesting {
       sessionId: null, createdAt: nowIso(), startedAt: null, finishedAt: null,
       summary: '', error: '', tests: null, command: '', testFiles: [], unitDoc: null, unitDocPath: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
-      stdoutTail: '', stderrTail: '', exitCode: null, timedOut: false,
+      stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
     }
     this.state.runs.unshift(run)
     this.pruneRuns()
@@ -329,15 +548,15 @@ export class AutoTesting {
     }
   }
 
-  queueGenerate({ trigger = 'sidebar', focus = '' } = {}) {
-    const run = this.createRun({ mode: 'generate', trigger, focus })
+  queueGenerate({ trigger = 'sidebar', focus = '', projectId = this.state.selectedProjectId } = {}) {
+    const run = this.createRun({ mode: 'generate', trigger, focus, projectId })
     this.persist()
     this.pump()
     return this.getRun(run.id)
   }
 
-  queueVerify({ trigger = 'sidebar' } = {}) {
-    const run = this.createRun({ mode: 'verify', trigger })
+  queueVerify({ trigger = 'sidebar', projectId = this.state.selectedProjectId } = {}) {
+    const run = this.createRun({ mode: 'verify', trigger, projectId })
     this.persist()
     this.pump()
     return this.getRun(run.id)
@@ -452,52 +671,74 @@ export class AutoTesting {
 
   ensurePrTimer() {
     if (this.prTimer) { clearInterval(this.prTimer); this.prTimer = null }
-    if (this.stopped || !this.hasProject() || !this.state.project.prWatch.enabled) return
-    const seconds = this.state.project.prWatch.intervalSeconds ?? 60
-    this.prTimer = setInterval(() => { void this.checkPrs('timer') }, seconds * 1000)
+    if (this.stopped) return
+    const watched = this.watchedProjects()
+    if (!watched.length) return
+    const seconds = Math.min(...watched.map(project => project.prWatch.intervalSeconds ?? 60))
+    this.prTimer = setInterval(() => { void this.checkDuePrs('timer') }, Math.max(1, seconds) * 1000)
     if (this.prTimer.unref) this.prTimer.unref()
   }
 
-  checkPrs(trigger = 'timer') {
-    if (this.checkInFlight) return this.checkInFlight
-    const promise = this.runPrCheck(trigger).finally(() => { this.checkInFlight = null })
-    this.checkInFlight = promise
+  async checkDuePrs(trigger) {
+    if (this.stopped) return
+    const now = Date.now()
+    for (const project of this.watchedProjects()) {
+      if (this.stopped) return
+      const last = project.pr?.lastCheckAt ? Date.parse(project.pr.lastCheckAt) : 0
+      const interval = (project.prWatch.intervalSeconds ?? 60) * 1000
+      if (!last || !Number.isFinite(last) || now - last >= interval) {
+        try { await this.checkPrs(trigger, project.id) } catch (error) {
+          this.logger?.warn?.('auto-testing PR check failed: %s', errorMessage(error))
+        }
+      }
+    }
+  }
+
+  checkPrs(trigger = 'timer', projectId = this.state.selectedProjectId) {
+    const checkedAt = nowIso()
+    const project = projectId ? this.findProject(projectId) : this.getSelectedProject()
+    if (!project) return Promise.resolve({ checkedAt, skipped: true, error: 'Configure a project first' })
+    if (!project.repo) return Promise.resolve({ checkedAt, skipped: true, error: 'Local projects do not have pull requests to check' })
+    const existing = this.prChecks.get(project.id)
+    if (existing) return existing
+    let promise
+    promise = this.runPrCheck(project, trigger).finally(() => {
+      if (this.prChecks.get(project.id) === promise) this.prChecks.delete(project.id)
+    })
+    this.prChecks.set(project.id, promise)
     return promise
   }
 
-  async runPrCheck(trigger) {
+  async runPrCheck(project, trigger) {
     const checkedAt = nowIso()
-    if (!this.hasProject()) {
-      return { checkedAt, skipped: true, error: 'Configure a repository and local directory first' }
-    }
+    if (!project.pr || typeof project.pr !== 'object') project.pr = emptyPrTracking(project.repo)
     if (!this.ghPath) {
-      this.state.pr.lastCheckAt = checkedAt
-      this.state.pr.lastError = 'GitHub CLI (gh) was not found. Install it and sign in, or set ghPath in the plugin config, then reload the plugin.'
+      project.pr.lastCheckAt = checkedAt
+      project.pr.lastError = 'GitHub CLI (gh) was not found. Install it and sign in, or set ghPath in the plugin config, then reload the plugin.'
       try { this.persist() } catch { /* An unsaved diagnostic is not worth breaking a poll. */ }
-      return { checkedAt, error: this.state.pr.lastError }
+      return { checkedAt, error: project.pr.lastError, projectId: project.id, repo: project.repo }
     }
-    const project = publicProject(this.state.project)
     let prs
     try {
       prs = await listOpenPrs(this.ghPath, project.repo)
     } catch (error) {
-      this.state.pr.lastCheckAt = checkedAt
-      this.state.pr.lastError = errorMessage(error)
+      project.pr.lastCheckAt = checkedAt
+      project.pr.lastError = errorMessage(error)
       try { this.persist() } catch { /* Keep the previous durable state. */ }
-      this.logger?.warn?.('auto-testing PR check failed: %s', this.state.pr.lastError)
-      return { checkedAt, error: this.state.pr.lastError }
+      this.logger?.warn?.('auto-testing PR check failed: %s', project.pr.lastError)
+      return { checkedAt, error: project.pr.lastError, projectId: project.id, repo: project.repo }
     }
-    if (this.stopped) return { checkedAt, skipped: true }
-    const step = stepPrTracking(this.state.pr, prs)
-    this.state.pr = {
-      ...this.state.pr,
+    if (this.stopped) return { checkedAt, skipped: true, projectId: project.id, repo: project.repo }
+    const step = stepPrTracking(project.pr, prs)
+    project.pr = {
+      ...project.pr,
       ...step.tracking,
       lastCheckAt: checkedAt,
       lastError: null,
     }
     const newRunIds = []
     for (const pr of step.newPrs) {
-      const run = this.createRun({ mode: 'verify', trigger: 'pr', pr })
+      const run = this.createRun({ mode: 'verify', trigger: 'pr', pr, projectId: project.id })
       newRunIds.push(run.id)
     }
     try { this.persist() } catch (error) {
@@ -506,7 +747,7 @@ export class AutoTesting {
     if (newRunIds.length) this.pump()
     return {
       checkedAt, open: prs.length, baseline: step.baseline, newRunIds,
-      error: null, trigger,
+      error: null, trigger, projectId: project.id, repo: project.repo,
     }
   }
 
@@ -864,7 +1105,8 @@ export class AutoTesting {
       `- Status: **${run.status}**`,
       `- Mode: ${run.mode === 'generate' ? 'generate unit tests in a new conversation' : 'run the unit-test command'}`,
       `- Trigger: ${run.trigger}`,
-      `- Repository: ${run.project?.repo ?? ''}`,
+      `- Project: ${run.project?.name ?? deriveProjectName(run.project ?? {})}`,
+      `- Repository: ${run.project?.repo || '(local project)'}`,
       `- Directory: ${run.project?.directory ?? ''}`,
       `- Created: ${run.createdAt ?? ''}`,
       `- Started: ${run.startedAt ?? ''}`,

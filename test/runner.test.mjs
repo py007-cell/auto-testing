@@ -81,6 +81,6 @@ test('a verification without a project is refused', () => {
       config: { stateDir: join(root, 'state'), ghPath: '', generateTimeoutMs: 60_000, verifyTimeoutMs: 30_000, runLimit: 60 },
       logger: {},
     })
-    assert.throws(() => service.queueVerify(), /Configure the GitHub repository/i)
+    assert.throws(() => service.queueVerify(), /Select or configure a project/i)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

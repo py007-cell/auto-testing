@@ -72,3 +72,21 @@ test('the client module registers both slots and every static locale key exists 
     assert.ok(Object.hasOwn(en, key), `missing en locale key ${key}`)
   }
 })
+
+test('client CSS only references host theme tokens or provides a fallback', () => {
+  const { source } = loadClient()
+  const supported = new Set([
+    '--dsw-alias-bg-base', '--dsw-alias-bg-layer-1', '--dsw-alias-bg-layer-2', '--dsw-alias-bg-overlay',
+    '--dsw-alias-border-l1', '--dsw-alias-border-l2', '--dsw-alias-brand-primary',
+    '--dsw-alias-label-primary', '--dsw-alias-label-secondary',
+    '--dsw-alias-state-error-primary', '--dsw-alias-state-idle-primary', '--dsw-alias-state-success-primary',
+    '--dsw-alias-state-warn-primary', '--dsw-specific-sidebar-fill',
+  ])
+  const tokens = new Set([...source.matchAll(/--dsw-alias-[a-z0-9-]+/g)].map(match => match[0]))
+  for (const token of tokens) {
+    if (supported.has(token)) continue
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const unbacked = [...source.matchAll(new RegExp(`var\\(${escaped}(?!\\s*,)`, 'g'))]
+    assert.equal(unbacked.length, 0, `${token} must have a fallback to a host token`)
+  }
+})

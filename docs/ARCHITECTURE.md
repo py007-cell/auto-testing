@@ -6,12 +6,14 @@ This document describes the implemented unit-testing path and the points where t
 
 Implemented:
 
-- project settings from the sidebar;
+- multi-project settings in the sidebar: local projects and optional GitHub repositories;
+- reading the current conversation workspace (session header `cwd`) and registering a local project when the user asks for tests;
 - a `auto_testing` Agent tool with `unit`, `verify`, `status`, `configure`, `check_prs`;
 - serial run queue;
 - generation runs that create a new DSH conversation and validate its result;
 - direct unit-test command verification;
-- PR polling, per-head deduplication and detached worktrees.
+- PR polling per watched GitHub project, per-head deduplication and detached worktrees;
+- per-project runs, test assets and test logs, readable through the sidebar API.
 
 Not implemented: combination, API e2e, session snapshot, browser e2e or performance suites. The PR trigger currently enqueues only the unit suite.
 
@@ -20,8 +22,8 @@ Not implemented: combination, API e2e, session snapshot, browser e2e or performa
 | File | Responsibility |
 |---|---|
 | `index.js` | Cordis plugin `apply`: resolves Host config, owns the service, registers the tool, registers `/auto-testing/api/*`, starts/stops the service. |
-| `src/core.js` | Pure helpers, including input normalization, command discovery, result validation, test count parsing and PR tracking. |
-| `src/store.js` | Atomic `state.json` persistence and corrupt-file recovery. |
+| `src/core.js` | Pure helpers, including input normalization, local-project detection, legacy state migration, command discovery, result validation, test count parsing and PR tracking. |
+| `src/store.js` | Atomic `state.json` persistence, migration and corrupt-file recovery. |
 | `src/runner.js` | `AutoTesting`: state, queue, DSH session orchestration, shell execution, PR polling, reports. |
 | `src/gh.js` | Finds the GitHub CLI, reads PR rows and normalizes them. |
 | `src/git.js` | Fetches a PR head, creates and removes a detached worktree. |
@@ -36,7 +38,7 @@ Not implemented: combination, API e2e, session snapshot, browser e2e or performa
    - queued runs are simply eligible for the next `pump()`;
    - an interrupted verify run becomes `error` because its subprocess is gone;
    - an interrupted generate run is reattached to its DSH conversation if that conversation can be resolved.
-5. The PR poll timer starts if a project exists and PR watch is enabled. A startup check runs shortly after boot.
+5. A PR poll timer starts when at least one GitHub project has PR watch enabled. A startup check runs shortly after boot for every watched project.
 
 ## Sidebar API
 
@@ -48,11 +50,13 @@ All routes are under `/auto-testing` and require:
 
 | Method and path | Operation |
 |---|---|
-| `GET /auto-testing/api/state` | Public project, watcher state, queue/active run, recent run summaries. |
-| `PUT /auto-testing/api/project` | Validate/save project settings. On first enable, wait for the PR baseline check. |
-| `POST /auto-testing/api/run` | Queue `generate` or `verify` from the sidebar. |
-| `POST /auto-testing/api/pr/check` | Run one PR check immediately. |
+| `GET /auto-testing/api/state` | Projects, selected project, per-project watcher state, queue/active run, recent run summaries. |
+| `PUT /auto-testing/api/project` | Create or update a project (optional `id`), validate and save settings. On first GitHub watch enable, wait for the PR baseline check. |
+| `POST /auto-testing/api/project/select` | Select one registered project for the sidebar. |
+| `POST /auto-testing/api/run` | Queue `generate` or `verify` for the selected or specified `projectId`. |
+| `POST /auto-testing/api/pr/check` | Run one PR check immediately for a GitHub project. |
 | `GET /auto-testing/api/runs/:id` | Read one run summary. |
+| `GET /auto-testing/api/runs/:id/asset?path=...` | Read a text asset recorded for that run (test file, test document, report, result, stdout/stderr log), capped at 512 KiB. |
 
 The browser calls relative paths, so it uses the same authenticated DSH Web session as the rest of the UI. The Host route itself is only a same-origin management API.
 
@@ -62,13 +66,24 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 
 | Action | Implementation |
 |---|---|
-| `unit` | `queueGenerate`, then optionally `waitForRun`. |
-| `verify` | `queueVerify`, then optionally `waitForRun`. |
+| `unit` | Resolve/create the target project from explicit `projectId`/`directory`, containing project for the session `cwd`, a project-like `cwd`, or the selected project; `queueGenerate`, then optionally `waitForRun`. |
+| `verify` | Same target resolution; `queueVerify`, then optionally `waitForRun`. |
 | `status` | `getState`/`getRun`. |
-| `configure` | `saveProject` with repo, directory, optional command and watch switch. |
-| `check_prs` | `checkPrs('tool')`. |
+| `configure` | Resolve/create/update a project; repo is optional, directory/projectId identifies the target. |
+| `check_prs` | `checkPrs('tool', projectId)` for a GitHub project. |
 
 `unit` returns immediately after creating the conversation by default (`wait: false`), so the initiating conversation stays interactive; `wait: true` blocks for up to `maxWaitSeconds` (default 600, accepted range 5–600). `verify` waits by default. The tool call itself has an 11-minute timeout, enough for the maximum wait plus overhead. If the wait ends while the run is still in progress, the run continues; later `status` calls can read it.
+
+Target resolution for chat actions (highest priority first):
+
+1. explicit `projectId`;
+2. explicit absolute `directory`, registered if new;
+3. a registered project whose directory contains the session's `header.cwd`;
+4. if no such project exists, a session `cwd` that looks like a project (project marker files, including common ecosystem manifests and `.sln`/`.csproj` files) is registered as a local project;
+5. otherwise the sidebar's selected project only when its directory lies inside the session `cwd`;
+6. if the session `cwd` is unrelated to every registered/selected project, the action fails with an instruction to pass `directory` or `projectId` instead of silently testing the selected project.
+
+The resolved project is selected in the sidebar. New local projects need only a directory and have no GitHub repository or PR watch.
 
 ## Run state
 
@@ -76,18 +91,29 @@ Persisted state in `<stateDir>/state.json`:
 
 ```text
 {
-  version: 1,
+  version: 2,
   projectRevision: 2,
-  project: { repo, directory, testCommand, prWatch: { enabled, intervalSeconds } },
-  pr: { repo, initialized, seen: { "<pr-number>": "<head-sha>" }, lastCheckAt, lastError, lastOpenCount },
-  runs: [ ... newest first ... ],
+  selectedProjectId: "<project-id>" | null,
+  projects: [
+    {
+      id, name, repo, repoUrl, directory, testCommand,
+      prWatch: { enabled, intervalSeconds },
+      pr: { repo, initialized, seen: { "<pr-number>": "<head-sha>" }, lastCheckAt, lastError, lastOpenCount },
+      createdAt, updatedAt
+    }
+  ],
+  runs: [ { ..., projectId: "<project-id>", ... } ],
   activeRunId: "<run-id>" | null
 }
 ```
 
-`projectRevision` increases on every project save. The sidebar uses it to pull changes made by another caller (such as the chat `configure` action) into a clean form, without overwriting unsaved local edits.
+Legacy v1 state (`project` + `pr`) is migrated on load. Projects are derived from the legacy selected project plus distinct run project snapshots, and runs receive their `projectId` by directory. `projectRevision` increases on project saves and selection; the sidebar uses it to pull changes made by another caller (such as the chat `configure` action) into a clean form, without overwriting unsaved local edits. The selected project is exposed as a compatibility `project` property and its watcher as `watcher` in `getState()`.
 
-A run summary contains the mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`), status, repository, trigger PR, conversation ID (generate only), focus, test command, counts, test files, unit doc, code flow, report/result paths and log tails. It never contains a GitHub token.
+A run summary contains its `projectId`, project name/directory/local flag, mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`), status, optional repository, trigger PR, conversation ID (generate only), focus, test command, counts, test files, unit doc, code flow, report/result paths, stdout/stderr log paths and log tails. It never contains a GitHub token.
+
+Run assets are the recorded `testFiles`, `unitDocPath`, `reportPath`, `resultPath`, `stdoutLogPath` and `stderrLogPath`. `getRunAsset` only reads one of those recorded paths (test files must resolve inside the run's project directory) and returns text capped at 512 KiB.
+
+`getState()` returns all retained run summaries (up to the shared `runLimit`, currently 60); the client filters them by project, so the selected project's history and assets are not hidden behind another project's recent runs.
 
 Run status:
 
@@ -113,7 +139,7 @@ queued ─▶ running ─┬─▶ passed
 3. `ctx.workspaceRegistry.create(projectDir)` obtains or creates the DSH workspace.
 4. `ctx.sessionController.create` creates a new conversation with `agentPreset: 'standard'` and a deterministic id prefix `auto-testing-`.
 5. `permissionPresets.set(..., 'danger-full-access')` allows unattended file edits and shell execution.
-6. Rename the conversation to the run title: plugin name, repository and short run id, or a PR number. The run history separately shows the requested focus, so generated runs with the same repository remain distinguishable.
+6. Rename the conversation to the run title: plugin name, project name and short run id, or a PR number. The run history separately shows the requested focus, so generated runs with the same project remain distinguishable.
 7. Record the session's current last event sequence and submit the prompt through `ctx.sessionController.prompt`.
 8. A watcher polls for `turn/end` and `agent/error`; the `session/event` listener also schedules finalization immediately when the turn ends.
 9. Finalization reads `runs/<id>/result.json` and validates it:
@@ -144,7 +170,7 @@ The PR head's fetch uses the local `gh` token only as an HTTPS `Authorization` h
 
 ## PR polling
 
-`checkPrs()` is single-flight. A successful check:
+`checkPrs(trigger, projectId)` is single-flight per project; the timer calls `checkDuePrs`, which checks each GitHub project with watch enabled when its interval is due. A successful check:
 
 1. lists open PRs (drafts included) via `gh pr list`;
 2. calls `stepPrTracking`:
@@ -158,8 +184,10 @@ A failed `gh` call stores `lastError` without changing the seen set. The next su
 
 When project settings are saved:
 
-- changing the repository or local directory resets PR tracking and baselines on the next successful check;
+- changing a project's repository or local directory resets that project's PR tracking and baselines on the next successful check;
 - changing only the command or watch switch preserves tracking;
+- creating a new project, including one registered from a chat `cwd` or directory, leaves other projects' tracking untouched;
+- a local project has empty repository and no PR checking;
 - the save waits for an in-flight check before changing settings, so an old repository's result cannot be applied to the new project.
 
 ## Client panel
@@ -172,12 +200,13 @@ When project settings are saved:
 It uses only React from the module table and no Harness Client component package. The panel:
 
 - polls `GET /state` every 2.5 seconds (slower while the page is hidden);
-- edits and saves project settings;
+- lists projects, switches the selected project through `POST /project/select`, and creates/edits projects with an optional GitHub repository;
 - can pick a directory through `ctx.uiWorkspace.pickDirectory()`;
 - starts generation/verification runs;
 - checks PRs manually;
 - opens the generated conversation through the Client Session catalog and `ctx.uiWorkspace.openSession`;
-- shows active progress, recent runs, test counts, errors, document paths and PR links;
+- shows active progress and only the selected project's recent runs, test counts, errors, document paths and PR links;
+- lists the selected project's generated test files/test documents/reports and reads them through `GET /runs/:id/asset`; run details also open full stdout/stderr logs and report contents;
 - uses theme tokens (`--dsw-alias-*`) and has Chinese and English strings.
 
 The visual layout follows the host's management-panel patterns, but remains an independent component.

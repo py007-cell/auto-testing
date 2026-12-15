@@ -4,6 +4,8 @@
 
 > **当前阶段：单元测试。** 组合测试、真实 API e2e、会话快照回归、浏览器 e2e 和性能基准尚未实现；PR 监听目前只运行单元测试套件。
 
+> 覆盖率测试可以在 `unit` 的 `focus` 中要求，或由项目已有的覆盖率命令触发；生成对话会运行它，并把覆盖率命令、百分比和未覆盖区域写入测试文档与结果 summary。当前覆盖率还不是独立的结构化字段或单独的门禁测试层。
+
 ## 它做什么
 
 - **侧边栏配置**：指定 GitHub 仓库、本地目录、可选的单元测试命令，以及是否监听 PR。
@@ -37,7 +39,7 @@
 
 | 动作 | 用途 | 主要参数 |
 |---|---|---|
-| `unit` | 新建对话，编写、运行单元测试并写测试文档 | `focus` 可选，`wait` 默认 true，`maxWaitSeconds` 默认 600 |
+| `unit` | 新建对话，编写、运行单元测试并写测试文档 | `focus` 可选，默认后台运行（`wait:false`）；`wait:true` 时最多等待 `maxWaitSeconds`（默认 600） |
 | `verify` | 在当前本地工作树直接运行现有单元测试命令 | `wait`，`maxWaitSeconds` |
 | `status` | 查询运行；省略 `runId` 时列出当前和最近的运行 | `runId` |
 | `configure` | 保存侧边栏使用的项目设置（同一份操作，两个入口） | `repo`，`directory`，可选 `testCommand`、`prWatch` |
@@ -53,7 +55,19 @@
 { "action": "unit", "focus": "新增的配置校验功能" }
 ```
 
-`unit` 默认最多等待 300 秒；如果对话还在运行，工具会返回 `running`、运行 ID 和对话 ID，之后的 `status` 或侧边栏可以继续查看。新建对话完成后的结果包含测试文件、测试命令、通过/失败/总数和测试文档路径。
+`unit` 默认不等待生成对话完成：工具立即返回运行 ID 和 `running`/`queued` 状态，主对话可以继续聊天，侧边栏和新建对话会展示工作状态。新对话创建后，可用 `status` 查询它的 `sessionId`（如果返回时对话已经启动，`sessionId` 会直接出现）。如果需要阻塞等待，可传 `wait:true`，最多等待 `maxWaitSeconds`（默认 600 秒）；等待超时后运行仍会继续。新建对话完成后的结果包含测试文件、测试命令、通过/失败/总数和测试文档路径。
+
+## 示例：Python agent 的单元测试与覆盖率
+
+仓库内的 [examples/python-agent/README.md](examples/python-agent/README.md) 是一个本地确定性 Python agent 示例。它的测试和测试文档由本插件的 `unit` 动作生成；当前生成结果为 **134 项 pytest 测试全部通过、总覆盖率 99%**（pytest-cov，含分支覆盖），详情见 [examples/python-agent/docs/testing/unit-tests.md](examples/python-agent/docs/testing/unit-tests.md)。
+
+示例有自己的 `.venv`，测试命令为：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest --cov=src --cov-report=term-missing
+```
+
+在侧边栏配置时，本地目录指向 `examples/python-agent`，测试命令填上面的命令即可。`unit` 默认后台执行，因此生成期间主对话仍可使用，侧边栏显示运行进度，生成的新对话会在 DSH 中独立工作。
 
 ## 生成的测试对话
 
@@ -62,6 +76,7 @@
 - 阅读 README、需求/设计文档、manifest、现有测试和实现代码；
 - 针对指定功能补充确定性的单元测试，覆盖关键代码路径、错误和边界；
 - 实际运行测试，报告真实的命令与计数；
+- 如果 `focus` 要求覆盖率，或项目已有覆盖率命令，则运行覆盖率并将百分比、命令和主要未覆盖区域写入测试文档和结果总结；
 - 写入/更新 `docs/testing/unit-tests.md`，包含测试范围、代码流程、用例表和最新结果；
 - 最后写入 `result.json`，供插件校验和展示。
 
@@ -193,6 +208,8 @@ node --test
 也可以运行 `npm test`（等价于 `node --test`）。仓库不依赖第三方 npm 包，测试使用 Node 内置 `node:test`。PR 也会触发 GitHub Actions 中的单元测试工作流。
 
 测试范围、需求映射、完整代码流程、用例表和最近一次真实运行结果见 [docs/testing/unit-tests.md](docs/testing/unit-tests.md)。该文档由本插件的 `unit` 动作在一个新 DSH 对话中生成，后续实现变更会同步维护。
+
+GitHub Actions 现在包含两个 job：`unit` 运行插件的 Node 单元测试，`python-example` 在 `examples/python-agent` 中运行 pytest 和覆盖率。
 
 当前针对插件自身核心逻辑、状态存储和直接验证子进程的单元测试覆盖：
 

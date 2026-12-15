@@ -68,7 +68,7 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 | `configure` | `saveProject` with repo, directory, optional command and watch switch. |
 | `check_prs` | `checkPrs('tool')`. |
 
-`wait` defaults to true; `maxWaitSeconds` defaults to 600 and accepts 5–600. The tool call itself has an 11-minute timeout, enough for the maximum wait plus overhead. If the wait ends while the run is still in progress, the run continues; later `status` calls can read it.
+`unit` returns immediately after creating the conversation by default (`wait: false`), so the initiating conversation stays interactive; `wait: true` blocks for up to `maxWaitSeconds` (default 600, accepted range 5–600). `verify` waits by default. The tool call itself has an 11-minute timeout, enough for the maximum wait plus overhead. If the wait ends while the run is still in progress, the run continues; later `status` calls can read it.
 
 ## Run state
 

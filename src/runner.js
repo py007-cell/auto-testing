@@ -75,6 +75,7 @@ export class AutoTesting {
     this.config = config
     this.logger = logger ?? {}
     this.ghPath = findGh({ env: process.env, configured: config.ghPath })
+    this.lifetime = new AbortController()
     this.listeners = []
     this.waiters = new Map()
     this.watches = new Map()
@@ -142,6 +143,7 @@ export class AutoTesting {
 
   dispose() {
     this.stopped = true
+    this.lifetime.abort()
     if (this.prTimer) { clearInterval(this.prTimer); this.prTimer = null }
     for (const timer of this.startupTimers) clearTimeout(timer)
     this.startupTimers.clear()
@@ -547,12 +549,16 @@ export class AutoTesting {
     rmSync(resultFile, { force: true })
     this.persist()
     if (this.stopped) return
-    await this.ctx.sessionController.prompt({
-      requestId: `auto-testing-${run.id}`,
-      sessionId: run.sessionId,
-      mode: 'queue',
-      content: [{ type: 'text', text: prompt }],
-    })
+    try {
+      await this.ctx.sessionController.prompt({
+        requestId: `auto-testing-${run.id}`,
+        sessionId: run.sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text: prompt }],
+      }, this.lifetime.signal)
+    } catch (error) {
+      throw new Error(`Could not submit the prompt to the unit-test conversation: ${errorMessage(error)}`)
+    }
     if (this.stopped) return
     this.watchGenerate(run, agent)
   }

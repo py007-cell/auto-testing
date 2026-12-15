@@ -194,6 +194,69 @@ test('findRuntimePaths finds bundled runtimes and withExtraPath prepends them', 
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('validateTestResult rejects inconsistent counts and malformed fields', () => {
+  const base = {
+    status: 'passed',
+    command: 'node --test',
+    tests: { passed: 1, failed: 0, total: 1 },
+    unitDoc: 'docs/testing/unit-tests.md',
+  }
+  const fromString = validateTestResult(JSON.stringify({ ...base, codeFlow: ['a -> b'] }), {
+    requireCounts: true,
+    requireUnitDoc: true,
+  })
+  assert.equal(fromString.status, 'passed')
+  assert.deepEqual(fromString.codeFlow, ['a -> b'])
+
+  assert.throws(() => validateTestResult({ ...base, tests: { passed: -1, failed: 0, total: 1 } }, { requireCounts: true }),
+    /non-negative/i)
+  assert.throws(() => validateTestResult({ ...base, tests: { passed: 1.5, failed: 0, total: 2 } }, { requireCounts: true }),
+    /non-negative/i)
+  assert.throws(() => validateTestResult({ ...base, tests: [] }, { requireCounts: true }), /tests must be an object/i)
+  assert.throws(() => validateTestResult({ status: 'passed', command: 'x', unitDoc: base.unitDoc }, { requireCounts: true }),
+    /must include tests/i)
+  assert.throws(() => validateTestResult({ ...base, tests: { passed: 0, failed: 0, total: 0 } }, { requireCounts: true }),
+    /at least one unit test/i)
+  assert.throws(() => validateTestResult({ ...base, command: '   ' }), /command that was run/i)
+  assert.throws(() => validateTestResult({ ...base, testFiles: [''] }), /testFiles must be an array of paths/i)
+  assert.throws(() => validateTestResult({ ...base, testFiles: 'test/a.test.mjs' }), /testFiles must be an array of paths/i)
+  assert.throws(() => validateTestResult({ ...base, codeFlow: [1] }), /codeFlow must be an array of strings/i)
+  assert.throws(() => validateTestResult([]), /must be a JSON object/i)
+
+  const failedWithoutTests = validateTestResult({
+    status: 'failed', command: 'x', tests: { passed: 0, failed: 0, total: 0 }, error: 'could not start',
+  })
+  assert.equal(failedWithoutTests.tests.total, 0)
+  assert.equal(validateTestResult({ status: 'passed', command: 'x' }).tests, null)
+
+  const normalized = validateTestResult({
+    ...base,
+    command: '  node --test  ',
+    testFiles: [' test/a.test.mjs '],
+    codeFlow: ['  a -> b  ', '', 'c -> d'],
+  })
+  assert.equal(normalized.command, 'node --test')
+  assert.deepEqual(normalized.testFiles, ['test/a.test.mjs'])
+  assert.deepEqual(normalized.codeFlow, ['a -> b', 'c -> d'])
+})
+
+test('stepPrTracking treats an empty first check as a baseline and deduplicates repeated PR rows', () => {
+  const first = stepPrTracking({ seen: { 9: 'stale' } }, [])
+  assert.equal(first.baseline, true)
+  assert.equal(first.tracking.initialized, true)
+  assert.deepEqual(first.tracking.seen, {})
+  assert.deepEqual(first.newPrs, [])
+
+  const pr = (number, headSha) => ({ number, headSha })
+  const afterEmpty = stepPrTracking(first.tracking, [pr(1, 'a')])
+  assert.equal(afterEmpty.baseline, false)
+  assert.deepEqual(afterEmpty.newPrs.map(item => item.number), [1])
+
+  const duplicates = stepPrTracking(afterEmpty.tracking, [pr(1, 'a'), pr(1, 'b')])
+  assert.deepEqual(duplicates.newPrs.map(item => [item.number, item.headSha]), [[1, 'b']])
+  assert.deepEqual(duplicates.tracking.seen, { 1: 'b' })
+})
+
 test('runtime files exist in the current checkout', () => {
   assert.ok(existsSync(new URL('../src/runner.js', import.meta.url)))
 })

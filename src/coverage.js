@@ -66,6 +66,36 @@ export function findCoverageReport(root, configured = '') {
   return null
 }
 
+function snapshotReport(file) {
+  try {
+    const info = statSync(file)
+    if (info.isFile()) return { exists: true, mtimeMs: info.mtimeMs, size: info.size }
+  } catch { /* A missing or unreadable report is snapshotted as absent. */ }
+  return { exists: false }
+}
+
+/**
+ * Record report metadata before a run so a collector can reject a report left by an earlier run.
+ * The result is plain JSON because generate runs persist it with the run while the agent works.
+ */
+export function snapshotCoverageReports(root, configured = '') {
+  const files = configured
+    ? [resolveReportPath(root, configured)]
+    : COVERAGE_REPORT_CANDIDATES.map(candidate => join(root, candidate))
+  const snapshot = {}
+  for (const file of files) snapshot[file] = snapshotReport(file)
+  return snapshot
+}
+
+function reportWasUpdated(found, before) {
+  if (!before || typeof before !== 'object') return true
+  const previous = before[found.path]
+  if (!previous || previous.exists !== true) return true
+  let current
+  try { current = statSync(found.path) } catch { return false }
+  return current.isFile() && (current.mtimeMs !== previous.mtimeMs || current.size !== previous.size)
+}
+
 function istanbulSummaryMetric(input) {
   if (!input || typeof input !== 'object') return null
   return metric(input.covered, input.total)
@@ -384,10 +414,14 @@ function parseLcov(text, root) {
       if (!Number.isInteger(lineNo) || lineNo < 1 || !Number.isFinite(hits)) continue
       current.lineHits.set(lineNo, Math.max(current.lineHits.get(lineNo) ?? 0, hits))
     } else if (tag === 'FN') {
-      const comma = value.indexOf(',')
-      if (comma === -1) continue
-      const lineNo = Number(value.slice(0, comma))
-      if (Number.isInteger(lineNo) && lineNo > 0) current.fnLines.set(value.slice(comma + 1), lineNo)
+      const parts = value.split(',')
+      if (parts.length < 2) continue
+      const lineNo = Number(parts[0])
+      if (!Number.isInteger(lineNo) || lineNo < 1) continue
+      // LCOV 2.x added an end line: FN:<start>,<end>,<name>. Older records use FN:<start>,<name>.
+      const modern = parts.length >= 3 && /^\d+$/.test(parts[1].trim())
+      const name = (modern ? parts.slice(2) : parts.slice(1)).join(',')
+      if (name) current.fnLines.set(name, lineNo)
     } else if (tag === 'FNDA') {
       const comma = value.indexOf(',')
       if (comma === -1) continue
@@ -473,12 +507,15 @@ export function applyCoverageGate(parsed, { threshold = 0, perFile = false } = {
  * Read the configured (or auto-discovered) coverage report, evaluate the gate,
  * and return the bounded structure persisted with a run.
  */
-export function collectCoverage({ root, report = '', threshold = 0, perFile = false, command = '' }) {
+export function collectCoverage({ root, report = '', threshold = 0, perFile = false, command = '', before = null }) {
   const found = findCoverageReport(root, report)
   if (!found) {
     throw new Error(report
       ? `The coverage report was not found at ${report}. Run the coverage command so it writes that file, or update coverage.report.`
       : 'Coverage is enabled but no supported coverage report was found. Run the coverage command with a machine-readable reporter (coverage/coverage-final.json, coverage/coverage-summary.json, coverage.json, coverage/lcov.info or lcov.info), or set coverage.report.')
+  }
+  if (!reportWasUpdated(found, before)) {
+    throw new Error(`The coverage report at ${found.relative} was not updated by this run. Remove stale coverage reports, or make the coverage command write a fresh report to coverage.report.`)
   }
   const parsed = parseCoverageReport(found.path, { root })
   const gate = applyCoverageGate(parsed, { threshold, perFile })

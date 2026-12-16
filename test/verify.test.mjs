@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   configureProject,
@@ -167,12 +167,24 @@ test('verification without any runnable command ends in error and writes no resu
   }
 })
 
-function writeCoverageSummary(projectDir, covered, total = 10) {
-  mkdirSync(join(projectDir, 'coverage'), { recursive: true })
-  writeFileSync(join(projectDir, 'coverage', 'coverage-summary.json'), JSON.stringify({
+function coverageSummary(projectDir, covered, total = 10) {
+  return {
     total: { lines: { total, covered, skipped: 0, pct: (covered / total) * 100 } },
     'src/a.js': { lines: { total, covered, skipped: 0, pct: (covered / total) * 100 } },
-  }), 'utf8')
+  }
+}
+
+function coverageCommand(projectDir, covered, total = 10, { passed = 2, failed = 0 } = {}) {
+  const encoded = Buffer.from(JSON.stringify(coverageSummary(projectDir, covered, total)), 'utf8').toString('base64')
+  const script = [
+    'const fs=require(\'fs\');',
+    'fs.mkdirSync(\'coverage\',{recursive:true});',
+    `fs.writeFileSync('coverage/coverage-summary.json',Buffer.from('${encoded}','base64').toString('utf8'));`,
+    `console.log('# tests ${passed + failed}');`,
+    `console.log('# pass ${passed}');`,
+    `console.log('# fail ${failed}')`,
+  ].join('')
+  return nodeCommand(script, 0)
 }
 
 test('verification records structured coverage and a passing gate', async () => {
@@ -181,10 +193,9 @@ test('verification records structured coverage and a passing gate', async () => 
     const { service, projectDir } = createService({ root })
     await configureProject(service, {
       directory: projectDir,
-      testCommand: nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0),
+      testCommand: coverageCommand(projectDir, 9),
       coverage: { enabled: true, threshold: 80, perFile: false },
     })
-    writeCoverageSummary(projectDir, 9)
 
     const run = await verifyOnce(service)
 
@@ -214,10 +225,9 @@ test('verification fails the coverage gate even when the tests pass', async () =
     const { service, projectDir } = createService({ root })
     await configureProject(service, {
       directory: projectDir,
-      testCommand: nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0),
+      testCommand: coverageCommand(projectDir, 5),
       coverage: { enabled: true, threshold: 80 },
     })
-    writeCoverageSummary(projectDir, 5)
 
     const run = await verifyOnce(service)
 
@@ -242,17 +252,16 @@ test('verification prefers the coverage command over the test command', async ()
   const root = tempDirectory('auto-testing-verify-coverage-command-')
   try {
     const { service, projectDir } = createService({ root })
-    const coverageCommand = nodeCommand("console.log('# tests 3'); console.log('# pass 3'); console.log('# fail 0')", 0)
+    const coverageCommandValue = coverageCommand(projectDir, 9, 10, { passed: 3 })
     await configureProject(service, {
       directory: projectDir,
       testCommand: nodeCommand("console.log('no test summary here')", 1),
-      coverage: { enabled: true, command: coverageCommand, threshold: 80 },
+      coverage: { enabled: true, command: coverageCommandValue, threshold: 80 },
     })
-    writeCoverageSummary(projectDir, 9)
 
     const run = await verifyOnce(service)
 
-    assert.equal(run.command, coverageCommand)
+    assert.equal(run.command, coverageCommandValue)
     assert.equal(run.status, 'passed')
     assert.deepEqual(run.tests, { passed: 3, failed: 0, total: 3 })
   } finally {

@@ -4,7 +4,7 @@
 
 > **当前阶段：单元测试。** 组合测试、真实 API e2e、会话快照回归、浏览器 e2e 和性能基准尚未实现；PR 监听目前只运行单元测试套件。可选的本地代码变化检查会在源码变化后新开测试对话，由对话中的测试助手判断是否需要写测试。
 
-> 覆盖率是独立的结构化结果与门禁层：每个项目可配置覆盖率命令、报告路径、行覆盖率阈值（可按文件）和只记录模式。verify 与生成运行都由宿主解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 或 LCOV 报告，把指标、未覆盖位置和门禁结果写入运行记录、`result.json`、`report.md` 与侧边栏。插件不安装覆盖率依赖；启用覆盖率但报告缺失或无法解析时，运行会失败并给出可操作的错误。
+> 覆盖率是独立的结构化结果与门禁层：每个项目可配置覆盖率命令、报告路径、行覆盖率阈值（可按文件）和只记录模式。verify 与生成运行都由宿主解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 或 LCOV 报告，把指标、未覆盖位置和门禁结果写入运行记录、`result.json`、`report.md` 与侧边栏。插件不安装覆盖率依赖；启用覆盖率但报告缺失、无法解析或不是本次运行生成时，运行会失败并给出可操作的错误。
 
 ## 它做什么
 
@@ -131,7 +131,7 @@ PR 检查的具体行为：
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `enabled` | `false` | 启用后要求找到一份可读的覆盖率报告；只记录或同时设置阈值 |
+| `enabled` | `false` | 启用后要求本次运行生成或更新一份可读的覆盖率报告；只记录或同时设置阈值 |
 | `command` | 空 | 覆盖率命令；留空时 verify 使用项目的 `testCommand`，生成运行使用已配置的测试命令 |
 | `report` | 空 | 项目根目录内的相对报告路径；留空按顺序自动查找 `coverage/coverage-final.json`、`coverage/coverage-summary.json`、`coverage.json`、`coverage/lcov.info`、`lcov.info` |
 | `threshold` | `0` | 行覆盖率阈值（0–100）；0 只记录，非 0 时低于阈值即失败 |
@@ -144,7 +144,9 @@ PR 检查的具体行为：
 - coverage.py `coverage.json`：行与分支指标，以及缺失行和缺失分支；
 - LCOV `lcov.info`：行、函数与分支记录。
 
-门禁比较的是行覆盖率；未覆盖位置最多保存前 500 条，低于阈值的文件最多保存前 100 个，但未覆盖项总数和低覆盖文件总数保持精确。`verify`/PR 运行在移除 PR worktree 前完成解析；生成运行由提示词要求测试助手生成机器可读报告，宿主在最终确定结果时解析报告并应用门禁。启用覆盖率但报告缺失或无法解析时，原本通过的测试结果会变为 `failed` 并附带可操作错误；`threshold` 为 0 时只记录覆盖率。结构化结果写入 `runs/<run-id>/coverage.json`，包含 `format`、`report`、`percent`、`lines`/`statements`/`branches`/`functions`、`threshold`、`perFile`、`passed`、`failedFiles`、`failedFileCount`、`uncovered`、`uncoveredCount` 和 `command`。
+门禁比较的是行覆盖率。对包含逐行/逐函数位置的报告，未覆盖位置最多保存前 500 条，`uncoveredCount` 保持精确；Istanbul summary 和没有逐条记录的 LCOV 汇总只有覆盖率指标，无法定位具体缺口，因此 `uncovered` 为空且 `uncoveredCount` 为 0。低于阈值的文件最多保存前 100 个，`failedFileCount` 保持精确。
+
+覆盖率命令必须在本次运行中创建或更新报告。`verify`/PR 运行会在执行命令前记录目标报告的元数据，生成运行会在开始时保存快照；如果运行结束后报告仍是运行前的旧文件，宿主不会使用它，原本通过的测试结果会变为 `failed` 并提示报告未被本次运行更新。`verify`/PR 运行在移除 PR worktree 前完成解析；生成运行由提示词要求测试助手生成机器可读报告，宿主在最终确定结果时解析报告并应用门禁。启用覆盖率但报告缺失、无法解析或未更新时，原本通过的测试结果会变为 `failed` 并附带可操作错误；`threshold` 为 0 时只记录覆盖率。结构化结果写入 `runs/<run-id>/coverage.json`，包含 `format`、`report`、`percent`、`lines`/`statements`/`branches`/`functions`、`threshold`、`perFile`、`passed`、`failedFiles`、`failedFileCount`、`uncovered`、`uncoveredCount` 和 `command`。
 
 ## 本地代码变化检查
 

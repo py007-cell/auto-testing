@@ -13,17 +13,70 @@ export const MAX_COVERAGE_REPORT_BYTES = 32 * 1024 * 1024
 export const MAX_UNCOVERED_LOCATIONS = 500
 export const MAX_FAILED_FILES = 100
 
-function roundPercent(value) {
-  const rounded = Math.round(value * 100) / 100
-  return Object.is(rounded, -0) ? 0 : rounded
+function floorPercent(value) {
+  const floored = Math.floor(value * 100) / 100
+  return Object.is(floored, -0) ? 0 : floored
 }
 
 function metric(covered, total) {
   const c = Number(covered)
   const t = Number(total)
   if (!Number.isFinite(c) || !Number.isFinite(t) || c < 0 || t < 0) return null
-  const safe = Math.min(c, t)
-  return { covered: safe, total: t, percent: t === 0 ? 100 : roundPercent((safe / t) * 100) }
+  if (c > t) return null
+  return { covered: c, total: t, percent: t === 0 ? 100 : floorPercent((c / t) * 100) }
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function requireRecord(value, label) {
+  if (!isRecord(value)) throw new Error(`${label} must be an object`)
+  return value
+}
+
+function requireCounter(value, label, { integer = false } = {}) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || (integer && !Number.isInteger(value))) {
+    throw new Error(`${label} must be a non-negative ${integer ? 'integer' : 'number'}`)
+  }
+  return value
+}
+
+function requirePositiveInteger(value, label) {
+  const number = requireCounter(value, label, { integer: true })
+  if (number < 1) throw new Error(`${label} must be a positive integer`)
+  return number
+}
+
+function requireCounterMap(value, label) {
+  const record = requireRecord(value, label)
+  for (const [id, count] of Object.entries(record)) requireCounter(count, `${label}[${id}]`)
+  return record
+}
+
+function requireLocationStart(location, label) {
+  const record = requireRecord(location, label)
+  const start = requireRecord(record.start, `${label}.start`)
+  if (!Number.isInteger(start.line) || start.line < 1) {
+    throw new Error(`${label}.start.line must be a positive integer`)
+  }
+  if (start.column !== undefined && (!Number.isInteger(start.column) || start.column < 0)) {
+    throw new Error(`${label}.start.column must be a non-negative integer`)
+  }
+  return start
+}
+
+function requireMatchingKeys(map, counters, context) {
+  for (const id of Object.keys(map)) {
+    if (!Object.prototype.hasOwnProperty.call(counters, id)) {
+      throw new Error(`${context} is missing the counter for id "${id}"`)
+    }
+  }
+  for (const id of Object.keys(counters)) {
+    if (!Object.prototype.hasOwnProperty.call(map, id)) {
+      throw new Error(`${context} has a counter without a map entry for id "${id}"`)
+    }
+  }
 }
 
 function toPosix(value) {
@@ -96,23 +149,30 @@ function reportWasUpdated(found, before) {
   return current.isFile() && (current.mtimeMs !== previous.mtimeMs || current.size !== previous.size)
 }
 
-function istanbulSummaryMetric(input) {
-  if (!input || typeof input !== 'object') return null
-  return metric(input.covered, input.total)
+function istanbulSummaryMetric(input, label, required = false) {
+  if (input === undefined) {
+    if (required) throw new Error(`${label} is required`)
+    return null
+  }
+  const record = requireRecord(input, label)
+  const covered = requireCounter(record.covered, `${label}.covered`, { integer: true })
+  const total = requireCounter(record.total, `${label}.total`, { integer: true })
+  if (covered > total) throw new Error(`${label}.covered must not exceed total`)
+  return metric(covered, total)
 }
 
 function looksLikeIstanbulSummary(data) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return false
-  if (!data.total || typeof data.total !== 'object') return false
+  if (!isRecord(data) || !isRecord(data.total)) return false
   return ['lines', 'statements', 'functions', 'branches']
-    .some(key => data.total[key] && typeof data.total[key] === 'object')
+    .some(key => isRecord(data.total[key]))
 }
 
-function summaryEntry(entry) {
-  const lines = istanbulSummaryMetric(entry?.lines)
-  const statements = istanbulSummaryMetric(entry?.statements)
-  const functions = istanbulSummaryMetric(entry?.functions)
-  const branches = istanbulSummaryMetric(entry?.branches)
+function summaryEntry(entry, context, requiredLines) {
+  const record = requireRecord(entry, context)
+  const lines = istanbulSummaryMetric(record.lines, `${context}.lines`, requiredLines)
+  const statements = istanbulSummaryMetric(record.statements, `${context}.statements`)
+  const functions = istanbulSummaryMetric(record.functions, `${context}.functions`)
+  const branches = istanbulSummaryMetric(record.branches, `${context}.branches`)
   return {
     lines,
     statements,
@@ -123,14 +183,15 @@ function summaryEntry(entry) {
 }
 
 function parseIstanbulSummary(data, root) {
-  const totals = summaryEntry(data.total)
-  if (!totals.lines) throw new Error('The coverage summary does not include line coverage totals')
+  const totals = summaryEntry(data.total, 'Coverage summary total', true)
   const files = []
   for (const [file, entry] of Object.entries(data)) {
     if (file === 'total') continue
-    const converted = summaryEntry(entry)
-    files.push({ file: displayPath(root, file), ...converted })
+    const shown = displayPath(root, file)
+    const converted = summaryEntry(entry, `Coverage summary entry "${shown}"`, true)
+    files.push({ file: shown, ...converted })
   }
+  if (!files.length) throw new Error('The coverage summary does not contain any file entries')
   return {
     format: 'istanbul-summary',
     percent: totals.lines.percent,
@@ -145,9 +206,9 @@ function parseIstanbulSummary(data, root) {
 }
 
 function looksLikeIstanbulFinal(data) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return false
-  return Object.values(data).some(entry => entry && typeof entry === 'object'
-    && entry.statementMap && entry.s && entry.fnMap && entry.f)
+  if (!isRecord(data)) return false
+  return Object.values(data).some(entry => isRecord(entry)
+    && ['statementMap', 's', 'fnMap', 'f', 'branchMap', 'b'].some(key => key in entry))
 }
 
 function buildResult({ format, lines, statements, branches, functions, files, uncovered, uncoveredCount }) {
@@ -172,28 +233,35 @@ function parseIstanbulFinal(data, root) {
   const totals = { linesCovered: 0, linesTotal: 0, statementsCovered: 0, statementsTotal: 0, functionsCovered: 0, functionsTotal: 0, branchesCovered: 0, branchesTotal: 0 }
 
   for (const [key, entry] of Object.entries(data)) {
-    if (!entry || typeof entry !== 'object' || !entry.statementMap || !entry.s) continue
-    const file = displayPath(root, typeof entry.path === 'string' && entry.path ? entry.path : key)
-    const statementsMap = entry.statementMap ?? {}
-    const statementHits = entry.s ?? {}
+    const record = requireRecord(entry, `Istanbul coverage entry "${key}"`)
+    if (record.path !== undefined && typeof record.path !== 'string') {
+      throw new Error(`Istanbul coverage entry "${key}".path must be a string`)
+    }
+    const file = displayPath(root, typeof record.path === 'string' && record.path ? record.path : key)
+    const context = `Istanbul coverage entry "${file}"`
+    const statementsMap = requireRecord(record.statementMap, `${context}.statementMap`)
+    const statementHits = requireCounterMap(record.s, `${context}.s`)
+    const functionsMap = requireRecord(record.fnMap, `${context}.fnMap`)
+    const functionHits = requireCounterMap(record.f, `${context}.f`)
+    const branchesMap = requireRecord(record.branchMap, `${context}.branchMap`)
+    const branchHits = requireRecord(record.b, `${context}.b`)
+    requireMatchingKeys(statementsMap, statementHits, `${context} statementMap/s`)
+    requireMatchingKeys(functionsMap, functionHits, `${context} fnMap/f`)
+    requireMatchingKeys(branchesMap, branchHits, `${context} branchMap/b`)
+
     const lines = new Map()
     let statementsCovered = 0
     const statementsTotal = Object.keys(statementsMap).length
     for (const id of Object.keys(statementsMap)) {
-      const location = statementsMap[id]
-      const hit = Number(statementHits[id] ?? 0) > 0
+      const start = requireLocationStart(statementsMap[id], `${context}.statementMap[${id}]`)
+      const hit = statementHits[id] > 0
       if (hit) statementsCovered += 1
-      const start = location?.start
-      if (start && Number.isInteger(start.line) && start.line >= 1) {
-        const endLine = Number.isInteger(location?.end?.line) ? location.end.line : start.line
-        for (let line = start.line; line <= Math.max(start.line, endLine); line += 1) {
-          lines.set(line, (lines.get(line) ?? false) || hit)
-        }
-        if (!hit) {
-          uncoveredCount += 1
-          if (uncovered.length < MAX_UNCOVERED_LOCATIONS) {
-            uncovered.push({ file, line: start.line, column: (Number.isInteger(start.column) ? start.column : 0) + 1, kind: 'statement' })
-          }
+      // Istanbul defines line coverage by statement start lines, not every line in the statement span.
+      lines.set(start.line, (lines.get(start.line) ?? false) || hit)
+      if (!hit) {
+        uncoveredCount += 1
+        if (uncovered.length < MAX_UNCOVERED_LOCATIONS) {
+          uncovered.push({ file, line: start.line, column: (start.column ?? 0) + 1, kind: 'statement' })
         }
       }
     }
@@ -202,34 +270,41 @@ function parseIstanbulFinal(data, root) {
     for (const hit of lines.values()) if (hit) linesCovered += 1
 
     let functionsCovered = 0
-    const functionsMap = entry.fnMap ?? {}
-    const functionHits = entry.f ?? {}
     const functionsTotal = Object.keys(functionsMap).length
     for (const id of Object.keys(functionsMap)) {
-      if (Number(functionHits[id] ?? 0) > 0) { functionsCovered += 1; continue }
-      const fn = functionsMap[id]
-      const start = fn?.decl?.start ?? fn?.loc?.start
+      const fn = requireRecord(functionsMap[id], `${context}.fnMap[${id}]`)
+      const location = isRecord(fn.decl) && isRecord(fn.decl.start) ? fn.decl : fn.loc
+      const start = requireLocationStart(location, `${context}.fnMap[${id}]`)
+      if (functionHits[id] > 0) { functionsCovered += 1; continue }
       uncoveredCount += 1
-      if (uncovered.length < MAX_UNCOVERED_LOCATIONS && start && Number.isInteger(start.line) && start.line >= 1) {
-        uncovered.push({ file, line: start.line, column: (Number.isInteger(start.column) ? start.column : 0) + 1, kind: 'function' })
+      if (uncovered.length < MAX_UNCOVERED_LOCATIONS) {
+        uncovered.push({ file, line: start.line, column: (start.column ?? 0) + 1, kind: 'function' })
       }
     }
 
     let branchesCovered = 0
     let branchesTotal = 0
-    const branchesMap = entry.branchMap ?? {}
-    const branchHits = entry.b ?? {}
     for (const id of Object.keys(branchesMap)) {
-      const counts = Array.isArray(branchHits[id]) ? branchHits[id] : []
-      const branch = branchesMap[id]
+      const branch = requireRecord(branchesMap[id], `${context}.branchMap[${id}]`)
+      const counts = branchHits[id]
+      if (!Array.isArray(counts)) {
+        throw new Error(`${context}.b[${id}] must be an array`)
+      }
+      for (const [index, count] of counts.entries()) {
+        requireCounter(count, `${context}.b[${id}][${index}]`)
+      }
+      const locations = branch.locations
+      if (locations !== undefined && (!Array.isArray(locations) || locations.length !== counts.length)) {
+        throw new Error(`${context}.branchMap[${id}].locations must match the b counter length`)
+      }
       for (let index = 0; index < counts.length; index += 1) {
         branchesTotal += 1
-        if (Number(counts[index]) > 0) { branchesCovered += 1; continue }
-        const location = branch?.locations?.[index] ?? branch?.loc
-        const start = location?.start
+        const location = locations === undefined ? branch.loc : locations[index]
+        const start = requireLocationStart(location, `${context}.branchMap[${id}]${locations === undefined ? '.loc' : `.locations[${index}]`}`)
+        if (counts[index] > 0) { branchesCovered += 1; continue }
         uncoveredCount += 1
-        if (uncovered.length < MAX_UNCOVERED_LOCATIONS && start && Number.isInteger(start.line) && start.line >= 1) {
-          uncovered.push({ file, line: start.line, column: (Number.isInteger(start.column) ? start.column : 0) + 1, kind: 'branch' })
+        if (uncovered.length < MAX_UNCOVERED_LOCATIONS) {
+          uncovered.push({ file, line: start.line, column: (start.column ?? 0) + 1, kind: 'branch' })
         }
       }
     }
@@ -263,32 +338,51 @@ function parseIstanbulFinal(data, root) {
 }
 
 function looksLikeCoveragePy(data) {
-  return Boolean(data && typeof data === 'object' && !Array.isArray(data)
-    && data.files && typeof data.files === 'object' && data.totals && typeof data.totals === 'object')
+  return isRecord(data) && isRecord(data.files) && isRecord(data.totals)
 }
 
-function coveragePyLines(summary) {
-  if (!summary || typeof summary !== 'object') return null
-  return metric(summary.covered_lines, summary.num_statements)
+function coveragePyLines(summary, context) {
+  const record = requireRecord(summary, context)
+  const covered = requireCounter(record.covered_lines, `${context}.covered_lines`, { integer: true })
+  const total = requireCounter(record.num_statements, `${context}.num_statements`, { integer: true })
+  if (covered > total) throw new Error(`${context}.covered_lines must not exceed num_statements`)
+  return metric(covered, total)
+}
+
+function coveragePyBranches(summary, context) {
+  const hasTotal = summary.num_branches !== undefined
+  const hasCovered = summary.covered_branches !== undefined
+  if (!hasTotal && !hasCovered) return null
+  if (!hasTotal || !hasCovered) {
+    throw new Error(`${context} must include both num_branches and covered_branches`)
+  }
+  const covered = requireCounter(summary.covered_branches, `${context}.covered_branches`, { integer: true })
+  const total = requireCounter(summary.num_branches, `${context}.num_branches`, { integer: true })
+  if (covered > total) throw new Error(`${context}.covered_branches must not exceed num_branches`)
+  return metric(covered, total)
 }
 
 function parseCoveragePy(data, root) {
-  const lines = coveragePyLines(data.totals)
-  if (!lines) throw new Error('The coverage.py report does not include line coverage totals')
-  let branches = null
-  if (typeof data.totals.num_branches === 'number') {
-    branches = metric(data.totals.covered_branches ?? 0, data.totals.num_branches)
-  }
+  const totals = requireRecord(data.totals, 'Coverage.py totals')
+  const lines = coveragePyLines(totals, 'Coverage.py totals')
+  const branches = coveragePyBranches(totals, 'Coverage.py totals')
+  const missingLinesTotal = totals.missing_lines === undefined
+    ? null
+    : requireCounter(totals.missing_lines, 'Coverage.py totals.missing_lines', { integer: true })
+  const missingBranchesTotal = totals.missing_branches === undefined
+    ? null
+    : requireCounter(totals.missing_branches, 'Coverage.py totals.missing_branches', { integer: true })
+  const sourceFiles = requireRecord(data.files, 'Coverage.py files')
   const files = []
   const uncovered = []
   let uncoveredCount = 0
-  for (const [file, entry] of Object.entries(data.files)) {
-    const summary = entry?.summary ?? {}
-    const fileLines = coveragePyLines(summary)
-    const fileBranches = typeof summary.num_branches === 'number'
-      ? metric(summary.covered_branches ?? 0, summary.num_branches)
-      : null
+  for (const [file, value] of Object.entries(sourceFiles)) {
     const shown = displayPath(root, file)
+    const context = `Coverage.py entry "${shown}"`
+    const entry = requireRecord(value, context)
+    const summary = requireRecord(entry.summary, `${context}.summary`)
+    const fileLines = coveragePyLines(summary, `${context}.summary`)
+    const fileBranches = coveragePyBranches(summary, `${context}.summary`)
     files.push({
       file: shown,
       lines: fileLines,
@@ -297,20 +391,35 @@ function parseCoveragePy(data, root) {
       branches: fileBranches,
       percent: fileLines?.percent ?? 0,
     })
-    for (const line of Array.isArray(entry?.missing_lines) ? entry.missing_lines : []) {
-      if (!Number.isInteger(line) || line < 1) continue
-      uncoveredCount += 1
-      if (uncovered.length < MAX_UNCOVERED_LOCATIONS) uncovered.push({ file: shown, line, column: 1, kind: 'line' })
+    if (entry.missing_lines !== undefined) {
+      if (!Array.isArray(entry.missing_lines)) throw new Error(`${context}.missing_lines must be an array`)
+      for (const [index, line] of entry.missing_lines.entries()) {
+        requirePositiveInteger(line, `${context}.missing_lines[${index}]`)
+        uncoveredCount += 1
+        if (uncovered.length < MAX_UNCOVERED_LOCATIONS) uncovered.push({ file: shown, line, column: 1, kind: 'line' })
+      }
     }
-    for (const branch of Array.isArray(entry?.missing_branches) ? entry.missing_branches : []) {
-      const line = Array.isArray(branch) ? branch[0] : branch
-      if (!Number.isInteger(line) || line < 1) continue
-      uncoveredCount += 1
-      if (uncovered.length < MAX_UNCOVERED_LOCATIONS) uncovered.push({ file: shown, line, column: 1, kind: 'branch' })
+    if (entry.missing_branches !== undefined) {
+      if (!Array.isArray(entry.missing_branches)) throw new Error(`${context}.missing_branches must be an array`)
+      for (const [index, branch] of entry.missing_branches.entries()) {
+        let line
+        if (Array.isArray(branch)) {
+          if (branch.length < 1) throw new Error(`${context}.missing_branches[${index}] must not be empty`)
+          line = requirePositiveInteger(branch[0], `${context}.missing_branches[${index}][0]`)
+          for (let position = 1; position < branch.length; position += 1) {
+            requireCounter(branch[position], `${context}.missing_branches[${index}][${position}]`, { integer: true })
+          }
+        } else {
+          line = requirePositiveInteger(branch, `${context}.missing_branches[${index}]`)
+        }
+        uncoveredCount += 1
+        if (uncovered.length < MAX_UNCOVERED_LOCATIONS) uncovered.push({ file: shown, line, column: 1, kind: 'branch' })
+      }
     }
   }
+  if (!files.length) throw new Error('The coverage.py report does not contain any file coverage')
   if (!uncoveredCount) {
-    uncoveredCount = (Number(data.totals.missing_lines) || 0) + (Number(data.totals.missing_branches) || 0)
+    uncoveredCount = (missingLinesTotal ?? 0) + (missingBranchesTotal ?? 0)
   }
   return buildResult({
     format: 'coverage-py',
@@ -324,6 +433,18 @@ function parseCoveragePy(data, root) {
   })
 }
 
+function parseLcovNumber(text, label, { integer = false } = {}) {
+  if (typeof text !== 'string' || text.trim() === '') {
+    throw new Error(`${label} must be a non-negative ${integer ? 'integer' : 'number'}`)
+  }
+  return requireCounter(Number(text), label, { integer })
+}
+
+function parseLcovLine(text, label) {
+  if (typeof text !== 'string' || text.trim() === '') throw new Error(`${label} must be a positive integer`)
+  return requirePositiveInteger(Number(text), label)
+}
+
 function parseLcov(text, root) {
   const files = []
   const uncovered = []
@@ -333,9 +454,16 @@ function parseLcov(text, root) {
 
   const finish = () => {
     if (!current) return
-    const linesTotal = current.lineHits.size || current.lf
+    let linesTotal
     let linesCovered = 0
     if (current.lineHits.size) {
+      if ((current.lf === null) !== (current.lh === null)) {
+        throw new Error(`The LCOV file "${current.file}" must include both LF and LH`)
+      }
+      if (current.lf !== null && current.lh > current.lf) {
+        throw new Error(`The LCOV file "${current.file}" has LH greater than LF`)
+      }
+      linesTotal = current.lineHits.size
       for (const [line, hits] of current.lineHits) {
         if (hits > 0) linesCovered += 1
         else {
@@ -346,9 +474,16 @@ function parseLcov(text, root) {
         }
       }
     } else {
+      if (current.lf === null || current.lh === null) {
+        throw new Error(`The LCOV file "${current.file}" has no line coverage data`)
+      }
+      if (current.lh > current.lf) {
+        throw new Error(`The LCOV file "${current.file}" has LH greater than LF`)
+      }
+      linesTotal = current.lf
       linesCovered = current.lh
     }
-    const functionsTotal = current.fnHits.size || current.fnf
+    const functionsTotal = current.fnHits.size || current.fnf || 0
     let functionsCovered = 0
     if (current.fnHits.size) {
       for (const [name, hits] of current.fnHits) {
@@ -362,13 +497,13 @@ function parseLcov(text, root) {
         }
       }
     } else {
-      functionsCovered = current.fnh
+      functionsCovered = current.fnh ?? 0
     }
     let branchesCovered = current.brC
     let branchesTotal = current.brT
     if (!current.hasBranchRecords) {
-      branchesCovered = current.brh
-      branchesTotal = current.brf
+      branchesCovered = current.brh ?? 0
+      branchesTotal = current.brf ?? 0
     } else {
       for (const line of current.uncoveredBranches) {
         uncoveredCount += 1
@@ -399,55 +534,60 @@ function parseLcov(text, root) {
     const tag = line.slice(0, colon)
     const value = line.slice(colon + 1)
     if (tag === 'SF') {
+      if (!value.trim()) throw new Error('The LCOV report contains an SF record without a file')
       finish()
       current = {
         file: displayPath(root, value), lineHits: new Map(), fnLines: new Map(), fnHits: new Map(),
-        lf: 0, lh: 0, fnf: 0, fnh: 0, brf: 0, brh: 0, brC: 0, brT: 0, hasBranchRecords: false, uncoveredBranches: [],
+        lf: null, lh: null, fnf: null, fnh: null, brf: null, brh: null, brC: 0, brT: 0, hasBranchRecords: false, uncoveredBranches: [],
       }
       continue
     }
     if (!current) continue
     if (tag === 'DA') {
-      const [lineText, hitsText] = value.split(',')
-      const lineNo = Number(lineText)
-      const hits = Number(hitsText)
-      if (!Number.isInteger(lineNo) || lineNo < 1 || !Number.isFinite(hits)) continue
+      const parts = value.split(',')
+      if (parts.length < 2) throw new Error(`Invalid LCOV DA record: ${JSON.stringify(line)}`)
+      const lineNo = parseLcovLine(parts[0], `LCOV DA line number for "${current.file}"`)
+      const hits = parseLcovNumber(parts[1], `LCOV DA hits for line ${lineNo} in "${current.file}"`)
       current.lineHits.set(lineNo, Math.max(current.lineHits.get(lineNo) ?? 0, hits))
     } else if (tag === 'FN') {
       const parts = value.split(',')
-      if (parts.length < 2) continue
-      const lineNo = Number(parts[0])
-      if (!Number.isInteger(lineNo) || lineNo < 1) continue
+      if (parts.length < 2) throw new Error(`Invalid LCOV FN record: ${JSON.stringify(line)}`)
+      const lineNo = parseLcovLine(parts[0], `LCOV FN line number for "${current.file}"`)
       // LCOV 2.x added an end line: FN:<start>,<end>,<name>. Older records use FN:<start>,<name>.
       const modern = parts.length >= 3 && /^\d+$/.test(parts[1].trim())
       const name = (modern ? parts.slice(2) : parts.slice(1)).join(',')
-      if (name) current.fnLines.set(name, lineNo)
+      if (modern) parseLcovLine(parts[1], `LCOV FN end line for "${current.file}"`)
+      if (!name) throw new Error(`Invalid LCOV FN record without a function name: ${JSON.stringify(line)}`)
+      current.fnLines.set(name, lineNo)
     } else if (tag === 'FNDA') {
       const comma = value.indexOf(',')
-      if (comma === -1) continue
-      const hits = Number(value.slice(0, comma))
-      if (Number.isFinite(hits)) current.fnHits.set(value.slice(comma + 1), hits)
+      if (comma === -1) throw new Error(`Invalid LCOV FNDA record: ${JSON.stringify(line)}`)
+      const hits = parseLcovNumber(value.slice(0, comma), `LCOV FNDA hits for "${current.file}"`)
+      const name = value.slice(comma + 1)
+      if (!name) throw new Error(`Invalid LCOV FNDA record without a function name: ${JSON.stringify(line)}`)
+      current.fnHits.set(name, hits)
     } else if (tag === 'BRDA') {
       const parts = value.split(',')
-      const lineNo = Number(parts[0])
-      if (!Number.isInteger(lineNo) || lineNo < 1) continue
+      if (parts.length < 4) throw new Error(`Invalid LCOV BRDA record: ${JSON.stringify(line)}`)
+      const lineNo = parseLcovLine(parts[0], `LCOV BRDA line number for "${current.file}"`)
       current.hasBranchRecords = true
       current.brT += 1
       const taken = parts[3]
-      if (taken !== '-' && Number(taken) > 0) current.brC += 1
+      const count = taken === '-' ? 0 : parseLcovNumber(taken, `LCOV BRDA taken count for line ${lineNo} in "${current.file}"`)
+      if (count > 0) current.brC += 1
       else current.uncoveredBranches.push(lineNo)
     } else if (tag === 'LF') {
-      current.lf = Number(value) || 0
+      current.lf = parseLcovNumber(value, `LCOV LF for "${current.file}"`, { integer: true })
     } else if (tag === 'LH') {
-      current.lh = Number(value) || 0
+      current.lh = parseLcovNumber(value, `LCOV LH for "${current.file}"`, { integer: true })
     } else if (tag === 'FNF') {
-      current.fnf = Number(value) || 0
+      current.fnf = parseLcovNumber(value, `LCOV FNF for "${current.file}"`, { integer: true })
     } else if (tag === 'FNH') {
-      current.fnh = Number(value) || 0
+      current.fnh = parseLcovNumber(value, `LCOV FNH for "${current.file}"`, { integer: true })
     } else if (tag === 'BRF') {
-      current.brf = Number(value) || 0
+      current.brf = parseLcovNumber(value, `LCOV BRF for "${current.file}"`, { integer: true })
     } else if (tag === 'BRH') {
-      current.brh = Number(value) || 0
+      current.brh = parseLcovNumber(value, `LCOV BRH for "${current.file}"`, { integer: true })
     }
   }
   finish()
@@ -493,13 +633,26 @@ export function parseCoverageReport(filePath, { root = process.cwd() } = {}) {
 export function applyCoverageGate(parsed, { threshold = 0, perFile = false } = {}) {
   const limit = Number(threshold) || 0
   if (limit <= 0) return { passed: null, failedFiles: [], failedFileCount: 0 }
+  const ratio = file => {
+    if (file?.lines) {
+      return file.lines.total === 0 ? 100 : (file.lines.covered / file.lines.total) * 100
+    }
+    return Number(file?.percent ?? 0)
+  }
+  const meets = (value, percent) => {
+    if (value?.lines) {
+      return value.lines.total === 0 || value.lines.covered * 100 >= limit * value.lines.total
+    }
+    return Number(percent ?? 0) >= limit
+  }
+  const files = Array.isArray(parsed.files) ? parsed.files : []
   const failedFiles = perFile
-    ? parsed.files
-      .filter(file => (file.percent ?? 0) < limit)
-      .sort((left, right) => left.percent - right.percent || left.file.localeCompare(right.file))
-      .map(file => ({ file: file.file, percent: file.percent }))
+    ? files
+      .filter(file => !meets(file, file.percent))
+      .sort((left, right) => ratio(left) - ratio(right) || left.file.localeCompare(right.file))
+      .map(file => ({ file: file.file, percent: file.lines?.percent ?? file.percent ?? 0 }))
     : []
-  const passed = parsed.percent >= limit && failedFiles.length === 0
+  const passed = meets({ lines: parsed.lines }, parsed.percent) && failedFiles.length === 0
   return { passed, failedFiles, failedFileCount: failedFiles.length }
 }
 

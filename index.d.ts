@@ -6,9 +6,9 @@ export interface AutoTestingConfig {
   stateDir?: string
   /** Optional path to a real GitHub CLI executable. */
   ghPath?: string
-  /** Maximum minutes a generated unit-test conversation may run. */
+  /** Maximum minutes a generated unit or integration test conversation may run. */
   generateTimeoutMinutes?: number
-  /** Maximum minutes a direct unit-test command may run. */
+  /** Maximum minutes a direct unit or integration test command may run. */
   verifyTimeoutMinutes?: number
 }
 

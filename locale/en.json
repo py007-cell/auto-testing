@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Auto testing",
-    "description": "Adds an Auto testing sidebar for local projects and GitHub projects, with per-project settings, runs, test assets and logs. Asking for tests in a conversation queues the test-generation task in that same conversation (sidebar Generate still opens a new conversation). Optional local source-change checks open a new conversation after code changes; the test assistant decides there whether tests are needed. PR watch runs the configured unit-test command on every new pull-request head for GitHub projects. Combination, API e2e, session snapshot, browser e2e, and performance suites are not implemented yet."
+    "description": "Adds an Auto testing sidebar for local projects and GitHub projects, with per-project settings, runs, test assets and logs. Supports unit tests, integration tests, coverage gating and deterministic regression tests; integration generation writes a plan for the real entry, boundaries and scenarios, then the Host independently reruns the integration command. Asking for tests in a conversation queues the task in that same conversation (sidebar Generate still opens a new conversation). Optional local source-change checks open a new conversation after code changes. PR watch runs enabled unit and regression suites on every new pull-request head for GitHub projects. Combination, API e2e, session snapshot, browser e2e, and performance suites are not implemented yet."
   }
 }

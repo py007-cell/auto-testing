@@ -91,19 +91,22 @@ function apiError(res, error) {
 export function parseToolArgs(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('auto_testing arguments must be an object')
   const allowed = new Set([
-    'action', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand',
+    'action', 'type', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand',
+    'integrationCommand',
     'prWatch', 'codeWatch', 'codeIntervalMinutes', 'coverage', 'regression', 'mode', 'confirm',
   ])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
-  if (!['unit', 'verify', 'regression', 'status', 'configure', 'check_prs'].includes(input.action)) {
-    throw new Error('action must be one of: unit, verify, regression, status, configure, check_prs')
+  if (!['unit', 'integration', 'verify', 'regression', 'status', 'configure', 'check_prs'].includes(input.action)) {
+    throw new Error('action must be one of: unit, integration, verify, regression, status, configure, check_prs')
   }
+  if (input.type !== undefined && !['unit', 'integration'].includes(input.type)) throw new Error('type must be unit or integration')
   if (input.focus !== undefined && (typeof input.focus !== 'string' || input.focus.length > 2000)) throw new Error('focus must be a string of at most 2000 characters')
   if (input.runId !== undefined && (typeof input.runId !== 'string' || input.runId.length > 160)) throw new Error('runId must be a string of at most 160 characters')
   if (input.projectId !== undefined && (typeof input.projectId !== 'string' || input.projectId.length > 160)) throw new Error('projectId must be a string of at most 160 characters')
   if (input.repo !== undefined && (typeof input.repo !== 'string' || input.repo.length > 500)) throw new Error('repo must be a string of at most 500 characters')
   if (input.directory !== undefined && (typeof input.directory !== 'string' || input.directory.length > 2000)) throw new Error('directory must be a string of at most 2000 characters')
   if (input.testCommand !== undefined && (typeof input.testCommand !== 'string' || input.testCommand.length > 4000)) throw new Error('testCommand must be a string of at most 4000 characters')
+  if (input.integrationCommand !== undefined && (typeof input.integrationCommand !== 'string' || input.integrationCommand.length > 4000)) throw new Error('integrationCommand must be a string of at most 4000 characters')
   if (input.coverage !== undefined && (!input.coverage || typeof input.coverage !== 'object' || Array.isArray(input.coverage))) throw new Error('coverage must be an object')
   if (input.regression !== undefined && (!input.regression || typeof input.regression !== 'object' || Array.isArray(input.regression))) throw new Error('regression must be an object')
   if (input.mode !== undefined && !['generate', 'verify', 'record', 'refresh'].includes(input.mode)) {
@@ -122,12 +125,14 @@ export function parseToolArgs(input) {
   }
   return {
     action: input.action,
+    type: input.type,
     focus: input.focus?.trim() ?? '',
     runId: input.runId?.trim() ?? '',
     projectId: input.projectId?.trim() ?? '',
     repo: input.repo === undefined ? undefined : input.repo.trim(),
     directory: input.directory === undefined ? undefined : input.directory.trim(),
     testCommand: input.testCommand,
+    integrationCommand: input.integrationCommand,
     coverage: input.coverage,
     regression: input.regression,
     mode: input.mode,
@@ -135,7 +140,7 @@ export function parseToolArgs(input) {
     prWatch: input.prWatch,
     codeWatch: input.codeWatch,
     codeIntervalMinutes: input.codeIntervalMinutes,
-    wait: input.wait ?? (input.action === 'regression' ? undefined : input.action !== 'unit'),
+    wait: input.wait ?? (input.action === 'regression' ? undefined : !['unit', 'integration'].includes(input.action)),
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
 }
@@ -155,6 +160,7 @@ function projectSummary(project) {
     directory: project.directory ?? '',
     local: project.local ?? !project.repo,
     testCommand: project.testCommand ?? '',
+    integrationCommand: project.integrationCommand ?? '',
     coverage: project.coverage ?? null,
     regression: project.regression ?? null,
     regressionState: project.regressionState ?? null,
@@ -192,6 +198,16 @@ function runResult(action, run, extra = {}) {
     error: run?.error ?? '',
     unitDoc: run?.unitDoc ?? null,
     unitDocPath: run?.unitDocPath ?? null,
+    plan: run?.plan ?? null,
+    planPath: run?.planPath ?? null,
+    planArtifactPath: run?.planArtifactPath ?? null,
+    planHash: run?.planHash ?? null,
+    planCoverage: run?.planCoverage ?? null,
+    integrationDoc: run?.integrationDoc ?? null,
+    integrationDocPath: run?.integrationDocPath ?? null,
+    harnessFiles: Array.isArray(run?.harnessFiles) ? run.harnessFiles : [],
+    hostVerified: run?.hostVerified === true,
+    scenarios: Array.isArray(run?.scenarios) ? run.scenarios : [],
     reportPath: run?.reportPath ?? null,
     ...extra,
   }
@@ -201,24 +217,27 @@ export function toolDefinition(service) {
   return {
     name: TOOL_NAME,
     description: [
-      'Automated unit and regression testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
+      'Automated unit, integration and regression testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
       "Use action 'unit' when the user asks to write or generate unit tests, asks to test a newly developed project, or otherwise wants automated unit tests.",
+      "Use action 'integration' when the user asks to add or generate integration tests for real interactions between modules, services or dependencies. The task queues in the current conversation like unit and the Host reruns the integration command after the generated tests are written.",
       "From a chat, unit queues a follow-up task in the current conversation: the current assistant continues in the same conversation window, reads the project docs and code, adds and runs unit tests, writes the test document, and returns the result. It does not open a new conversation.",
       'Local projects are registered automatically when an absolute directory is supplied; if directory is omitted, the tool uses a registered project containing the conversation workspace, auto-registers a project-like workspace, or falls back to the selected project only when that selected project lies inside the workspace. An unrelated workspace requires an explicit directory or projectId.',
-      "Use action 'verify' to run the configured or detected unit-test command in the local tree in this conversation without opening a new conversation.",
+      "Use action 'verify' to run the configured or detected test command in the local tree in this conversation without opening a new conversation. Pass type: 'integration' to run the integration test command; type defaults to 'unit'.",
+      "An integration generation writes a machine-readable integration plan, a shared harness, tests, the integration test document and a structured result. The Host validates the plan, checks scenario coverage, guards production sources and independently reruns the integration test command.",
       "Use action 'regression' for deterministic regression testing. mode 'generate' queues a follow-up in the current conversation (or opens a sidebar conversation) to build or extend the project's regression suite and impact manifest without live recording. mode 'verify' runs the configured read-only replay command. mode 'record' or 'refresh' changes committed fixtures; only call those modes after the user explicitly asks for them and pass confirm: true. PR watch runs regression only in replay mode, may select affected tests, and falls back to the full replay command when the impact manifest, selection command, or verification history cannot support a safe selection.",
       "Use action 'status' to inspect a run or list the registered projects. Use action 'configure' to create or update a project; repo is optional for local projects. Configure can also enable optional local source-change watching through codeWatch and codeIntervalMinutes; GitHub repository changes continue to be handled by the existing PR watch.",
-      'Coverage is optional and configured per project through coverage: enabled, command (defaults to testCommand), report (relative report path; auto-detected when empty), threshold (0-100 line coverage; 0 disables the gate) and perFile. When enabled, verify runs the coverage command and the host parses Istanbul coverage-final.json/coverage-summary.json, coverage.py coverage.json or LCOV reports, records structured coverage on the run, and fails the run when the threshold is not met. Generated unit-test runs are also gated from the report the test conversation produces.',
+      'Coverage is optional and configured per project through coverage: enabled, command (defaults to testCommand), report (relative report path; auto-detected when empty), threshold (0-100 line coverage; 0 disables the gate) and perFile. When enabled, verify runs the coverage command and the host parses Istanbul coverage-final.json/coverage-summary.json, coverage.py coverage.json or LCOV reports, records structured coverage on the run, and fails the run when the threshold is not met. Generated unit-test runs are also gated from the report the test conversation produces. Integration runs are checked by their plan, scenario results and Host rerun instead of the unit coverage threshold.',
       "Regression is configured through regression: enabled, replayCommand, recordCommand, refreshCommand, selectCommand, fixtureDirs, manifest, and runOnPr. The host auto-detects explicit package scripts named test:regression or test:snapshot when regression is omitted. The impact manifest is a committed regression.manifest.json mapping capabilities to path globs and test selectors; unknown changes always fall back to the full replay command.",
       "Use action 'check_prs' for an immediate pull-request check on a GitHub project.",
-      'A unit call returns immediately after queueing its follow-up in the current conversation; wait is ignored for unit. A regression generate call behaves the same way. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
+      'A unit or integration call returns immediately after queueing its follow-up in the current conversation; wait is ignored for both. A regression generate call behaves the same way. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
     ].join(' '),
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['unit', 'verify', 'regression', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
-        focus: { type: 'string', description: 'unit or regression generate: optional feature, changed files, behaviour, or a request such as measuring coverage.' },
+        action: { type: 'string', enum: ['unit', 'integration', 'verify', 'regression', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
+        type: { type: 'string', enum: ['unit', 'integration'], description: "verify only: which suite to run. Defaults to 'unit'. Generation actions already name their suite." },
+        focus: { type: 'string', description: 'unit, integration or regression generate: optional feature, changed files, behaviour, or a request such as measuring coverage.' },
         mode: {
           type: 'string', enum: ['generate', 'verify', 'record', 'refresh'],
           description: 'regression only: generate tests or the impact manifest, verify by replay, record live fixtures, or refresh expectations. Omitted selects verify when a replay command exists, otherwise generate.',
@@ -227,8 +246,9 @@ export function toolDefinition(service) {
         runId: { type: 'string', description: 'status only: the run to inspect. Omit to list the active and recent runs.' },
         projectId: { type: 'string', description: 'Registered Auto testing project id. Omit unless targeting a project returned by status.' },
         repo: { type: 'string', description: 'Optional GitHub repository link or owner/name. Omit or leave empty for a local project.' },
-        directory: { type: 'string', description: 'Absolute path to the project root. unit/verify target and auto-register a local project; configure creates or updates one.' },
+        directory: { type: 'string', description: 'Absolute path to the project root. unit/integration/verify target and auto-register a local project; configure creates or updates one.' },
         testCommand: { type: 'string', description: 'Optional unit-test command. For a local project that should measure coverage, include the coverage command. Omit to keep the current value.' },
+        integrationCommand: { type: 'string', description: 'Optional integration-test command. Used by verify type=integration and by the integration generation conversation. Omit to keep the current value.' },
         coverage: {
           type: 'object',
           additionalProperties: false,
@@ -259,7 +279,7 @@ export function toolDefinition(service) {
         prWatch: { type: 'boolean', description: 'configure only: turn GitHub pull-request watching on or off. PR watch is unavailable for local projects.' },
         codeWatch: { type: 'boolean', description: 'configure only: turn periodic local source-change watching on or off. Off by default; GitHub repository PR changes are watched separately.' },
         codeIntervalMinutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'configure only: minutes between local source-change checks (1-1440, default 5).' },
-        wait: { type: 'boolean', description: 'unit/regression generate: ignored. verify/record/refresh: wait for completion (default true).' },
+        wait: { type: 'boolean', description: 'unit/integration/regression generate: ignored. verify/record/refresh: wait for completion (default true).' },
         maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'verify: maximum wait in seconds (default 600).' },
       },
       required: ['action'],
@@ -308,6 +328,7 @@ export function toolDefinition(service) {
             directory: args.directory,
             repo: args.repo,
             testCommand: args.testCommand,
+            integrationCommand: args.integrationCommand,
             coverage: args.coverage,
             regression: args.regression,
             prWatch: args.prWatch,
@@ -329,7 +350,7 @@ export function toolDefinition(service) {
           projects: state.projects.map(projectSummary),
           watcher: state.watcher,
           runs: state.runs.slice(0, 5),
-          note: `Project "${project.name}" is selected. Use action unit to generate unit tests, verify to run the existing unit-test command, or regression to generate or replay the regression suite.`,
+          note: `Project "${project.name}" is selected. Use unit or integration to generate tests, verify with type set to the suite, or regression to generate or replay the regression suite.`,
         }
       }
       if (args.action === 'check_prs') {
@@ -363,6 +384,7 @@ export function toolDefinition(service) {
           cwd: sessionCwd(exec),
           repo: args.repo,
           testCommand: args.testCommand,
+          integrationCommand: args.integrationCommand,
           regression: args.regression,
           coverage: args.coverage,
           prWatch: args.prWatch,
@@ -414,6 +436,7 @@ export function toolDefinition(service) {
           cwd: sessionCwd(exec),
           repo: args.repo,
           testCommand: args.testCommand,
+          integrationCommand: args.integrationCommand,
           prWatch: args.prWatch,
           codeWatch: args.codeWatch,
           codeIntervalMinutes: args.codeIntervalMinutes,
@@ -428,18 +451,46 @@ export function toolDefinition(service) {
           note: `Queued for project "${project.name}" in this same conversation. The test-generation task will run as the next turn after you finish this response; no new conversation window is opened. Do not wait for it in this turn.`,
         })
       }
+      if (args.action === 'integration') {
+        const sessionId = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
+        if (!sessionId) {
+          throw new Error('A chat integration-test task needs the current conversation. Use the Auto testing sidebar to start a separate conversation instead.')
+        }
+        const project = await service.resolveProjectTarget({
+          projectId: args.projectId,
+          directory: args.directory,
+          cwd: sessionCwd(exec),
+          repo: args.repo,
+          testCommand: args.testCommand,
+          integrationCommand: args.integrationCommand,
+          prWatch: args.prWatch,
+          codeWatch: args.codeWatch,
+          codeIntervalMinutes: args.codeIntervalMinutes,
+        })
+        const queued = service.queueGenerate({
+          trigger: 'chat', type: 'integration', focus: args.focus, projectId: project.id, inline: true, sessionId,
+        })
+        if (!queued) throw new Error('Could not queue an integration-test run')
+        return runResult('integration', queued, {
+          inline: true,
+          newConversation: false,
+          note: `Queued for project "${project.name}" in this same conversation. The integration-test task will run as the next turn after you finish this response; no new conversation window is opened. Do not wait for it in this turn.`,
+        })
+      }
       const project = await service.resolveProjectTarget({
         projectId: args.projectId,
         directory: args.directory,
         cwd: sessionCwd(exec),
         repo: args.repo,
         testCommand: args.testCommand,
+        integrationCommand: args.integrationCommand,
         prWatch: args.prWatch,
         codeWatch: args.codeWatch,
         codeIntervalMinutes: args.codeIntervalMinutes,
       })
-      const queued = service.queueVerify({ trigger: 'chat', projectId: project.id })
-      if (!queued) throw new Error('Could not queue a unit-test verification run')
+      const type = args.type ?? 'unit'
+      const queued = service.queueVerify({ trigger: 'chat', type, projectId: project.id })
+      if (!queued) throw new Error(`Could not queue a ${type}-test verification run`)
       if (!args.wait) return runResult('verify', queued, {
         projectId: project.id,
         note: `The run is queued for project "${project.name}". Use action status with runId to check it.`,
@@ -493,7 +544,9 @@ export async function apply(ctx, rawConfig = {}) {
           const body = await readBody(req)
           const action = body?.action ?? 'generate'
           const type = body?.type ?? 'unit'
-          if (type !== 'unit' && type !== 'regression') throw new RouteError(400, 'type must be unit or regression')
+          if (type !== 'unit' && type !== 'integration' && type !== 'regression') {
+            throw new RouteError(400, 'type must be unit, integration or regression')
+          }
           const projectId = typeof body?.projectId === 'string' && body.projectId.trim()
             ? body.projectId.trim() : undefined
           let run
@@ -513,8 +566,8 @@ export async function apply(ctx, rawConfig = {}) {
           } else {
             if (action !== 'generate' && action !== 'verify') throw new RouteError(400, 'action must be generate or verify')
             run = action === 'generate'
-              ? service.queueGenerate({ trigger: 'sidebar', focus: typeof body.focus === 'string' ? body.focus : '', projectId })
-              : service.queueVerify({ trigger: 'sidebar', projectId })
+              ? service.queueGenerate({ trigger: 'sidebar', type, focus: typeof body.focus === 'string' ? body.focus : '', projectId })
+              : service.queueVerify({ trigger: 'sidebar', type, projectId })
           }
           json(res, 200, { run, state: service.getState() }); return
         }

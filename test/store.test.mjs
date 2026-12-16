@@ -19,6 +19,7 @@ test('StateStore keeps the same state reference while saving and reloads it', ()
       repoUrl: 'https://github.com/owner/name',
       directory: projectDir,
       testCommand: '',
+      integrationCommand: 'node integration-runner.mjs',
       prWatch: { enabled: false, intervalSeconds: 60 },
       pr: { repo: 'owner/name', initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 },
       codeWatch: {
@@ -41,6 +42,7 @@ test('StateStore keeps the same state reference while saving and reloads it', ()
     const reloaded = new StateStore(directory).get()
     assert.equal(reloaded.projects[0].repo, 'owner/name')
     assert.equal(reloaded.projects[0].directory, otherDir)
+    assert.equal(reloaded.projects[0].integrationCommand, 'node integration-runner.mjs')
     assert.equal(reloaded.projects[0].codeWatch.enabled, true)
     assert.equal(reloaded.projects[0].codeWatch.initialized, true)
     assert.equal(reloaded.projects[0].codeWatch.intervalSeconds, 120)
@@ -96,6 +98,7 @@ test('StateStore migrates legacy single-project state and keeps one project per 
     assert.equal(loaded.selectedProjectId, loaded.projects.find(project => project.directory === first).id)
     const selected = loaded.projects.find(project => project.directory === first)
     assert.equal(selected.pr.initialized, true)
+    assert.equal(selected.integrationCommand, '')
     assert.deepEqual(selected.pr.seen, { 1: 'a' })
     assert.equal(loaded.projects.find(project => project.directory === second).repo, '')
     assert.equal(loaded.projects.find(project => project.directory === first).codeWatch.enabled, false)

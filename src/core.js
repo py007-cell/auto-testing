@@ -242,6 +242,12 @@ export function normalizeProject(input, { checkFs = true } = {}) {
   const testCommand = (input.testCommand ?? '').trim()
   if (testCommand.length > 4000) throw new Error('testCommand is limited to 4000 characters')
   if (testCommand.includes('\0')) throw new Error('testCommand contains an invalid character')
+  if (input.integrationCommand !== undefined && typeof input.integrationCommand !== 'string') {
+    throw new Error('integrationCommand must be a string')
+  }
+  const integrationCommand = (input.integrationCommand ?? '').trim()
+  if (integrationCommand.length > 4000) throw new Error('integrationCommand is limited to 4000 characters')
+  if (integrationCommand.includes('\0')) throw new Error('integrationCommand contains an invalid character')
   const rawWatch = input.prWatch ?? {}
   if (!rawWatch || typeof rawWatch !== 'object' || Array.isArray(rawWatch)) throw new Error('prWatch must be an object')
   if (rawWatch.enabled !== undefined && typeof rawWatch.enabled !== 'boolean') throw new Error('prWatch.enabled must be true or false')
@@ -269,6 +275,7 @@ export function normalizeProject(input, { checkFs = true } = {}) {
     repoUrl: repoInfo.url,
     directory,
     testCommand,
+    integrationCommand,
     prWatch: {
       enabled: !!repoInfo.repo && (rawWatch.enabled ?? true),
       intervalSeconds: rawWatch.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
@@ -296,6 +303,7 @@ export function publicProject(project) {
     repoUrl: parsed?.url ?? '',
     directory: project.directory,
     testCommand: project.testCommand ?? '',
+    integrationCommand: project.integrationCommand ?? '',
     local: !parsed,
     prWatch: {
       enabled: !!parsed && (project.prWatch?.enabled ?? true),
@@ -394,6 +402,7 @@ function sanitizeProjectRecord(value, pr, now) {
     repoUrl,
     directory,
     testCommand: typeof value.testCommand === 'string' ? value.testCommand.slice(0, 4000) : '',
+    integrationCommand: typeof value.integrationCommand === 'string' ? value.integrationCommand.slice(0, 4000) : '',
     coverage: sanitizeCoverageSettings(value.coverage),
     regression: sanitizeRegressionSettings(value.regression, directory),
     regressionState: sanitizeRegressionState(value.regressionState),
@@ -586,6 +595,49 @@ export function detectTestCommand(directory) {
   }
   if (existsSync(join(directory, 'go.mod'))) return { command: 'go test ./...', source: 'go.mod' }
   if (existsSync(join(directory, 'Cargo.toml'))) return { command: 'cargo test', source: 'Cargo.toml' }
+  return null
+}
+
+function hasDirectory(directory, ...parts) {
+  try {
+    return statSync(join(directory, ...parts)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Discover an integration-test command from explicit project scripts or a
+ * conventional integration-test directory. Integration tests usually need a
+ * more specific runner than the unit suite, so only strong signals are used.
+ */
+export function detectIntegrationTestCommand(directory) {
+  const packageFile = join(directory, 'package.json')
+  let packageJson = null
+  if (existsSync(packageFile)) {
+    try { packageJson = JSON.parse(readFileSync(packageFile, 'utf8')) } catch { packageJson = null }
+  }
+  const scripts = packageJson && typeof packageJson.scripts === 'object' && !Array.isArray(packageJson.scripts)
+    ? packageJson.scripts
+    : {}
+  for (const key of ['test:integration', 'integration', 'test:int']) {
+    if (typeof scripts[key] === 'string' && scripts[key].trim()) {
+      return { command: scripts[key].trim(), source: `package.json scripts.${key}` }
+    }
+  }
+  if (packageJson && typeof packageJson === 'object') {
+    const deps = { ...(packageJson.dependencies ?? {}), ...(packageJson.devDependencies ?? {}) }
+    if (hasDirectory(directory, 'tests', 'integration')
+      && (hasFile(directory, ['vitest.config.ts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.mts', 'vitest.config.cjs']) || deps.vitest)) {
+      return { command: 'vitest run tests/integration', source: 'vitest integration directory' }
+    }
+  }
+  const pyproject = join(directory, 'pyproject.toml')
+  if (hasDirectory(directory, 'tests', 'integration')
+    && (hasFile(directory, ['pytest.ini', 'tox.ini', 'setup.cfg'])
+      || (existsSync(pyproject) && /\[tool\.pytest/.test(readFileSync(pyproject, 'utf8'))))) {
+    return { command: 'python -m pytest -q tests/integration', source: 'pytest integration directory' }
+  }
   return null
 }
 
@@ -848,6 +900,86 @@ export function buildGeneratePrompt({
   lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
   lines.push('')
   lines.push('When you are done, reply in the test document\'s language with a short summary naming the test files, the test command and result, and the test document path. If you wrote a skipped result, reply with the reason instead. Do not present assumptions as verified facts.')
+  return lines.join('\n')
+}
+
+/**
+ * Prompt for an agent session that adds integration tests: it first writes a
+ * plan naming the real entry, replaced boundaries and observable scenarios,
+ * then implements the shared harness, tests, document and structured result.
+ */
+export function buildIntegrationPrompt({
+  project, run, stateDir, focus = '', runtime = {}, platform = process.platform,
+  resultFile = '', inline = false,
+}) {
+  const artifactsDir = join(stateDir, 'runs', run.id)
+  const resultPath = resultFile || join(artifactsDir, 'result.json')
+  const preferredCommand = typeof project.integrationCommand === 'string' ? project.integrationCommand.trim() : ''
+  const lines = []
+  lines.push('You are the Auto testing integration-test agent. Work only on integration tests for the project described below.')
+  if (inline) {
+    lines.push('')
+    lines.push('This task is a follow-up in the user\'s existing conversation, queued by the auto_testing tool. Continue in this conversation; do not create, fork, or open another conversation. Proceed directly with the work below.')
+  }
+  lines.push('')
+  lines.push('## Project')
+  lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
+  if (project.repoUrl) lines.push(`- Repository: ${project.repoUrl}`)
+  else lines.push('- Repository: none (local project). Do not attempt any GitHub, remote fetch, push, or pull-request operation.')
+  lines.push(`- Local working directory: ${project.directory}`)
+  lines.push('- Working tree: the local directory itself, including uncommitted changes. Do not switch branches or create a worktree.')
+  lines.push(`- Operating system: ${platform}`)
+  lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(the project\'s integration seams and recently developed behaviour)'}`)
+  lines.push(`- Preferred integration test command from the sidebar: ${preferredCommand || '(not configured; discover or propose one)'}`)
+  lines.push('- Integration tests exercise collaboration between real modules, services or dependencies. Unit tests are a separate suite and are not part of this task.')
+  lines.push('')
+  lines.push('## Your job')
+  lines.push('1. Read the project README, requirement/design documents, manifests, existing tests, test support helpers, and the public entry points (CLI, HTTP server, worker, public API, or DSH profile). Follow the project\'s existing test layout and conventions; local AGENTS.md rules take precedence.')
+  lines.push('2. Write a machine-readable integration plan before writing tests. Prefer `tests/integration/plan.json`, but use an existing integration test directory when the project already has one. The plan must use this shape:')
+  lines.push('```json')
+  lines.push('{ "version": 1, "suite": "integration", "entry": { "kind": "cli|http|worker|dsh-profile|library", "public": true, "boot": "how the real public entry starts" }, "boundaries": [{ "name": "llm", "replace": "scripted adapter", "via": "the project test configuration that swaps it" }], "harness": ["tests/integration/support/..."], "scenarios": [{ "id": "int-<stable-id>", "setup": "isolated fixture and seed data", "action": "real operation through the public entry", "oracle": "externally observable expected result", "evidence": ["process exit code", "database row", "file content"] }], "command": "the command that runs these integration tests" }')
+  lines.push('```')
+  lines.push('   - `entry` must name how the real public entry starts. Do not replace it with a hand-built collection of internal modules.');
+  lines.push('   - `boundaries` must name only external or nondeterministic boundaries you replace (for example an LLM, network API, clock or third-party service). Keep internal modules, registries, persistence and wiring real.');
+  lines.push('   - `scenarios` must be non-empty and every scenario must name an oracle and at least one externally observable piece of evidence.');
+  lines.push('   - Every scenario id must be unique and stable across reruns.');
+  lines.push('3. Create or reuse one shared integration harness. It must boot the real entry through its public interface, use the project\'s existing test framework, and replace only the boundaries listed in the plan. Use test configuration or adapters, not module-internal mocks.')
+  lines.push('4. Add integration tests for every planned scenario. Put the scenario id in each test title so failures are traceable. Assert actual responses, exit codes, persisted rows, files, emitted events or other external state; do not assert only log text or that no exception was thrown. Tests must be repeatable: allocate temporary directories, random/free ports and isolated databases, wait for readiness events instead of fixed sleeps, and dispose resources in teardown.')
+  lines.push('5. Run the integration command, fix only the new tests/harness, and record the real command, counts and result. The Host will independently rerun the same command after you finish, so do not fake a pass.')
+  lines.push('6. Write or update the integration test document `docs/testing/integration-tests.md` (keep an existing equivalent document if the project already has one and preserve useful content). Write it in the project\'s documentation language; if that is unclear, use Chinese. It must include:')
+  lines.push('   - the integration scope and how it maps to the project requirements;')
+  lines.push('   - the real entry point, boundaries replaced and boundaries intentionally kept real;')
+  lines.push('   - a table of scenarios with their oracles and evidence;')
+  lines.push('   - the exact run command, latest result, counts, and gaps/risks.')
+  lines.push('7. Write the structured result to the absolute path below after the final test run. Use UTF-8 JSON with this shape:')
+  lines.push('```json')
+  lines.push('{ "status": "passed", "command": "the exact integration command you ran", "tests": { "passed": 0, "failed": 0, "total": 0 }, "testFiles": ["tests/integration/test_flow.py"], "integrationDoc": "docs/testing/integration-tests.md", "plan": "tests/integration/plan.json", "scenarios": [{ "id": "int-...", "status": "passed", "evidence": ["the evidence actually observed"] }], "summary": "one short paragraph", "codeFlow": ["entry -> ..."] }')
+  lines.push('```')
+  lines.push('`status` is "passed" only when the command exited successfully, every planned scenario passed, and every passed scenario has observed evidence. Use "failed" when a test fails, and include `"error"` with the reason when the run is blocked by a production bug, missing service or other blocker. The paths in `plan`, `integrationDoc` and `testFiles` must stay inside the project. `command` must be the real command, not a placeholder. `tests` may be omitted when the command does not print a test count; the scenario rows and command exit code are still required.')
+  lines.push('Write `summary` in the same language as the test document (and the final reply). Keep test file paths and the command literal.')
+  lines.push('')
+  lines.push('## Rules')
+  lines.push('- Only add or change integration tests, test support, test configuration and test documentation. Do not change production code merely to make a test pass. If you find a production bug, keep the failing test, report it in the result and test document, and set status to "failed".')
+  if (inline) lines.push('- This task runs in the user\'s current conversation. Do not create, fork, or open another conversation, and do not switch workspaces.')
+  lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration. Leave the working tree changes for review.')
+  lines.push('- Do not install packages or start external services from the network unless the project already requires them and they are available. Do not modify lockfiles, CI, or unrelated files.')
+  lines.push('- This run is integration tests only. Do not add unit, API e2e, session snapshot, browser end-to-end, or performance suites. Do not call the auto_testing tool from this conversation.')
+  lines.push('- Do not treat an integration test as a unit test by importing and mocking internal modules. Use the public entry and real wiring described in the plan.')
+  lines.push('- If the user-supplied focus names a feature that cannot be found, report that clearly rather than writing unrelated tests.')
+  lines.push('')
+  lines.push('## Host facts')
+  lines.push(`- Run id: ${run.id}`)
+  lines.push(`- Run artifacts directory: ${artifactsDir}`)
+  lines.push(`- Result file to write last: ${resultPath}`)
+  if (inline) lines.push('- The result file above is inside the current conversation workspace. Do not write it under the host run artifacts directory.')
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the tests.`)
+  }
+  if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
+  lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
+  lines.push('')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the plan, integration tests, command/result and document. Do not present assumptions as verified facts.')
   return lines.join('\n')
 }
 

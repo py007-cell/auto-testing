@@ -256,3 +256,45 @@ test('the tool configures and verifies the integration suite separately from uni
     removeDirectory(root)
   }
 })
+
+test('the tool parses and verifies the API e2e, browser e2e and benchmark suites', async () => {
+  const root = tempDirectory('auto-testing-plugin-advanced-')
+  const projectDir = join(root, 'advanced-project')
+  mkdirSync(projectDir, { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const tool = host.tools.get('auto_testing')
+    const command = nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0)
+    const configured = await tool.execute({
+      action: 'configure',
+      directory: projectDir,
+      apiE2eCommand: command,
+      apiE2eRequiredEnv: [],
+      browserE2eCommand: command,
+      benchmarkCommand: command,
+      prWatch: false,
+    }, {})
+    assert.equal(configured.project.apiE2eCommand, command)
+    assert.equal(configured.project.browserE2eCommand, command)
+    assert.equal(configured.project.benchmarkCommand, command)
+    assert.deepEqual(configured.project.apiE2eRequiredEnv, [])
+
+    for (const type of ['api_e2e', 'browser_e2e', 'benchmark']) {
+      const verified = await tool.execute({ action: 'verify', type, wait: true, maxWaitSeconds: 10 }, {})
+      assert.equal(verified.action, 'verify')
+      assert.equal(verified.type, type)
+      assert.equal(verified.status, 'passed')
+      assert.equal(verified.command, command)
+      assert.deepEqual(verified.tests, { passed: 2, failed: 0, total: 2 })
+    }
+    for (const action of ['api_e2e', 'browser_e2e', 'benchmark']) {
+      assert.equal(parseToolArgs({ action, apiE2eRequiredEnv: ['KEY'] }).wait, false)
+    }
+    assert.equal(parseToolArgs({ action: 'verify', type: 'benchmark' }).wait, true)
+    assert.throws(() => parseToolArgs({ action: 'browser' }), /action must be one of/i)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

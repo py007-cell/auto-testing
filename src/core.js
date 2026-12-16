@@ -230,6 +230,37 @@ function sanitizeRegressionState(value) {
   }
 }
 
+function normalizeSuiteCommand(value, label) {
+  if (value === undefined) return ''
+  if (typeof value !== 'string') throw new Error(`${label} must be a string`)
+  const command = value.trim()
+  if (command.length > 4000) throw new Error(`${label} is limited to 4000 characters`)
+  if (command.includes('\0')) throw new Error(`${label} contains an invalid character`)
+  return command
+}
+
+function normalizeRequiredEnv(value) {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
+    throw new Error('apiE2eRequiredEnv must be an array of environment variable names')
+  }
+  if (value.length > 50) throw new Error('apiE2eRequiredEnv is limited to 50 names')
+  const names = value.map(item => item.trim()).filter(Boolean)
+  for (const name of names) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new Error(`apiE2eRequiredEnv has an invalid environment variable name: ${name}`)
+    }
+  }
+  return [...new Set(names)]
+}
+
+function sanitizeRequiredEnv(value) {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value
+    .filter(item => typeof item === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(item.trim()))
+    .map(item => item.trim()))].slice(0, 50)
+}
+
 /** Accept project settings from the sidebar or the Host API. */
 export function normalizeProject(input, { checkFs = true } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Project settings must be an object')
@@ -248,6 +279,10 @@ export function normalizeProject(input, { checkFs = true } = {}) {
   const integrationCommand = (input.integrationCommand ?? '').trim()
   if (integrationCommand.length > 4000) throw new Error('integrationCommand is limited to 4000 characters')
   if (integrationCommand.includes('\0')) throw new Error('integrationCommand contains an invalid character')
+  const apiE2eCommand = normalizeSuiteCommand(input.apiE2eCommand, 'apiE2eCommand')
+  const apiE2eRequiredEnv = normalizeRequiredEnv(input.apiE2eRequiredEnv)
+  const browserE2eCommand = normalizeSuiteCommand(input.browserE2eCommand, 'browserE2eCommand')
+  const benchmarkCommand = normalizeSuiteCommand(input.benchmarkCommand, 'benchmarkCommand')
   const rawWatch = input.prWatch ?? {}
   if (!rawWatch || typeof rawWatch !== 'object' || Array.isArray(rawWatch)) throw new Error('prWatch must be an object')
   if (rawWatch.enabled !== undefined && typeof rawWatch.enabled !== 'boolean') throw new Error('prWatch.enabled must be true or false')
@@ -276,6 +311,10 @@ export function normalizeProject(input, { checkFs = true } = {}) {
     directory,
     testCommand,
     integrationCommand,
+    apiE2eCommand,
+    apiE2eRequiredEnv,
+    browserE2eCommand,
+    benchmarkCommand,
     prWatch: {
       enabled: !!repoInfo.repo && (rawWatch.enabled ?? true),
       intervalSeconds: rawWatch.intervalSeconds ?? DEFAULT_PR_INTERVAL_SECONDS,
@@ -304,6 +343,10 @@ export function publicProject(project) {
     directory: project.directory,
     testCommand: project.testCommand ?? '',
     integrationCommand: project.integrationCommand ?? '',
+    apiE2eCommand: project.apiE2eCommand ?? '',
+    apiE2eRequiredEnv: sanitizeRequiredEnv(project.apiE2eRequiredEnv),
+    browserE2eCommand: project.browserE2eCommand ?? '',
+    benchmarkCommand: project.benchmarkCommand ?? '',
     local: !parsed,
     prWatch: {
       enabled: !!parsed && (project.prWatch?.enabled ?? true),
@@ -403,6 +446,10 @@ function sanitizeProjectRecord(value, pr, now) {
     directory,
     testCommand: typeof value.testCommand === 'string' ? value.testCommand.slice(0, 4000) : '',
     integrationCommand: typeof value.integrationCommand === 'string' ? value.integrationCommand.slice(0, 4000) : '',
+    apiE2eCommand: typeof value.apiE2eCommand === 'string' ? value.apiE2eCommand.slice(0, 4000) : '',
+    apiE2eRequiredEnv: sanitizeRequiredEnv(value.apiE2eRequiredEnv),
+    browserE2eCommand: typeof value.browserE2eCommand === 'string' ? value.browserE2eCommand.slice(0, 4000) : '',
+    benchmarkCommand: typeof value.benchmarkCommand === 'string' ? value.benchmarkCommand.slice(0, 4000) : '',
     coverage: sanitizeCoverageSettings(value.coverage),
     regression: sanitizeRegressionSettings(value.regression, directory),
     regressionState: sanitizeRegressionState(value.regressionState),
@@ -641,6 +688,103 @@ export function detectIntegrationTestCommand(directory) {
   return null
 }
 
+function packageJsonOf(directory) {
+  const packageFile = join(directory, 'package.json')
+  if (!existsSync(packageFile)) return null
+  try { return JSON.parse(readFileSync(packageFile, 'utf8')) } catch { return null }
+}
+
+function packageScript(packageJson, keys) {
+  const scripts = packageJson && typeof packageJson.scripts === 'object' && !Array.isArray(packageJson.scripts)
+    ? packageJson.scripts
+    : {}
+  for (const key of keys) {
+    if (typeof scripts[key] === 'string' && scripts[key].trim()) {
+      return { command: scripts[key].trim(), source: `package.json scripts.${key}` }
+    }
+  }
+  return null
+}
+
+function packageDependencies(packageJson) {
+  return {
+    ...(packageJson?.dependencies ?? {}),
+    ...(packageJson?.devDependencies ?? {}),
+  }
+}
+
+function hasBrowserRunner(packageJson, directory) {
+  const deps = packageDependencies(packageJson)
+  return !!deps['@playwright/test'] || !!deps.cypress
+    || hasFile(directory, [
+      'playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cjs',
+      'cypress.config.ts', 'cypress.config.js', 'cypress.config.mjs', 'cypress.config.cjs',
+    ])
+}
+
+/**
+ * Discover a real-API end-to-end command. Explicit API scripts are preferred;
+ * a bare `test:e2e` is treated as real-API only when the project has no browser
+ * runner, matching DSH's distinction between its API `test:e2e` and browser
+ * `test:web` lanes.
+ */
+export function detectApiE2eCommand(directory) {
+  const packageJson = packageJsonOf(directory)
+  const explicit = packageScript(packageJson, ['test:api-e2e', 'test:e2e:api', 'api:e2e', 'api-e2e', 'test:api'])
+  if (explicit) return explicit
+  if (packageJson && typeof packageJson === 'object'
+    && (!hasBrowserRunner(packageJson, directory)
+      || packageScript(packageJson, ['test:web', 'test:browser', 'test:e2e:browser', 'browser:e2e']))) {
+    const generic = packageScript(packageJson, ['test:e2e'])
+    if (generic) return { command: generic.command, source: `${generic.source} (API e2e fallback)` }
+  }
+  return null
+}
+
+/** Discover a browser end-to-end command from explicit browser scripts or a browser runner. */
+export function detectBrowserE2eCommand(directory) {
+  const packageJson = packageJsonOf(directory)
+  const explicit = packageScript(packageJson, ['test:web', 'test:browser', 'test:e2e:browser', 'browser:e2e'])
+  if (explicit) return explicit
+  if (!hasBrowserRunner(packageJson, directory)) return null
+  const generic = packageScript(packageJson, ['test:e2e', 'e2e'])
+  if (generic) return generic
+  if (hasFile(directory, ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cjs'])
+    || packageDependencies(packageJson)['@playwright/test']) {
+    return { command: 'playwright test', source: 'Playwright configuration' }
+  }
+  if (hasFile(directory, ['cypress.config.ts', 'cypress.config.js', 'cypress.config.mjs', 'cypress.config.cjs'])
+    || packageDependencies(packageJson).cypress) {
+    return { command: 'cypress run', source: 'Cypress configuration' }
+  }
+  return null
+}
+
+/** Discover a performance-benchmark command from explicit scripts or a Vitest benchmarks directory. */
+export function detectBenchmarkCommand(directory) {
+  const packageJson = packageJsonOf(directory)
+  const explicit = packageScript(packageJson, [
+    'test:bench', 'test:benchmark', 'benchmark', 'bench', 'test:perf', 'perf',
+  ])
+  if (explicit) return explicit
+  if (packageJson && typeof packageJson === 'object') {
+    const deps = packageDependencies(packageJson)
+    if (deps.vitest && hasDirectory(directory, 'benchmarks')) {
+      return { command: 'vitest bench', source: 'vitest benchmarks directory' }
+    }
+  }
+  return null
+}
+
+/**
+ * Return the configured API e2e credential names that are absent from the
+ * process environment. Values are never inspected or returned.
+ */
+export function missingRequiredEnv(project, env = process.env) {
+  const required = sanitizeRequiredEnv(project?.apiE2eRequiredEnv)
+  return required.filter(name => typeof env?.[name] !== 'string' || env[name].length === 0)
+}
+
 function nonNegativeInteger(value) {
   return Number.isInteger(value) && value >= 0 ? value : undefined
 }
@@ -717,16 +861,26 @@ export function validateTestResult(value, {
   }
 }
 
-function counts(passed, failed, skipped = 0, total) {
+function detailedCounts(passed, failed, skipped = 0, total) {
   const p = Number(passed)
   const f = Number(failed)
   const s = Number(skipped) || 0
   const declared = Number(total)
-  return { passed: p, failed: f, total: Number.isFinite(declared) && declared >= p + f + s ? declared : p + f + s }
+  return {
+    passed: p,
+    failed: f,
+    skipped: s,
+    total: Number.isFinite(declared) && declared >= p + f + s ? declared : p + f + s,
+  }
 }
 
-/** Best-effort parsing of counts from common test-runner output; returns null when unknown. */
-export function parseTestCounts(output) {
+/**
+ * Best-effort parsing of counts, including skipped tests, from common test-runner
+ * output; returns null when unknown. The public count shape remains
+ * `{passed, failed, total}`; the extended suites need `skipped` to reject a run
+ * that claims a pass without executing any test.
+ */
+export function parseTestCountsDetailed(output) {
   const text = String(output ?? '')
   // Node 22's default TAP reporter prints "# tests"; newer spec-style output prints "ℹ tests".
   const node = text.match(/^(?:#|ℹ)\s+tests\s+(\d+)\s*$/m)
@@ -734,34 +888,49 @@ export function parseTestCounts(output) {
     const pass = text.match(/^(?:#|ℹ)\s+pass\s+(\d+)\s*$/m)
     const fail = text.match(/^(?:#|ℹ)\s+fail\s+(\d+)\s*$/m)
     const skipped = text.match(/^(?:#|ℹ)\s+skipped\s+(\d+)\s*$/m)
-    return counts(pass?.[1] ?? 0, fail?.[1] ?? 0, skipped?.[1] ?? 0, node[1])
+    return detailedCounts(pass?.[1] ?? 0, fail?.[1] ?? 0, skipped?.[1] ?? 0, node[1])
   }
   const jest = text.match(/^Tests:\s*(.+)$/m)
   if (jest) {
     const passed = jest[1].match(/(\d+)\s+passed/)
     const failed = jest[1].match(/(\d+)\s+failed/)
+    const skipped = jest[1].match(/(\d+)\s+skipped/)
     const total = jest[1].match(/(\d+)\s+total/)
-    if (passed || failed || total) return counts(passed?.[1] ?? 0, failed?.[1] ?? 0, 0, total?.[1])
+    if (passed || failed || skipped || total) {
+      return detailedCounts(passed?.[1] ?? 0, failed?.[1] ?? 0, skipped?.[1] ?? 0, total?.[1])
+    }
   }
   const vitest = text.match(/^\s*Tests\s+(.+)$/m)
   if (vitest) {
     const passed = vitest[1].match(/(\d+)\s+passed/)
     const failed = vitest[1].match(/(\d+)\s+failed/)
     const skipped = vitest[1].match(/(\d+)\s+skipped/)
-    if (passed || failed) return counts(passed?.[1] ?? 0, failed?.[1] ?? 0, skipped?.[1] ?? 0)
+    if (passed || failed || skipped) return detailedCounts(passed?.[1] ?? 0, failed?.[1] ?? 0, skipped?.[1] ?? 0)
   }
   const pytest = text.match(/(?:^|\n)[^\n]*\b(\d+)\s+passed\b([^\n]*)/)
   if (pytest) {
     const failed = pytest[2].match(/(\d+)\s+failed/)
     const skipped = pytest[2].match(/(\d+)\s+skipped/)
-    return counts(pytest[1], failed?.[1] ?? 0, skipped?.[1] ?? 0)
+    return detailedCounts(pytest[1], failed?.[1] ?? 0, skipped?.[1] ?? 0)
+  }
+  const skippedOnly = text.match(/(?:^|\n)[^\n]*\b(\d+)\s+skipped\b([^\n]*)/)
+  if (skippedOnly) {
+    const failed = skippedOnly[2].match(/(\d+)\s+failed/)
+    return detailedCounts(0, failed?.[1] ?? 0, skippedOnly[1])
   }
   const mocha = text.match(/(\d+)\s+passing/)
   if (mocha) {
     const failing = text.match(/(\d+)\s+failing/)
-    return counts(mocha[1], failing?.[1] ?? 0)
+    const pending = text.match(/(\d+)\s+pending/)
+    return detailedCounts(mocha[1], failing?.[1] ?? 0, pending?.[1] ?? 0)
   }
   return null
+}
+
+/** Best-effort parsing of counts from common test-runner output; returns null when unknown. */
+export function parseTestCounts(output) {
+  const detailed = parseTestCountsDetailed(output)
+  return detailed ? { passed: detailed.passed, failed: detailed.failed, total: detailed.total } : null
 }
 
 /**
@@ -980,6 +1149,249 @@ export function buildIntegrationPrompt({
   lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
   lines.push('')
   lines.push('When you are done, reply in the test document\'s language with a short summary naming the plan, integration tests, command/result and document. Do not present assumptions as verified facts.')
+  return lines.join('\n')
+}
+
+/**
+ * Prompt for an agent session that adds API end-to-end tests. The suite drives
+ * the public API or service boundary, records a machine-readable scenario plan
+ * and proves the result outside the test's own narration.
+ */
+export function buildApiE2ePrompt({
+  project, run, stateDir, focus = '', runtime = {}, platform = process.platform,
+  resultFile = '', inline = false,
+}) {
+  const artifactsDir = join(stateDir, 'runs', run.id)
+  const resultPath = resultFile || join(artifactsDir, 'result.json')
+  const preferredCommand = typeof project.apiE2eCommand === 'string' ? project.apiE2eCommand.trim() : ''
+  const requiredEnv = Array.isArray(project.apiE2eRequiredEnv) ? project.apiE2eRequiredEnv.filter(Boolean) : []
+  const lines = []
+  lines.push('You are the Auto testing API end-to-end agent. Work only on API end-to-end tests for the project described below.')
+  if (inline) {
+    lines.push('')
+    lines.push('This task is a follow-up in the user\'s existing conversation, queued by the auto_testing tool. Continue in this conversation; do not create, fork, or open another conversation. Proceed directly with the work below.')
+  }
+  lines.push('')
+  lines.push('## Project')
+  lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
+  if (project.repoUrl) lines.push(`- Repository: ${project.repoUrl}`)
+  else lines.push('- Repository: none (local project). Do not attempt any GitHub, remote fetch, push, or pull-request operation.')
+  lines.push(`- Local working directory: ${project.directory}`)
+  lines.push('- Working tree: the local directory itself, including uncommitted changes. Do not switch branches or create a worktree.')
+  lines.push(`- Operating system: ${platform}`)
+  lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(the project\'s public API and recently developed behaviour)'}`)
+  lines.push(`- Preferred API e2e command from the sidebar: ${preferredCommand || '(not configured; discover or propose one)'}`)
+  lines.push(`- Required credential environment variables configured for this suite: ${requiredEnv.length ? requiredEnv.join(', ') : '(none configured)'}`)
+  lines.push('- API end-to-end tests exercise the real public API or service boundary over its real protocol. Unit and browser tests are separate suites and are not part of this task.')
+  lines.push('')
+  lines.push('## Your job')
+  lines.push('1. Read the project README, requirement/design documents, manifests, existing tests, test support, API routes, authentication, and external provider configuration. Follow local AGENTS.md rules and the project\'s existing test layout.')
+  lines.push('2. Write a machine-readable API e2e plan before writing tests. Prefer `tests/api-e2e/plan.json`, or use an existing API e2e directory. Use this shape:')
+  lines.push('```json')
+  lines.push('{ "version": 1, "suite": "api_e2e", "entry": { "kind": "http|cli|worker|library|dsh-profile", "public": true, "boot": "how the real public API or service starts" }, "boundaries": [{ "name": "external provider", "replace": "what is replaced, if anything", "via": "the project configuration that swaps it" }], "harness": ["tests/api-e2e/support/..."], "scenarios": [{ "id": "api-<stable-id>", "setup": "isolated fixture, variables and seed data", "action": "real HTTP or service operation", "oracle": "externally observable expected result", "evidence": ["HTTP status and response field", "persisted row", "emitted event"] }], "command": "the command that runs these API e2e tests" }')
+  lines.push('```')
+  lines.push('   - `entry` must name the real public API, service, CLI or profile entry. Do not replace it with a hand-built collection of internal modules or a mocked API under test.')
+  lines.push('   - `boundaries` must name only external or nondeterministic dependencies you replace (for example a live model provider, a third-party network service, a clock or a webhook receiver). Keep the API under test, its routing, validation, authentication, persistence and wiring real.')
+  lines.push('   - `scenarios` must be non-empty and every scenario must name an oracle and at least one externally observable piece of evidence. Do not use only a success-message assertion.')
+  lines.push('3. Add API e2e tests that exercise the planned scenarios with small, deterministic fixtures. Use the real protocol (HTTP requests, CLI exit codes, events or persisted state). Keep credentials in environment variables or the project\'s existing test configuration; never write tokens or keys into the repository, logs, fixtures, result.json or the test document.')
+  lines.push('4. Tests may self-skip when an optional live-provider credential is absent, matching the project\'s normal keyless CI convention. Do not report a run as passed when zero tests executed. The Host rejects an all-skipped run and, when required environment variable names are configured, fails the preflight before running. If a required credential is missing, either run with the credential present or report a failed result naming the missing variable; never invent a successful live call.')
+  lines.push('5. Cover the important failure path as well as the success path: authentication or authorization denial, validation errors, cancellation, timeout or provider failure where relevant. Use bounded timeouts, wait for observable state instead of fixed sleeps, and dispose servers, databases, processes and temporary directories in teardown.')
+  lines.push('6. Run the API e2e command, fix only the new tests, harness and test configuration, and record the real command, counts, executed/skipped state and result. The Host will independently rerun the same command after you finish, so do not fake a pass.')
+  lines.push('7. Write or update the API e2e test document `docs/testing/api-e2e-tests.md` (keep an existing equivalent document if the project already has one and preserve useful content). Write it in the project\'s documentation language; if that is unclear, use Chinese. It must include:')
+  lines.push('   - the API scope, endpoints/providers, authentication and required environment variables;')
+  lines.push('   - a code-flow section from the public entry to the asserted external effect;')
+  lines.push('   - a table of scenarios with oracles, evidence and the keyless-skip policy;')
+  lines.push('   - the exact run command, latest result, counts or executed/skipped state, and gaps/known costs.')
+  lines.push('8. Write the structured result to the absolute path below after the final run. Use UTF-8 JSON with this shape:')
+  lines.push('```json')
+  lines.push('{ "status": "passed", "command": "the exact API e2e command you ran", "tests": { "passed": 0, "failed": 0, "total": 0 }, "testFiles": ["tests/api-e2e/test_flow.py"], "suiteDoc": "docs/testing/api-e2e-tests.md", "plan": "tests/api-e2e/plan.json", "scenarios": [{ "id": "api-...", "status": "passed", "evidence": ["the evidence actually observed"] }], "summary": "one short paragraph", "codeFlow": ["entry -> ..."] }')
+  lines.push('```')
+  lines.push('`status` is "passed" only when the command exited successfully, at least one test actually executed, and every planned scenario passed with observed evidence. Use "failed" when a test fails or live credentials are missing, and include `"error"` with the blocker. The paths in `plan`, `suiteDoc` and `testFiles` must stay inside the project. `tests` may be omitted when the runner prints no test summary; the scenario rows and command exit code are still required. Do not use `skipped` tests as evidence that a live flow works.')
+  lines.push('Write `summary` in the same language as the test document (and the final reply). Keep test file paths and the command literal.')
+  lines.push('')
+  lines.push('## Rules')
+  lines.push('- Only add or change API e2e tests, test support, test configuration and test documentation. Do not change production code merely to make a test pass. If you find a production bug, keep the failing test, report it in the result and test document, and set status to "failed".')
+  if (inline) lines.push('- This task runs in the user\'s current conversation. Do not create, fork, or open another conversation, and do not switch workspaces.')
+  lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration. Leave the working tree changes for review.')
+  lines.push('- Do not install packages or start external services from the network unless the project already requires them and they are available. Do not modify lockfiles, CI, or unrelated files.')
+  lines.push('- This run is API e2e tests only. Do not add unit, integration, session snapshot, browser end-to-end, or performance suites. Do not call the auto_testing tool from this conversation.')
+  lines.push('- Never put live credentials or provider responses containing secrets in the result, logs or committed fixtures.')
+  lines.push('- If the user-supplied focus names a feature that cannot be found, report that clearly rather than writing unrelated tests.')
+  lines.push('')
+  lines.push('## Host facts')
+  lines.push(`- Run id: ${run.id}`)
+  lines.push(`- Run artifacts directory: ${artifactsDir}`)
+  lines.push(`- Result file to write last: ${resultPath}`)
+  if (inline) lines.push('- The result file above is inside the current conversation workspace. Do not write it under the host run artifacts directory.')
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the tests.`)
+  }
+  if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
+  lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
+  lines.push('')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the plan, API e2e tests, command/result and document. Do not present assumptions or skipped calls as verified facts.')
+  return lines.join('\n')
+}
+
+/**
+ * Prompt for an agent session that adds real-browser end-to-end tests. It
+ * follows DSH's keyless-replay browser lane: keep the real browser and app
+ * composition, replace only nondeterministic boundaries, and prove the result
+ * through user-visible state and host-side world checks.
+ */
+export function buildBrowserE2ePrompt({
+  project, run, stateDir, focus = '', runtime = {}, platform = process.platform,
+  resultFile = '', inline = false,
+}) {
+  const artifactsDir = join(stateDir, 'runs', run.id)
+  const resultPath = resultFile || join(artifactsDir, 'result.json')
+  const preferredCommand = typeof project.browserE2eCommand === 'string' ? project.browserE2eCommand.trim() : ''
+  const lines = []
+  lines.push('You are the Auto testing browser end-to-end agent. Work only on browser end-to-end tests for the project described below.')
+  if (inline) {
+    lines.push('')
+    lines.push('This task is a follow-up in the user\'s existing conversation, queued by the auto_testing tool. Continue in this conversation; do not create, fork, or open another conversation. Proceed directly with the work below.')
+  }
+  lines.push('')
+  lines.push('## Project')
+  lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
+  if (project.repoUrl) lines.push(`- Repository: ${project.repoUrl}`)
+  else lines.push('- Repository: none (local project). Do not attempt any GitHub, remote fetch, push, or pull-request operation.')
+  lines.push(`- Local working directory: ${project.directory}`)
+  lines.push('- Working tree: the local directory itself, including uncommitted changes. Do not switch branches or create a worktree.')
+  lines.push(`- Operating system: ${platform}`)
+  lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(the app\'s user-visible browser workflows and recently developed behaviour)'}`)
+  lines.push(`- Preferred browser e2e command from the sidebar: ${preferredCommand || '(not configured; discover or propose one)'}`)
+  lines.push('- Browser e2e tests drive the real browser and the real application entry. Keep the shipped app composition real; replace only expensive or nondeterministic external boundaries such as a live model provider, external network service, clock or random source.')
+  lines.push('')
+  lines.push('## Your job')
+  lines.push('1. Read the project README, requirement/design documents, manifests, existing tests, browser configuration, test support and the real user-facing entry points. Reuse the project\'s existing browser framework and conventions (for example Playwright or Cypress); do not add a second framework or a new browser dependency unless the project already uses it.')
+  lines.push('2. Write a machine-readable browser e2e plan before writing tests. Prefer `tests/browser-e2e/plan.json`, or use an existing browser e2e directory. Use this shape:')
+  lines.push('```json')
+  lines.push('{ "version": 1, "suite": "browser_e2e", "entry": { "kind": "browser", "public": true, "boot": "how the real app/server starts and which browser runner drives it" }, "boundaries": [{ "name": "live model provider", "replace": "recorded or scripted replay", "via": "the project test configuration that swaps it" }], "harness": ["tests/browser-e2e/support/..."], "scenarios": [{ "id": "web-<stable-id>", "setup": "fresh context, pinned locale/timezone and seeded state", "action": "real user interaction through the browser", "oracle": "user-visible state and an independent host-side expected result", "evidence": ["ARIA snapshot or visible text", "HTTP response", "persisted file or row"] }], "command": "the command that runs these browser e2e tests" }')
+  lines.push('```')
+  lines.push('   - `entry.kind` must be "browser" and the plan must describe the real browser entry and the real app or server composition.')
+  lines.push('   - `boundaries` must name only replaced external or nondeterministic dependencies. Do not replace the app under test, its client/server wire path, authentication under test, persistence or the browser itself.')
+  lines.push('   - `scenarios` must be non-empty and each scenario needs an oracle plus at least one user-visible or host-side evidence item. A successful click or the absence of an exception is not evidence.')
+  lines.push('3. Create or reuse one shared browser harness. Start a fresh browser context per scenario, pin the viewport, locale and timezone, and close the context, server and temporary files in teardown even on failure. Wait for user-visible or host-side state with bounded waits; do not use fixed sleeps or `networkidle` with long-lived streams. Check page errors and relevant console errors and fail the test on unexpected ones.')
+  lines.push('4. Add browser e2e tests for every planned scenario. Prefer role, label, visible-text and stable `data-*` locators over generated CSS classes. Assert both the user-visible browser state and, where applicable, an independent host-side result such as a persisted row/file or an HTTP response. Capture failure evidence such as a screenshot or trace under the project\'s normal test-artifact directory; do not commit volatile artifacts.')
+  lines.push('5. Make the default browser command deterministic and keyless where the project supports it (recorded fixtures, replayed model responses or local test servers). If the project has a record or snapshot-refresh workflow, do not run it during this task; record/refresh may write fixtures and must stay an explicit project command. Do not auto-update snapshots in the replay command.')
+  lines.push('6. Run the browser e2e command, fix only the new tests, harness and test configuration, and record the real command, counts and result. The Host will independently rerun the same command after you finish; a run with zero executed tests or all tests skipped is not a pass.')
+  lines.push('7. Write or update the browser e2e test document `docs/testing/browser-e2e-tests.md` (keep an existing equivalent document if the project already has one and preserve useful content). Write it in the project\'s documentation language; if that is unclear, use Chinese. It must include:')
+  lines.push('   - the browser workflows covered, the real entry/composition and the pinned browser/environment;')
+  lines.push('   - the replaced boundaries and the deterministic fixture/replay policy;')
+  lines.push('   - a table of scenarios with user-visible oracles and independent evidence;')
+  lines.push('   - the exact command, latest result, counts, failure-artifact policy and gaps/risks.')
+  lines.push('8. Write the structured result to the absolute path below after the final run. Use UTF-8 JSON with this shape:')
+  lines.push('```json')
+  lines.push('{ "status": "passed", "command": "the exact browser e2e command you ran", "tests": { "passed": 0, "failed": 0, "total": 0 }, "testFiles": ["tests/browser-e2e/flow.spec.ts"], "suiteDoc": "docs/testing/browser-e2e-tests.md", "plan": "tests/browser-e2e/plan.json", "scenarios": [{ "id": "web-...", "status": "passed", "evidence": ["ARIA snapshot and persisted row"] }], "summary": "one short paragraph", "codeFlow": ["route -> ..."] }')
+  lines.push('```')
+  lines.push('`status` is "passed" only when the command exited successfully, at least one browser test actually executed, and every planned scenario passed with observed evidence. Use "failed" when a test fails or the browser is unavailable, and include `"error"` with the blocker. The paths in `plan`, `suiteDoc` and `testFiles` must stay inside the project. `tests` may be omitted when the runner prints no test summary; the scenario rows and command exit code are still required.')
+  lines.push('Write `summary` in the same language as the test document (and the final reply). Keep test file paths and the command literal.')
+  lines.push('')
+  lines.push('## Rules')
+  lines.push('- Only add or change browser e2e tests, test support, test configuration and test documentation. Do not change production code merely to make a test pass. If you find a production bug, keep the failing test, report it in the result and test document, and set status to "failed".')
+  if (inline) lines.push('- This task runs in the user\'s current conversation. Do not create, fork, or open another conversation, and do not switch workspaces.')
+  lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration. Leave the working tree changes for review.')
+  lines.push('- Do not install packages, browsers, or external services from the network unless the project already requires them and they are available. Do not modify lockfiles, CI, or unrelated files.')
+  lines.push('- This run is browser e2e tests only. Do not add unit, integration, API e2e, session snapshot, or performance suites. Do not call the auto_testing tool from this conversation.')
+  lines.push('- If the project has no usable browser or runner and the existing project configuration does not provide it, report the blocker instead of weakening the suite into an HTTP-only or jsdom test.')
+  lines.push('- If the user-supplied focus names a feature that cannot be found, report that clearly rather than writing unrelated tests.')
+  lines.push('')
+  lines.push('## Host facts')
+  lines.push(`- Run id: ${run.id}`)
+  lines.push(`- Run artifacts directory: ${artifactsDir}`)
+  lines.push(`- Result file to write last: ${resultPath}`)
+  if (inline) lines.push('- The result file above is inside the current conversation workspace. Do not write it under the host run artifacts directory.')
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the tests.`)
+  }
+  if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
+  lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
+  lines.push('')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the plan, browser e2e tests, command/result and document. Do not present assumptions or skipped calls as verified facts.')
+  return lines.join('\n')
+}
+
+/**
+ * Prompt for an agent session that adds performance benchmarks. The plan names
+ * a fixed workload, sample count and every metric with a reviewed budget; the
+ * command must enforce those budgets through its exit status.
+ */
+export function buildBenchmarkPrompt({
+  project, run, stateDir, focus = '', runtime = {}, platform = process.platform,
+  resultFile = '', inline = false,
+}) {
+  const artifactsDir = join(stateDir, 'runs', run.id)
+  const resultPath = resultFile || join(artifactsDir, 'result.json')
+  const preferredCommand = typeof project.benchmarkCommand === 'string' ? project.benchmarkCommand.trim() : ''
+  const lines = []
+  lines.push('You are the Auto testing performance-benchmark agent. Work only on performance benchmarks for the project described below.')
+  if (inline) {
+    lines.push('')
+    lines.push('This task is a follow-up in the user\'s existing conversation, queued by the auto_testing tool. Continue in this conversation; do not create, fork, or open another conversation. Proceed directly with the work below.')
+  }
+  lines.push('')
+  lines.push('## Project')
+  lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
+  if (project.repoUrl) lines.push(`- Repository: ${project.repoUrl}`)
+  else lines.push('- Repository: none (local project). Do not attempt any GitHub, remote fetch, push, or pull-request operation.')
+  lines.push(`- Local working directory: ${project.directory}`)
+  lines.push('- Working tree: the local directory itself, including uncommitted changes. Do not switch branches or create a worktree.')
+  lines.push(`- Operating system: ${platform}`)
+  lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(the measured user path and the most recently developed performance-sensitive behaviour)'}`)
+  lines.push(`- Preferred benchmark command from the sidebar: ${preferredCommand || '(not configured; discover or propose one)'}`)
+  lines.push('- Performance benchmarks measure a real, named user path with fixed synthetic inputs and explicit budgets. Unit, integration, API e2e and browser e2e suites are separate and are not part of this task.')
+  lines.push('')
+  lines.push('## Your job')
+  lines.push('1. Read the project README, architecture/design documents, benchmark configuration, CI workflow, budgets, machine calibration and the production code for the requested measured path. Identify endpoints that matter to a user or downstream service, and state what each endpoint measures and which user scenario it affects.')
+  lines.push('2. Write a machine-readable benchmark plan before writing the benchmark. Prefer `tests/benchmark/plan.json`, or use an existing benchmark directory. Use this shape:')
+  lines.push('```json')
+  lines.push('{ "version": 1, "suite": "benchmark", "workload": { "kind": "synthetic", "entry": "the real public entry or user path measured", "input": "fixed reviewed input size, shape and seed", "notes": "why this workload represents the measured user path" }, "samples": 5, "warmup": 1, "metrics": [{ "id": "bench-<stable-id>", "action": "named operation measured", "measure": "median wall time or retained memory", "unit": "ms|MiB|ratio", "budget": 250, "comparison": "<=|<|>=|>", "evidence": ["raw samples", "environment/CPU/Node metadata", "command exit status"] }], "command": "the command that runs these benchmarks" }')
+  lines.push('```')
+  lines.push('   - Use fixed synthetic inputs from reviewed constants. Never use recorded Sessions, user material, ambient repositories, live network services or random data without a fixed seed.')
+  lines.push('   - Report the workload, timing boundary, memory endpoint, calibration reference and known exclusions so a budget verdict can be interpreted.')
+  lines.push('   - A budget is a reviewed threshold with explicit machine/CI calibration and variance headroom, not a number chosen to make the current machine pass. Environment variables must not loosen or override a reviewed budget.')
+  lines.push('3. Add a benchmark suite in the project\'s existing test framework or a project script. Use the conventional command name `bench`, `benchmark`, `test:bench` or extend an existing benchmark script. The command must exit non-zero when any budget is exceeded; the Host relies on that exit status and will rerun the command after you finish.')
+  lines.push('   - Use an explicit warmup, at least the planned sample count, and report the aggregate (median/minimum/ratio) that the budget applies to. For process-startup, retained-memory or isolation-sensitive endpoints, use fresh child processes with private temporary roots and release/cleanup them on failure.')
+  lines.push('   - Exercise production entry points. Do not copy production algorithms, add production exports solely for measurement, or turn benchmark completion into duplicate semantic assertions.')
+  lines.push('4. Run the benchmark command, record the real metrics, sample count, environment and command exit status. Do not invent or hand-edit a favorable measurement. If the machine cannot produce a reliable measurement or a budget fails, report that truthfully; do not weaken the budget to make it green.')
+  lines.push('5. Write or update the performance benchmark document `docs/testing/benchmark-tests.md` (keep an existing equivalent document if the project already has one and preserve useful content). Write it in the project\'s documentation language; if that is unclear, use Chinese. It must include:')
+  lines.push('   - the measured user paths, workloads, timing/memory boundaries and fixed inputs;')
+  lines.push('   - the metric definitions, budget/comparison, sample/warmup policy and calibration/headroom;')
+  lines.push('   - the host/browser/environment information and known exclusions or diagnostics;')
+  lines.push('   - the exact command, latest real measurements/verdict and gaps.')
+  lines.push('6. Write the structured result to the absolute path below after the final run. Use UTF-8 JSON with this shape:')
+  lines.push('```json')
+  lines.push('{ "status": "passed", "command": "the exact benchmark command you ran", "suiteDoc": "docs/testing/benchmark-tests.md", "plan": "tests/benchmark/plan.json", "benchmark": { "metrics": [{ "id": "bench-...", "value": 123.4, "samples": 5 }], "environment": { "node": "...", "platform": "...", "cpu": "..." } }, "testFiles": ["tests/benchmark/workload.bench.ts"], "summary": "one short paragraph", "codeFlow": ["entry -> ..."] }')
+  lines.push('```')
+  lines.push('`status` is "passed" only when the command exited successfully, every planned metric was reported with a real value within its budget, and no budget failed. Use "failed" when a metric exceeds its budget, the command exits non-zero, or the benchmark cannot run reliably, and include `"error"` with the blocker. The paths in `plan`, `suiteDoc` and `testFiles` must stay inside the project. `tests` may be omitted because benchmark runners do not always print test counts.')
+  lines.push('Write `summary` in the same language as the test document (and the final reply). Keep metric ids, paths and the command literal.')
+  lines.push('')
+  lines.push('## Rules')
+  lines.push('- Only add or change benchmark tests, benchmark support, benchmark configuration and test documentation. Do not change production code merely to make a benchmark pass. If you find a production performance bug, keep the failing measurement, report it and set status to "failed".')
+  if (inline) lines.push('- This task runs in the user\'s current conversation. Do not create, fork, or open another conversation, and do not switch workspaces.')
+  lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration. Leave the working tree changes for review.')
+  lines.push('- Do not install packages or start external services from the network unless the project already requires them and they are available. Do not modify lockfiles, CI, or unrelated files.')
+  lines.push('- This run is performance benchmarks only. Do not add unit, integration, API e2e, session snapshot, or browser e2e suites. Do not call the auto_testing tool from this conversation.')
+  lines.push('- Never use live network services, user data or recorded Sessions in a budgeted benchmark workload. Never raise a budget, skip a metric or weaken an assertion to obtain a pass.')
+  lines.push('- If the user-supplied focus names a feature or path that cannot be found, report that clearly rather than writing unrelated benchmarks.')
+  lines.push('')
+  lines.push('## Host facts')
+  lines.push(`- Run id: ${run.id}`)
+  lines.push(`- Run artifacts directory: ${artifactsDir}`)
+  lines.push(`- Result file to write last: ${resultPath}`)
+  if (inline) lines.push('- The result file above is inside the current conversation workspace. Do not write it under the host run artifacts directory.')
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the benchmarks.`)
+  }
+  if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
+  lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
+  lines.push('')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the plan, benchmark files, command/result and document. Do not present assumptions or failed budgets as verified passes.')
   return lines.join('\n')
 }
 

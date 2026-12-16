@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
       loadFailed: '无法加载 Auto testing 状态。',
       apiOffline: '无法连接 Auto testing。请刷新页面或确认插件已启用。',
       'settings.title': '项目设置',
-      'settings.description': '维护项目目录、GitHub 仓库、单元/集成测试、覆盖率与回归测试设置。',
+      'settings.description': '维护项目目录、GitHub 仓库、单元/集成/API E2E/浏览器 E2E/性能基准测试、覆盖率与回归测试设置。',
       'settings.newDescription': '填写本地目录即可创建项目，GitHub 仓库可以留空。',
       'repo.label': 'GitHub 仓库（可选）',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -36,6 +36,18 @@ window.__ModuleLoader__.load({
       'integrationCommand.label': '集成测试命令（可选）',
       'integrationCommand.placeholder': '例如：pytest -q tests/integration',
       'integrationCommand.hint': '用于集成测试验证和生成对话；留空时尝试识别 test:integration 脚本或 pytest/vitest 集成目录。',
+      'apiE2eCommand.label': 'API E2E 命令（可选）',
+      'apiE2eCommand.placeholder': '例如：pytest -q tests/api-e2e',
+      'apiE2eCommand.hint': '用于 API E2E 生成和验证；留空时尝试识别 test:api-e2e、test:e2e:api、api:e2e 等脚本，或没有浏览器执行器时的 test:e2e。',
+      'apiE2eRequiredEnv.label': '必需的 API 环境变量（可选）',
+      'apiE2eRequiredEnv.placeholder': '例如：DEEPSEEK_API_KEY, PROVIDER_KEY',
+      'apiE2eRequiredEnv.hint': '逗号或换行分隔。启动 API E2E 运行前，宿主会检查这些变量是否存在；不会读取或保存它们的值。',
+      'browserE2eCommand.label': '浏览器 E2E 命令（可选）',
+      'browserE2eCommand.placeholder': '例如：playwright test',
+      'browserE2eCommand.hint': '用于浏览器 E2E 生成和验证；留空时尝试识别 test:web、test:browser 等脚本，以及 Playwright/Cypress 配置。',
+      'benchmarkCommand.label': '性能基准命令（可选）',
+      'benchmarkCommand.placeholder': '例如：npm run test:bench',
+      'benchmarkCommand.hint': '用于基准生成和验证；留空时尝试识别 test:bench、benchmark、bench、test:perf 等脚本。',
       'prWatch.label': '每个新 PR 提交都运行测试',
       'prWatch.description': '仅 GitHub 项目可用：轮询打开的 PR，并在独立工作树中运行已启用的单元测试和回归回放。开启时已打开的 PR 只记录为基线；之后的新 PR 和新推送会运行。',
       'prWatch.note': 'PR 检查运行已启用的单元测试和回归测试。回归只回放，按影响面选测，无法安全选择时回退全量。',
@@ -159,6 +171,12 @@ window.__ModuleLoader__.load({
       'run.verifying': '正在启动…',
       'run.generateIntegration': '生成集成测试',
       'run.verifyIntegration': '运行现有集成测试',
+      'run.generateApiE2e': '生成 API E2E 测试',
+      'run.verifyApiE2e': '运行现有 API E2E',
+      'run.generateBrowserE2e': '生成浏览器 E2E 测试',
+      'run.verifyBrowserE2e': '运行现有浏览器 E2E',
+      'run.generateBenchmark': '生成性能基准',
+      'run.verifyBenchmark': '运行现有性能基准',
       'run.failed': '无法启动运行。',
       'run.noProject': '请先选择或新建一个项目目录。',
       'run.dirty': '请先保存项目设置。',
@@ -182,6 +200,9 @@ window.__ModuleLoader__.load({
       'mode.refresh': '刷新回归期望',
       'type.unit': '单元测试',
       'type.integration': '集成测试',
+      'type.api_e2e': 'API E2E',
+      'type.browser_e2e': '浏览器 E2E',
+      'type.benchmark': '性能基准',
       'type.regression': '回归测试',
       'trigger.chat': '对话',
       'trigger.chatInline': '当前对话',
@@ -200,8 +221,10 @@ window.__ModuleLoader__.load({
       'run.error': '错误',
       'run.unitDoc': '测试文档',
       'run.integrationDoc': '集成测试文档',
-      'run.plan': '集成计划',
-      'run.hostVerified': '宿主已独立复跑集成命令',
+      'run.suiteDoc': '测试文档',
+      'run.plan': '测试计划',
+      'run.benchmarkMetrics': '基准指标',
+      'run.hostVerified': '宿主已独立复跑测试命令',
       'run.command': '命令',
       'run.details': '详情与日志',
       'run.focusLine': '关注点：{focus}',
@@ -209,13 +232,13 @@ window.__ModuleLoader__.load({
       'run.stderr': '错误输出',
       'run.reportPath': '运行报告',
       'assets.title': '测试资产',
-      'assets.description': '当前项目的测试文件、测试文档、集成计划、运行报告和覆盖率数据。点击查看文件内容。',
-      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档、集成计划、报告和覆盖率数据。',
+      'assets.description': '当前项目的测试文件、测试文档、测试计划、运行报告和覆盖率数据。点击查看文件内容。',
+      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档、测试计划、报告和覆盖率数据。',
       'assets.testFiles': '测试文件',
       'assets.testDocs': '测试文档',
       'assets.reports': '运行报告',
       'assets.coverage': '覆盖率数据',
-      'assets.plan': '集成计划',
+      'assets.plan': '测试计划',
       'assets.view': '查看',
       'assets.viewFor': '查看 {name}',
       'assets.viewerTitle': '测试资产查看',
@@ -229,7 +252,7 @@ window.__ModuleLoader__.load({
       'api.requestFailed': 'Auto testing 请求失败（HTTP {status}）。',
       dismiss: '关闭提示',
       stateDir: '状态目录',
-      capability: '目前实现了单元测试、集成测试、覆盖率门禁和回归测试（回放/录制/刷新）。组合测试、真实 API e2e、浏览器 e2e 和性能基准尚未实现。',
+      capability: '目前实现了单元测试、集成测试、API E2E、浏览器 E2E、性能基准、覆盖率门禁和回归测试（回放/录制/刷新）。组合测试和会话快照尚未实现。',
       tabsLabel: 'Auto testing 分区',
       'tab.overview': '概览',
       'tab.suites': '套件',
@@ -250,7 +273,7 @@ window.__ModuleLoader__.load({
       'overview.viewAll': '查看全部历史',
       'overview.timing': '自动时机',
       'suites.title': '测试套件',
-      'suites.description': '当前项目可运行的测试类型。已实现的套件可以直接生成或运行；后续类型暂未开放。',
+      'suites.description': '当前项目可运行的测试套件。生成会在新对话或当前对话中编写并验证测试，运行现有测试会直接在本地工作树执行命令。',
       'suites.unit': '单元测试',
       'suites.unitDescription': '在当前本地工作树中生成或运行单元测试。',
       'suites.regression': '回归测试',
@@ -266,12 +289,18 @@ window.__ModuleLoader__.load({
       'suites.integrationCommandAuto': '自动识别或由计划提供',
       'suites.integrationHint': '生成时先写入集成计划、真实入口和外部边界；宿主会独立复跑集成命令。',
       'suites.integrationNoCoverage': '不套用单元测试覆盖率门禁',
-      'suites.e2eApi': 'E2E · API',
-      'suites.e2eApiDescription': '通过 API 驱动 agent 或服务进行端到端验证。',
-      'suites.e2eBrowser': 'E2E · 浏览器',
-      'suites.e2eBrowserDescription': '在浏览器中执行端到端用户流程。',
-      'suites.benchmark': '基准测试',
-      'suites.benchmarkDescription': '记录指标、阈值和基线对比。',
+      'suites.e2eApi': 'API E2E',
+      'suites.e2eApiDescription': '通过真实 API 或服务入口验证端到端流程。',
+      'suites.apiE2eHint': '生成时先写入 API 场景计划；宿主校验场景覆盖和生产源码保护，并独立复跑 API E2E 命令。',
+      'suites.apiE2eRequiredEnv': '必需环境变量：{names}',
+      'suites.apiE2eNoRequiredEnv': '未配置必需环境变量',
+      'suites.noUnitCoverage': '不套用单元测试覆盖率门禁',
+      'suites.e2eBrowser': '浏览器 E2E',
+      'suites.e2eBrowserDescription': '使用真实浏览器验证用户可见流程。',
+      'suites.browserE2eHint': '生成时写入浏览器场景计划；保持真实浏览器和应用组成，只替换不确定的外部边界，宿主会独立复跑。',
+      'suites.benchmark': '性能基准',
+      'suites.benchmarkDescription': '用固定合成负载和明确预算测量关键路径。',
+      'suites.benchmarkHint': '生成时写入负载、采样和预算计划；命令必须在超出预算时失败，宿主会独立复跑。',
       'suites.notImplemented': '尚未实现',
       'timing.title': '触发时机',
       'timing.description': '配置自动检查的开关和间隔；手动触发在「套件」页。',
@@ -313,7 +342,7 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not load Auto testing state.',
       apiOffline: 'Auto testing could not be reached. Refresh the page or check that the plugin is active.',
       'settings.title': 'Project settings',
-      'settings.description': 'Maintain the project directory, GitHub repository, unit/integration tests, coverage and regression settings.',
+      'settings.description': 'Maintain the project directory, GitHub repository, unit/integration/API e2e/browser e2e/benchmark tests, coverage and regression settings.',
       'settings.newDescription': 'Enter a local directory to create a project. The GitHub repository can be left empty.',
       'repo.label': 'GitHub repository (optional)',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -328,6 +357,18 @@ window.__ModuleLoader__.load({
       'integrationCommand.label': 'Integration test command (optional)',
       'integrationCommand.placeholder': 'For example: pytest -q tests/integration',
       'integrationCommand.hint': 'Used by integration verification and generation. Leave empty to detect a test:integration script or a pytest/vitest integration directory.',
+      'apiE2eCommand.label': 'API e2e command (optional)',
+      'apiE2eCommand.placeholder': 'For example: pytest -q tests/api-e2e',
+      'apiE2eCommand.hint': 'Used by API e2e generation and verification. Leave empty to detect test:api-e2e, test:e2e:api, api:e2e, and similar scripts; a bare test:e2e is used when no browser runner is present.',
+      'apiE2eRequiredEnv.label': 'Required API environment variables (optional)',
+      'apiE2eRequiredEnv.placeholder': 'For example: DEEPSEEK_API_KEY, PROVIDER_KEY',
+      'apiE2eRequiredEnv.hint': 'Comma or newline separated. Before an API e2e run starts, the Host checks that these names exist in the environment; values are never read into state.',
+      'browserE2eCommand.label': 'Browser e2e command (optional)',
+      'browserE2eCommand.placeholder': 'For example: playwright test',
+      'browserE2eCommand.hint': 'Used by browser e2e generation and verification. Leave empty to detect test:web, test:browser and similar scripts, or a Playwright/Cypress configuration.',
+      'benchmarkCommand.label': 'Benchmark command (optional)',
+      'benchmarkCommand.placeholder': 'For example: npm run test:bench',
+      'benchmarkCommand.hint': 'Used by benchmark generation and verification. Leave empty to detect test:bench, test:benchmark, benchmark, bench or test:perf scripts.',
       'prWatch.label': 'Test every new PR head',
       'prWatch.description': 'GitHub projects only: polls open pull requests and runs enabled unit tests and regression replay in a detached worktree. Already-open PRs are recorded as a baseline when watching starts; new PRs and new pushes run.',
       'prWatch.note': 'PR checks run enabled unit and regression suites. Regression is replay-only, selects affected core tests when possible, and falls back to full.',
@@ -451,6 +492,12 @@ window.__ModuleLoader__.load({
       'run.verifying': 'Starting…',
       'run.generateIntegration': 'Generate integration tests',
       'run.verifyIntegration': 'Run existing integration tests',
+      'run.generateApiE2e': 'Generate API e2e tests',
+      'run.verifyApiE2e': 'Run existing API e2e tests',
+      'run.generateBrowserE2e': 'Generate browser e2e tests',
+      'run.verifyBrowserE2e': 'Run existing browser e2e tests',
+      'run.generateBenchmark': 'Generate performance benchmarks',
+      'run.verifyBenchmark': 'Run existing benchmarks',
       'run.failed': 'Could not start the run.',
       'run.noProject': 'Select or create a project directory first.',
       'run.dirty': 'Save the project settings first.',
@@ -474,6 +521,9 @@ window.__ModuleLoader__.load({
       'mode.refresh': 'Refresh regression expectations',
       'type.unit': 'Unit tests',
       'type.integration': 'Integration tests',
+      'type.api_e2e': 'API e2e',
+      'type.browser_e2e': 'Browser e2e',
+      'type.benchmark': 'Performance benchmarks',
       'type.regression': 'Regression tests',
       'trigger.chat': 'Conversation',
       'trigger.chatInline': 'This conversation',
@@ -492,8 +542,10 @@ window.__ModuleLoader__.load({
       'run.error': 'Error',
       'run.unitDoc': 'Test document',
       'run.integrationDoc': 'Integration test document',
-      'run.plan': 'Integration plan',
-      'run.hostVerified': 'Host independently reran the integration command',
+      'run.suiteDoc': 'Test document',
+      'run.plan': 'Test plan',
+      'run.benchmarkMetrics': 'Benchmark metrics',
+      'run.hostVerified': 'Host independently reran the test command',
       'run.command': 'Command',
       'run.details': 'Details and logs',
       'run.focusLine': 'Focus: {focus}',
@@ -501,13 +553,13 @@ window.__ModuleLoader__.load({
       'run.stderr': 'Error output',
       'run.reportPath': 'Run report',
       'assets.title': 'Test assets',
-      'assets.description': 'Test files, test documents, integration plans, run reports and coverage data for this project. Select one to read it.',
-      'assets.empty': 'This project has no generated test assets yet. Test files, documents, integration plans, reports and coverage data will appear here after generation or verification.',
+      'assets.description': 'Test files, test documents, test plans, run reports and coverage data for this project. Select one to read it.',
+      'assets.empty': 'This project has no generated test assets yet. Test files, documents, test plans, reports and coverage data will appear here after generation or verification.',
       'assets.testFiles': 'Test files',
       'assets.testDocs': 'Test documents',
       'assets.reports': 'Run reports',
       'assets.coverage': 'Coverage data',
-      'assets.plan': 'Integration plans',
+      'assets.plan': 'Test plans',
       'assets.view': 'View',
       'assets.viewFor': 'View {name}',
       'assets.viewerTitle': 'Test asset viewer',
@@ -521,7 +573,7 @@ window.__ModuleLoader__.load({
       'api.requestFailed': 'Auto testing request failed (HTTP {status}).',
       dismiss: 'Dismiss',
       stateDir: 'State directory',
-      capability: 'Unit tests, integration tests, coverage gating and regression testing (replay, record, refresh) are implemented. Combination, API e2e, browser e2e and performance suites are not implemented yet.',
+      capability: 'Unit tests, integration tests, API e2e, browser e2e, performance benchmarks, coverage gating and regression testing (replay, record, refresh) are implemented. Combination and session snapshot suites are not implemented yet.',
       tabsLabel: 'Auto testing sections',
       'tab.overview': 'Overview',
       'tab.suites': 'Suites',
@@ -542,7 +594,7 @@ window.__ModuleLoader__.load({
       'overview.viewAll': 'View all history',
       'overview.timing': 'Automatic timing',
       'suites.title': 'Test suites',
-      'suites.description': 'Test types runnable for this project. Implemented suites can be generated or run now; later types are not available yet.',
+      'suites.description': 'Test suites runnable for this project. Generation writes and verifies tests in a new or current conversation; Run existing executes the saved command in the local working tree.',
       'suites.unit': 'Unit tests',
       'suites.unitDescription': 'Generate or run unit tests in the current local working tree.',
       'suites.regression': 'Regression tests',
@@ -558,12 +610,18 @@ window.__ModuleLoader__.load({
       'suites.integrationCommandAuto': 'Detected or supplied by the plan',
       'suites.integrationHint': 'Generation writes an integration plan with the real entry and external boundaries; the Host reruns the integration command independently.',
       'suites.integrationNoCoverage': 'Unit coverage gate not applied',
-      'suites.e2eApi': 'E2E · API',
-      'suites.e2eApiDescription': 'Drive an agent or service through its API for end-to-end verification.',
-      'suites.e2eBrowser': 'E2E · Browser',
-      'suites.e2eBrowserDescription': 'Run end-to-end user flows in a browser.',
-      'suites.benchmark': 'Benchmarks',
-      'suites.benchmarkDescription': 'Track metrics, thresholds and baseline comparisons.',
+      'suites.e2eApi': 'API e2e',
+      'suites.e2eApiDescription': 'Verify end-to-end flows through the real API or service entry.',
+      'suites.apiE2eHint': 'Generation writes an API scenario plan; the Host checks scenario coverage, guards production sources and independently reruns the API e2e command.',
+      'suites.apiE2eRequiredEnv': 'Required env: {names}',
+      'suites.apiE2eNoRequiredEnv': 'No required environment variables',
+      'suites.noUnitCoverage': 'Unit coverage gate not applied',
+      'suites.e2eBrowser': 'Browser e2e',
+      'suites.e2eBrowserDescription': 'Verify user-visible flows in a real browser.',
+      'suites.browserE2eHint': 'Generation writes a browser scenario plan; keep the browser and app composition real, replace only nondeterministic external boundaries, and the Host reruns the command.',
+      'suites.benchmark': 'Performance benchmarks',
+      'suites.benchmarkDescription': 'Measure critical paths with fixed synthetic workloads and explicit budgets.',
+      'suites.benchmarkHint': 'Generation writes a workload, sampling and budget plan; the command must fail when a budget is exceeded, and the Host reruns it.',
       'suites.notImplemented': 'Not implemented',
       'timing.title': 'Trigger timing',
       'timing.description': 'Configure automatic checks and intervals. Manual runs live in Suites.',
@@ -894,6 +952,12 @@ window.__ModuleLoader__.load({
         directory: project?.directory ?? '',
         testCommand: project?.testCommand ?? '',
         integrationCommand: project?.integrationCommand ?? '',
+        apiE2eCommand: project?.apiE2eCommand ?? '',
+        apiE2eRequiredEnv: Array.isArray(project?.apiE2eRequiredEnv)
+          ? project.apiE2eRequiredEnv.join(', ')
+          : '',
+        browserE2eCommand: project?.browserE2eCommand ?? '',
+        benchmarkCommand: project?.benchmarkCommand ?? '',
         prWatch: project?.prWatch?.enabled ?? false,
         codeWatch: project?.codeWatch?.enabled ?? false,
         codeIntervalMinutes: String(Math.round((project?.codeWatch?.intervalSeconds ?? 300) / 60)),
@@ -1167,6 +1231,11 @@ window.__ModuleLoader__.load({
           const payload = {
             repo: form.repo, directory: form.directory, testCommand: form.testCommand,
             integrationCommand: form.integrationCommand,
+            apiE2eCommand: form.apiE2eCommand,
+            apiE2eRequiredEnv: form.apiE2eRequiredEnv
+              .split(/[,\n]/).map(item => item.trim()).filter(Boolean),
+            browserE2eCommand: form.browserE2eCommand,
+            benchmarkCommand: form.benchmarkCommand,
             coverage: {
               enabled: form.coverageEnabled,
               command: form.coverageCommand,
@@ -1581,8 +1650,21 @@ window.__ModuleLoader__.load({
           disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
         }))
 
+      const suiteFocusField = id => h('div', { className: 'at-field' },
+        h('label', { htmlFor: id }, t('run.focusLabel')),
+        h('textarea', {
+          id, className: 'at-textarea', placeholder: t('run.focusPlaceholder'), value: focus,
+          disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
+        }))
+      const apiE2eFocusField = suiteFocusField('at-api-e2e-focus')
+      const browserE2eFocusField = suiteFocusField('at-browser-e2e-focus')
+      const benchmarkFocusField = suiteFocusField('at-benchmark-focus')
+
       const latestRun = active ?? lastFinished ?? null
       const latestIntegrationRun = runs.find(run => run.type === 'integration')
+      const latestApiE2eRun = runs.find(run => run.type === 'api_e2e')
+      const latestBrowserE2eRun = runs.find(run => run.type === 'browser_e2e')
+      const latestBenchmarkRun = runs.find(run => run.type === 'benchmark')
       const latestRegressionRun = runs.find(run => run.type === 'regression')
 
       const trigger = run => {
@@ -1640,9 +1722,18 @@ window.__ModuleLoader__.load({
             run.integrationDoc ? h('div', { className: 'at-run-meta' },
               h('span', null, t('run.integrationDoc')),
               h('code', { className: 'at-mono at-code' }, run.integrationDoc)) : null,
+            run.suiteDoc ? h('div', { className: 'at-run-meta' },
+              h('span', null, t('run.suiteDoc')),
+              h('code', { className: 'at-mono at-code' }, run.suiteDoc)) : null,
             run.unitDoc ? h('div', { className: 'at-run-meta' },
               h('span', null, t('run.unitDoc')),
               h('code', { className: 'at-mono at-code' }, run.unitDoc)) : null,
+            run.benchmark?.metrics?.length
+              ? h('div', { className: 'at-run-meta' },
+                  h('span', null, t('run.benchmarkMetrics')),
+                  h('span', null, run.benchmark.metrics.map(metric =>
+                    `${metric.measure || metric.id}: ${metric.value}${metric.unit ? ` ${metric.unit}` : ''}${metric.passed === true ? ' ✓' : metric.passed === false ? ' ✗' : ''}`).join(' · ')))
+              : null,
             run.hostVerified ? h('p', { className: 'at-footnote' }, t('run.hostVerified')) : null,
             detailsFor(run),
             session ? h('div', { className: 'at-actions' }, session) : null) : null)
@@ -1658,8 +1749,9 @@ window.__ModuleLoader__.load({
         run => [
           ...(run.unitDocPath ? [run.unitDocPath] : []),
           ...(run.integrationDocPath ? [run.integrationDocPath] : []),
+          ...(run.suiteDocPath ? [run.suiteDocPath] : []),
         ],
-        (run, path) => run.unitDoc || run.integrationDoc || baseName(path),
+        (run, path) => run.unitDoc || run.integrationDoc || run.suiteDoc || baseName(path),
       )
       const planAssets = collectAssets(
         runs,
@@ -1757,12 +1849,52 @@ window.__ModuleLoader__.load({
         }),
         h('small', null, t('integrationCommand.hint')))
 
+      const apiE2eCommandField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-api-e2e-command' }, t('apiE2eCommand.label')),
+        h('input', {
+          id: 'at-api-e2e-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+          placeholder: t('apiE2eCommand.placeholder'), value: form.apiE2eCommand, disabled: !!busy,
+          onChange: event => update({ apiE2eCommand: event.target.value }),
+        }),
+        h('small', null, t('apiE2eCommand.hint')))
+
+      const apiE2eRequiredEnvField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-api-e2e-required-env' }, t('apiE2eRequiredEnv.label')),
+        h('input', {
+          id: 'at-api-e2e-required-env', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+          placeholder: t('apiE2eRequiredEnv.placeholder'), value: form.apiE2eRequiredEnv, disabled: !!busy,
+          onChange: event => update({ apiE2eRequiredEnv: event.target.value }),
+        }),
+        h('small', null, t('apiE2eRequiredEnv.hint')))
+
+      const browserE2eCommandField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-browser-e2e-command' }, t('browserE2eCommand.label')),
+        h('input', {
+          id: 'at-browser-e2e-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+          placeholder: t('browserE2eCommand.placeholder'), value: form.browserE2eCommand, disabled: !!busy,
+          onChange: event => update({ browserE2eCommand: event.target.value }),
+        }),
+        h('small', null, t('browserE2eCommand.hint')))
+
+      const benchmarkCommandField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-benchmark-command' }, t('benchmarkCommand.label')),
+        h('input', {
+          id: 'at-benchmark-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+          placeholder: t('benchmarkCommand.placeholder'), value: form.benchmarkCommand, disabled: !!busy,
+          onChange: event => update({ benchmarkCommand: event.target.value }),
+        }),
+        h('small', null, t('benchmarkCommand.hint')))
+
       const projectGroup = h('div', { className: 'at-settings-body' },
         h('h2', null, t('settings.group.project')),
         directoryField,
         repoField,
         testCommandField,
         integrationCommandField,
+        apiE2eCommandField,
+        apiE2eRequiredEnvField,
+        browserE2eCommandField,
+        benchmarkCommandField,
         h('p', { className: 'at-footnote' }, t('stateDir'), ' ',
           h('code', { className: 'at-mono at-code' }, data?.stateDir ?? '—')))
 
@@ -1886,11 +2018,7 @@ window.__ModuleLoader__.load({
         route.group === 'regression' ? regressionGroup : route.group === 'coverage' ? coverageGroup : projectGroup),
       saveBar)
 
-      const futureSuites = [
-        { key: 'e2eApi', titleKey: 'suites.e2eApi', descKey: 'suites.e2eApiDescription' },
-        { key: 'e2eBrowser', titleKey: 'suites.e2eBrowser', descKey: 'suites.e2eBrowserDescription' },
-        { key: 'benchmark', titleKey: 'suites.benchmark', descKey: 'suites.benchmarkDescription' },
-      ]
+      const futureSuites = []
 
       const futureTriggers = [
         { key: 'schedule', titleKey: 'timing.schedule', descKey: 'timing.scheduleDescription' },
@@ -1954,6 +2082,70 @@ window.__ModuleLoader__.load({
         h('p', { className: 'at-footnote' }, t('run.chatHint')),
         !project ? h('p', { className: 'at-status' }, t('run.noProject'))
           : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null)
+
+      const advancedSuiteCard = (options) => h('section', { className: 'at-card at-suite', key: options.type },
+        h('div', { className: 'at-suite-head' },
+          h('div', { className: 'at-suite-info' },
+            h('h2', null, t(options.titleKey)),
+            h('p', null, t(options.descriptionKey))),
+          h('span', { className: 'at-tag' }, t('suites.available'))),
+        h('div', { className: 'at-suite-meta' },
+          h('span', null, h('span', { className: 'at-details-label' }, t('run.command')), ' ',
+            h('code', { className: 'at-mono at-code' },
+              (form[options.commandField] ?? '').trim() || t('suites.commandAuto'))),
+          options.meta ?? null,
+          h('span', null, t('suites.noUnitCoverage'))),
+        h('p', { className: 'at-footnote' }, t(options.hintKey)),
+        options.focusField,
+        h('div', { className: 'at-actions' },
+          h('button', {
+            type: 'button', className: 'at-button at-primary', disabled: !canRun || !!busy,
+            onClick: () => { void startRun('generate', { type: options.type }) },
+          }, busy === `${options.type}-generate` ? h(Spin) : null,
+          busy === `${options.type}-generate` ? t('run.generating') : t(options.generateLabel)),
+          h('button', {
+            type: 'button', className: 'at-button at-outline', disabled: !canRun || !!busy,
+            onClick: () => { void startRun('verify', { type: options.type }) },
+          }, busy === `${options.type}-verify` ? h(Spin) : null,
+          busy === `${options.type}-verify` ? t('run.verifying') : t(options.verifyLabel))),
+        h('p', { className: 'at-footnote' }, t('run.chatHint')),
+        !project ? h('p', { className: 'at-status' }, t('run.noProject'))
+          : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null)
+
+      const apiEnvNames = form.apiE2eRequiredEnv.split(/[,\n]/).map(item => item.trim()).filter(Boolean)
+      const apiE2eSuite = advancedSuiteCard({
+        type: 'api_e2e',
+        titleKey: 'suites.e2eApi',
+        descriptionKey: 'suites.e2eApiDescription',
+        hintKey: 'suites.apiE2eHint',
+        commandField: 'apiE2eCommand',
+        focusField: apiE2eFocusField,
+        generateLabel: 'run.generateApiE2e',
+        verifyLabel: 'run.verifyApiE2e',
+        meta: apiEnvNames.length
+          ? h('span', null, t('suites.apiE2eRequiredEnv', { names: apiEnvNames.join(', ') }))
+          : h('span', null, t('suites.apiE2eNoRequiredEnv')),
+      })
+      const browserE2eSuite = advancedSuiteCard({
+        type: 'browser_e2e',
+        titleKey: 'suites.e2eBrowser',
+        descriptionKey: 'suites.e2eBrowserDescription',
+        hintKey: 'suites.browserE2eHint',
+        commandField: 'browserE2eCommand',
+        focusField: browserE2eFocusField,
+        generateLabel: 'run.generateBrowserE2e',
+        verifyLabel: 'run.verifyBrowserE2e',
+      })
+      const benchmarkSuite = advancedSuiteCard({
+        type: 'benchmark',
+        titleKey: 'suites.benchmark',
+        descriptionKey: 'suites.benchmarkDescription',
+        hintKey: 'suites.benchmarkHint',
+        commandField: 'benchmarkCommand',
+        focusField: benchmarkFocusField,
+        generateLabel: 'run.generateBenchmark',
+        verifyLabel: 'run.verifyBenchmark',
+      })
 
       const regressionSuite = h('section', { className: 'at-card at-suite' },
         h('div', { className: 'at-suite-head' },
@@ -2048,6 +2240,27 @@ window.__ModuleLoader__.load({
         h('span', { className: 'at-status' },
           latestIntegrationRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestIntegrationRun.status, 'aria-hidden': 'true' }),
             t(`status.${latestIntegrationRun.status}`)] : t('overview.noRun'))),
+      h('div', { className: 'at-suite-line' },
+        h('div', { className: 'at-suite-info' },
+          h('strong', null, t('suites.e2eApi')),
+          h('p', null, t('suites.e2eApiDescription'))),
+        h('span', { className: 'at-status' },
+          latestApiE2eRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestApiE2eRun.status, 'aria-hidden': 'true' }),
+            t(`status.${latestApiE2eRun.status}`)] : t('overview.noRun'))),
+      h('div', { className: 'at-suite-line' },
+        h('div', { className: 'at-suite-info' },
+          h('strong', null, t('suites.e2eBrowser')),
+          h('p', null, t('suites.e2eBrowserDescription'))),
+        h('span', { className: 'at-status' },
+          latestBrowserE2eRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestBrowserE2eRun.status, 'aria-hidden': 'true' }),
+            t(`status.${latestBrowserE2eRun.status}`)] : t('overview.noRun'))),
+      h('div', { className: 'at-suite-line' },
+        h('div', { className: 'at-suite-info' },
+          h('strong', null, t('suites.benchmark')),
+          h('p', null, t('suites.benchmarkDescription'))),
+        h('span', { className: 'at-status' },
+          latestBenchmarkRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestBenchmarkRun.status, 'aria-hidden': 'true' }),
+            t(`status.${latestBenchmarkRun.status}`)] : t('overview.noRun'))),
       h('div', { className: 'at-suite-line' },
         h('div', { className: 'at-suite-info' },
           h('strong', null, t('suites.regression')),
@@ -2174,11 +2387,14 @@ window.__ModuleLoader__.load({
         h(PageHeader, { title: t('suites.title'), description: t('suites.description') }),
         unitSuite,
         integrationSuite,
+        apiE2eSuite,
+        browserE2eSuite,
+        benchmarkSuite,
         regressionSuite,
         active ? h(Section, { title: t('run.active') }, activeCard) : null,
-        h(Section, { title: t('suites.futureTitle') },
+        futureSuites.length ? h(Section, { title: t('suites.futureTitle') },
           h('p', { className: 'at-footnote' }, t('suites.futureDescription')),
-          futureList(futureSuites)))
+          futureList(futureSuites)) : null)
 
       const timingPage = h('form', {
         className: 'at-page-content',

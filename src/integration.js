@@ -1,6 +1,6 @@
-/** Integration-suite plan and result contracts. */
+/** Plan and result contracts shared by the integration and E2E suites. */
 
-/** Version of the integration plan written by the generation conversation. */
+/** Version of the plan written by a generation conversation. */
 export const INTEGRATION_PLAN_VERSION = 1
 
 const MAX_SCENARIOS = 200
@@ -104,17 +104,29 @@ function parsePlanScenarios(value, label) {
   })
 }
 
+function suiteText(suite) {
+  if (suite === 'integration') return 'integration'
+  if (suite === 'api_e2e') return 'API e2e'
+  if (suite === 'browser_e2e') return 'browser e2e'
+  return 'integration'
+}
+
+function capitalize(text) {
+  return text ? `${text[0].toUpperCase()}${text.slice(1)}` : text
+}
+
 /**
- * Validate the machine-readable plan written before integration tests.
+ * Validate the machine-readable plan written before integration or E2E tests.
  * The plan names the public entry, the replaced external boundaries and every
  * scenario with its oracle and required evidence.
  */
-export function validateIntegrationPlan(value) {
-  const data = requireObject(parseJson(value, 'The integration plan'), 'The integration plan')
+export function validateSuitePlan(value, { suite = 'integration' } = {}) {
+  const label = suiteText(suite)
+  const data = requireObject(parseJson(value, `The ${label} plan`), `The ${label} plan`)
   if (data.version !== INTEGRATION_PLAN_VERSION) {
-    throw new Error(`The integration plan version must be ${INTEGRATION_PLAN_VERSION}`)
+    throw new Error(`The ${label} plan version must be ${INTEGRATION_PLAN_VERSION}`)
   }
-  if (data.suite !== 'integration') throw new Error('The integration plan must declare suite "integration"')
+  if (data.suite !== suite) throw new Error(`The ${label} plan must declare suite "${suite}"`)
   const entry = requireObject(data.entry, 'entry')
   if (entry.public !== undefined && typeof entry.public !== 'boolean') throw new Error('entry.public must be true or false')
   const boundaries = data.boundaries === undefined ? [] : data.boundaries
@@ -125,7 +137,7 @@ export function validateIntegrationPlan(value) {
   // string that can reach a prompt, a report, or a test-runner argument.
   return {
     version: INTEGRATION_PLAN_VERSION,
-    suite: 'integration',
+    suite,
     entry: {
       kind: requiredText(entry.kind, 'entry.kind', 40),
       public: entry.public === undefined ? true : entry.public === true,
@@ -147,11 +159,16 @@ export function validateIntegrationPlan(value) {
 }
 
 /**
- * Validate the integration-test result written by the generation conversation.
+ * Validate a plan-based E2E result written by the generation conversation.
  * Scenario levels replace the unit runner's test-count requirement so a project
  * can use a framework or a plain command as its integration runner.
  */
-export function validateIntegrationResult(value, { requireDoc = true, requirePlan = true } = {}) {
+export function validateSuiteResult(value, {
+  suite = 'integration', requireDoc = true, requirePlan = true,
+  docField = suite === 'integration' ? 'integrationDoc' : 'suiteDoc',
+} = {}) {
+  const label = suiteText(suite)
+  const labelTitle = capitalize(label)
   const data = requireObject(parseJson(value, 'The result'), 'The result')
   if (!['passed', 'failed'].includes(data.status)) {
     throw new Error('The result status must be "passed" or "failed"')
@@ -162,7 +179,7 @@ export function validateIntegrationResult(value, { requireDoc = true, requirePla
     throw new Error('A passing result cannot include failed tests')
   }
   if (tests && data.status === 'passed' && tests.total === 0) {
-    throw new Error('A passing integration result must run at least one test or scenario')
+    throw new Error(`A passing ${label} result must run at least one test or scenario`)
   }
   const scenarios = parseResultScenarios(data.scenarios, 'scenarios')
   if (data.status === 'passed' && scenarios.some(item => item.status !== 'passed')) {
@@ -176,25 +193,25 @@ export function validateIntegrationResult(value, { requireDoc = true, requirePla
     throw new Error('A failed result must report a failed scenario or an error')
   }
   const plan = optionalText(data.plan, 'plan')
-  if (requirePlan && !plan) throw new Error('The result must name the integration plan in plan')
-  const integrationDoc = optionalText(data.integrationDoc, 'integrationDoc')
-  if (requireDoc && !integrationDoc) {
-    throw new Error('The result must name the integration test document in integrationDoc')
+  if (requirePlan && !plan) throw new Error(`The result must name the ${label} plan in plan`)
+  const doc = optionalText(data[docField], docField)
+  if (requireDoc && !doc) {
+    throw new Error(`The result must name the ${label} test document in ${docField}`)
   }
   const testFiles = stringList(data.testFiles, 'testFiles')
   const codeFlow = stringList(data.codeFlow, 'codeFlow', 100)
   const summary = optionalText(data.summary, 'summary') || (data.status === 'passed'
-    ? 'Integration tests passed'
-    : 'Integration tests failed')
+    ? `${labelTitle} tests passed`
+    : `${labelTitle} tests failed`)
   const defaultError = data.status === 'failed' && !error
-    ? 'One or more integration scenarios failed'
+    ? `One or more ${label} scenarios failed`
     : ''
   return {
     status: data.status,
     command,
     tests,
     testFiles,
-    integrationDoc,
+    [docField]: doc,
     plan,
     scenarios,
     summary,
@@ -208,7 +225,8 @@ export function validateIntegrationResult(value, { requireDoc = true, requirePla
  * A passing result must account for every planned scenario; a failed result
  * may be partial, because its first failing case can stop the run.
  */
-export function validateIntegrationPlanCoverage(plan, result) {
+export function validateSuitePlanCoverage(plan, result, { suite = 'integration' } = {}) {
+  const label = suiteText(suite)
   const planned = plan.scenarios.map(item => item.id)
   const actual = new Map(result.scenarios.map(item => [item.id, item]))
   const missing = planned.filter(id => !actual.has(id))
@@ -217,11 +235,11 @@ export function validateIntegrationPlanCoverage(plan, result) {
   const skipped = [...actual.values()].filter(item => item.status === 'skipped').map(item => item.id)
   if (result.status === 'passed') {
     if (missing.length) {
-      throw new Error(`The passing integration result did not account for planned scenario(s): ${missing.join(', ')}`)
+      throw new Error(`The passing ${label} result did not account for planned scenario(s): ${missing.join(', ')}`)
     }
     const unpassed = planned.filter(id => actual.get(id)?.status !== 'passed')
     if (unpassed.length) {
-      throw new Error(`The passing integration result did not pass planned scenario(s): ${unpassed.join(', ')}`)
+      throw new Error(`The passing ${label} result did not pass planned scenario(s): ${unpassed.join(', ')}`)
     }
   }
   return {
@@ -234,7 +252,26 @@ export function validateIntegrationPlanCoverage(plan, result) {
   }
 }
 
+/** Validate the integration plan written before integration tests. */
+export function validateIntegrationPlan(value) {
+  return validateSuitePlan(value, { suite: 'integration' })
+}
+
+/** Validate the integration-test result written by the generation conversation. */
+export function validateIntegrationResult(value, options = {}) {
+  return validateSuiteResult(value, { suite: 'integration', docField: 'integrationDoc', ...options })
+}
+
+/** Compare an integration plan with the reported scenario rows. */
+export function validateIntegrationPlanCoverage(plan, result) {
+  return validateSuitePlanCoverage(plan, result, { suite: 'integration' })
+}
+
 /** Human-readable label used by the runner for suite-specific messages. */
 export function suiteLabel(type) {
-  return type === 'integration' ? 'integration test' : 'unit test'
+  if (type === 'integration') return 'integration test'
+  if (type === 'api_e2e') return 'API e2e test'
+  if (type === 'browser_e2e') return 'browser e2e test'
+  if (type === 'benchmark') return 'benchmark'
+  return 'unit test'
 }

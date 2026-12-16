@@ -146,6 +146,8 @@ PR 检查的具体行为：
 
 门禁比较的是行覆盖率。对包含逐行/逐函数位置的报告，未覆盖位置最多保存前 500 条，`uncoveredCount` 保持精确；Istanbul summary 和没有逐条记录的 LCOV 汇总只有覆盖率指标，无法定位具体缺口，因此 `uncovered` 为空且 `uncoveredCount` 为 0。低于阈值的文件最多保存前 100 个，`failedFileCount` 保持精确。
 
+阈值比较使用报告中的原始 `covered/total` 计数，而不是展示用的百分比；展示百分比向下取整到两位小数，避免把未完全覆盖报告显示成 100% 后误过 100% 阈值。解析器会校验报告结构：Istanbul final 缺少 `statementMap`/`s`/`fnMap`/`f`/`branchMap`/`b`、计数器不是非负数字、LCOV 计数不是数字或文件记录没有任何行数据等都会失败并指出具体文件或字段。Istanbul final 的 `lines` 按每个 statement 的 `start.line` 汇总，与 Istanbul 标准一致，而不是把 statement 的整个区间行数都计入。
+
 覆盖率命令必须在本次运行中创建或更新报告。`verify`/PR 运行会在执行命令前记录目标报告的元数据，生成运行会在开始时保存快照；如果运行结束后报告仍是运行前的旧文件，宿主不会使用它，原本通过的测试结果会变为 `failed` 并提示报告未被本次运行更新。`verify`/PR 运行在移除 PR worktree 前完成解析；生成运行由提示词要求测试助手生成机器可读报告，宿主在最终确定结果时解析报告并应用门禁。启用覆盖率但报告缺失、无法解析或未更新时，原本通过的测试结果会变为 `failed` 并附带可操作错误；`threshold` 为 0 时只记录覆盖率。结构化结果写入 `runs/<run-id>/coverage.json`，包含 `format`、`report`、`percent`、`lines`/`statements`/`branches`/`functions`、`threshold`、`perFile`、`passed`、`failedFiles`、`failedFileCount`、`uncovered`、`uncoveredCount` 和 `command`。
 
 ## 本地代码变化检查

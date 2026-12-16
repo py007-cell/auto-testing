@@ -13,6 +13,7 @@ Implemented:
 - generation runs that continue a chat request in the current conversation or create a new DSH conversation (sidebar generation and detected local code changes), validating the result;
 - optional local source-change watching with filesystem snapshots and prompt diffs;
 - direct unit-test command verification;
+- optional structured coverage measurement and line-coverage thresholds (total or per file) from project-provided machine-readable reports;
 - PR polling per watched GitHub project, per-head deduplication and detached worktrees;
 - per-project runs, test assets and test logs, readable through the sidebar API.
 
@@ -24,6 +25,7 @@ Not implemented: combination, API e2e, session snapshot, browser e2e or performa
 |---|---|
 | `index.js` | Cordis plugin `apply`: resolves Host config, owns the service, registers the tool, registers `/auto-testing/api/*`, starts/stops the service. |
 | `src/core.js` | Pure helpers, including input normalization, local-project detection, legacy state migration, command discovery, result validation, test count parsing and PR tracking. |
+| `src/coverage.js` | Finds and parses Istanbul, coverage.py and LCOV coverage reports, computes per-file metrics and bounded uncovered locations, and evaluates the configured total/per-file line threshold. |
 | `src/code-watch.js` | Scans watched source files, stores content-addressed snapshots and builds bounded diff briefs for code-change conversations. |
 | `src/store.js` | Atomic `state.json` persistence, migration and corrupt-file recovery. |
 | `src/runner.js` | `AutoTesting`: state, queue, DSH session orchestration, shell execution, PR polling, reports. |
@@ -71,7 +73,7 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 | `unit` | Resolve/create the target project from explicit `projectId`/`directory`, containing project for the session `cwd`, a project-like `cwd`, or the selected project; queue an inline generation task in the caller's current conversation. |
 | `verify` | Same target resolution; `queueVerify`, then optionally `waitForRun`. |
 | `status` | `getState`/`getRun`. |
-| `configure` | Resolve/create/update a project; repo is optional, directory/projectId identifies the target. `codeWatch` and `codeIntervalMinutes` configure optional local source watching. |
+| `configure` | Resolve/create/update a project; repo is optional, directory/projectId identifies the target. `coverage` configures the structured coverage gate; `codeWatch` and `codeIntervalMinutes` configure optional local source watching. |
 | `check_prs` | `checkPrs('tool', projectId)` for a GitHub project. |
 
 `unit` queues a follow-up through DSH's `Agent.followup` in the caller's current conversation and returns immediately; `wait` is ignored for `unit`. The follow-up uses a stable message id (`auto-testing:<run-id>`) and the plugin's message source with `form: "relay"`; the agent does not create, fork, or open another conversation. The current conversation resumes the test task in the next turn after the tool call's turn finishes. Sidebar `generate` still creates a new conversation.
@@ -101,6 +103,7 @@ Persisted state in `<stateDir>/state.json`:
   projects: [
     {
       id, name, repo, repoUrl, directory, testCommand,
+      coverage: { enabled, command, report, threshold, perFile },
       prWatch: { enabled, intervalSeconds },
       pr: { repo, initialized, seen: { "<pr-number>": "<head-sha>" }, lastCheckAt, lastError, lastOpenCount },
       codeWatch: { enabled, intervalSeconds, initialized, lastCheckAt, lastError, lastChangeAt },
@@ -114,9 +117,9 @@ Persisted state in `<stateDir>/state.json`:
 
 Legacy v1 state (`project` + `pr`) is migrated on load. Projects are derived from the legacy selected project plus distinct run project snapshots, and runs receive their `projectId` by directory. `projectRevision` increases on project saves and selection; the sidebar uses it to pull changes made by another caller (such as the chat `configure` action) into a clean form, without overwriting unsaved local edits. The selected project is exposed as a compatibility `project` property and its watcher as `watcher` in `getState()`.
 
-A run summary contains its `projectId`, project name/directory/local flag, mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`/`change`), status, `inline` marker, optional repository, trigger PR, conversation ID (generate only), focus, changed-file list for code-change runs, test command, counts, test files, unit doc, code flow, report/result paths, stdout/stderr log paths and log tails. It never contains a GitHub token.
+A run summary contains its `projectId`, project name/directory/local flag, mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`/`change`), status, `inline` marker, optional repository, trigger PR, conversation ID (generate only), focus, changed-file list for code-change runs, test command, counts, test files, unit doc, code flow, report/result/coverage paths, structured coverage, stdout/stderr log paths and log tails. It never contains a GitHub token.
 
-Run assets are the recorded `testFiles`, `unitDocPath`, `reportPath`, `resultPath`, `stdoutLogPath` and `stderrLogPath`. `getRunAsset` only reads one of those recorded paths (test files must resolve inside the run's project directory) and returns text capped at 512 KiB.
+Run assets are the recorded `testFiles`, `unitDocPath`, `reportPath`, `resultPath`, `coveragePath`, `stdoutLogPath` and `stderrLogPath`. `getRunAsset` only reads one of those recorded paths (test files must resolve inside the run's project directory) and returns text capped at 512 KiB.
 
 `getState()` returns all retained run summaries (up to the shared `runLimit`, currently 60); the client filters them by project, so the selected project's history and assets are not hidden behind another project's recent runs.
 
@@ -174,7 +177,8 @@ The watcher polls for `turn/end` and `agent/error`; the `session/event` listener
    - `unitDoc` is required and must resolve to a file inside the project for passed/failed runs;
    - a `skipped` result needs only a summary and may omit command, tests, unitDoc, testFiles and codeFlow.
 3. For an inline result, copy the workspace result into the plugin run directory as `result.json`, then remove the temporary result file and its empty run directory. Invalid inline results may leave an `invalid-result.json` diagnostic in the run directory.
-4. Record counts, files, document path and code-flow strings; write `report.md`; notify waiters.
+4. When the project has coverage enabled and the result is not `skipped`, find the configured or auto-discovered coverage report, parse it with `src/coverage.js`, apply the line threshold, write the normalized coverage to `coverage.json`, and include it in `result.json`. A passing result becomes `failed` when the threshold is missed or when an enabled coverage report is missing or unreadable.
+5. Record counts, files, document path, code-flow strings and coverage; write `report.md`; notify waiters.
 
 The agent may only add tests/test support/docs. The prompt forbids commits, pushes, PR creation and production-code changes made solely to make tests pass. New-conversation runs use `danger-full-access`; inline runs use the current conversation's permissions and workspace rules. Writing outside the workspace or running a command that needs a wider sandbox (for example Node's test runner spawning child processes) can raise the conversation's normal approval prompt in that same conversation, and the plugin does not bypass it. If a run times out, a new-conversation run's conversation is cancelled; an inline run's conversation is left alone. If a conversation ends without a valid result, the run becomes `error`, with the last assistant message attached for diagnosis.
 
@@ -195,14 +199,29 @@ The watcher checks **local files only**. GitHub repository changes continue to b
 
 1. For a PR run, fetch `refs/pull/<n>/head` from the configured GitHub repository into `refs/auto-testing/pr/<n>`, verify the fetched SHA equals the tracked head SHA, and add a detached worktree under `<stateDir>/worktrees/<run-id>`.
 2. The project directory may be a subdirectory of the repository; the test cwd inside the worktree mirrors that relative path.
-3. Resolve the command: configured `testCommand`, or `detectTestCommand(cwd)`.
+3. Resolve the command: for an enabled coverage gate, `coverage.command` or the configured `testCommand`; otherwise configured `testCommand` or `detectTestCommand(cwd)`.
 4. Build the shell environment:
    - prepend `<cwd>/node_modules/.bin`;
    - prepend directories of Node/Python runtimes shipped with DSH.
 5. Run the command via the platform shell with bounded output (last 4 MiB per stream), a hard timeout, and a process-tree kill on timeout or service shutdown.
 6. Write `stdout.log` and `stderr.log`.
 7. Parse test counts; exit code 0 with no parsed failures is `passed`, otherwise `failed`/`error` as appropriate.
-8. Write `result.json`, `report.md`; remove the worktree; persist the run.
+8. When coverage is enabled, parse the report in the run cwd before the worktree is removed, write normalized coverage to `runs/<id>/coverage.json`, and compare line coverage with the threshold (total or per file). A passing test run below the threshold becomes `failed`; a missing or unreadable enabled report also fails the run with an actionable error.
+9. Write `result.json`, `report.md`; remove the worktree; persist the run.
+
+## Coverage gate
+
+The design follows DSH's own coverage gate: coverage is a machine-checked result rather than prose, thresholds can apply per file, and uncovered gaps are reported as exact clickable `file:line:column` records. The plugin keeps the gate framework-neutral by parsing reports that the project's existing coverage command already writes; it does not install coverage dependencies.
+
+Project coverage settings are validated by `normalizeCoverageSettings` in `src/core.js` and stored with the project:
+
+```text
+coverage: {
+  enabled, command, report, threshold, perFile
+}
+```
+
+`report` is a project-relative path. When empty, `findCoverageReport` checks these candidates in order: `coverage/coverage-final.json`, `coverage/coverage-summary.json`, `coverage.json`, `coverage/lcov.info`, `lcov.info`. `parseCoverageReport` detects Istanbul coverage-final JSON, Istanbul coverage-summary JSON, coverage.py JSON and LCOV info by content. The normalized result stores `format`, `report`, `percent` (line coverage), `lines`/`statements`/`branches`/`functions` metrics, `threshold`, `perFile`, `passed`, `failedFiles`/`failedFileCount`, `uncovered`/`uncoveredCount` and `command`. Uncovered locations are capped at 500 and failed files at 100; both total counts remain exact. The gate compares line coverage; `threshold: 0` records coverage without a gate, while `enabled: true` with no readable report fails a passing test run. Uncovered locations use the DSH-style `file:line:column` records (`uncovered statement|branch|function|line`) in `report.md` and the sidebar.
 
 The PR head's fetch uses the local `gh` token only as an HTTPS `Authorization` header for `github.com`. The token is not stored in state or run artifacts. The fetch environment strips `GIT_CONFIG_*` settings injected by other tools, uses the repository's git binary and configures TLS (OpenSSL, with a Schannel retry for Windows).
 
@@ -246,6 +265,7 @@ It uses only React from the module table and no Harness Client component package
 - opens the generated conversation through the Client Session catalog and `ctx.uiWorkspace.openSession`;
 - shows active progress and only the selected project's recent runs, test counts, errors, document paths, inline/code-change trigger labels, skipped outcomes and PR links;
 - lists the selected project's generated test files/test documents/reports and reads them through `GET /runs/:id/asset`; run details also open full stdout/stderr logs and report contents;
+- configures coverage settings (enable, command, report path, threshold and per-file mode), shows coverage metrics and gate state on runs, lists low-coverage files and uncovered locations, and exposes the normalized `coverage.json` as a run asset;
 - uses theme tokens (`--dsw-alias-*`) and has Chinese and English strings.
 
 The visual layout follows the host's management-panel patterns, but remains an independent component.

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   configureProject,
@@ -162,6 +162,125 @@ test('verification without any runnable command ends in error and writes no resu
     assert.match(run.error, /No unit test command was configured or detected/i)
     assert.equal(run.resultPath, null)
     assert.equal(existsSync(join(service.config.stateDir, 'runs', run.id, 'result.json')), false)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+function writeCoverageSummary(projectDir, covered, total = 10) {
+  mkdirSync(join(projectDir, 'coverage'), { recursive: true })
+  writeFileSync(join(projectDir, 'coverage', 'coverage-summary.json'), JSON.stringify({
+    total: { lines: { total, covered, skipped: 0, pct: (covered / total) * 100 } },
+    'src/a.js': { lines: { total, covered, skipped: 0, pct: (covered / total) * 100 } },
+  }), 'utf8')
+}
+
+test('verification records structured coverage and a passing gate', async () => {
+  const root = tempDirectory('auto-testing-verify-coverage-pass-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, {
+      directory: projectDir,
+      testCommand: nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0),
+      coverage: { enabled: true, threshold: 80, perFile: false },
+    })
+    writeCoverageSummary(projectDir, 9)
+
+    const run = await verifyOnce(service)
+
+    assert.equal(run.status, 'passed')
+    assert.equal(run.coverage.format, 'istanbul-summary')
+    assert.equal(run.coverage.report, 'coverage/coverage-summary.json')
+    assert.equal(run.coverage.percent, 90)
+    assert.equal(run.coverage.passed, true)
+    assert.equal(run.coverage.threshold, 80)
+    assert.deepEqual(run.coverage.lines, { covered: 9, total: 10, percent: 90 })
+    assert.match(run.summary, /Coverage: 90% of lines/)
+    assert.ok(existsSync(run.coveragePath))
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'passed')
+    assert.equal(persisted.coverage.percent, 90)
+    assert.match(readFileSync(run.reportPath, 'utf8'), /## Coverage/)
+    assert.match(readFileSync(run.reportPath, 'utf8'), /Line coverage: 90% \(9\/10\)/)
+    assert.match(service.getRunAsset(run.id, run.coveragePath).content, /"percent": 90/)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('verification fails the coverage gate even when the tests pass', async () => {
+  const root = tempDirectory('auto-testing-verify-coverage-fail-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, {
+      directory: projectDir,
+      testCommand: nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0),
+      coverage: { enabled: true, threshold: 80 },
+    })
+    writeCoverageSummary(projectDir, 5)
+
+    const run = await verifyOnce(service)
+
+    assert.equal(run.status, 'failed')
+    assert.equal(run.exitCode, 0)
+    assert.deepEqual(run.tests, { passed: 2, failed: 0, total: 2 })
+    assert.equal(run.coverage.passed, false)
+    assert.equal(run.coverage.percent, 50)
+    assert.match(run.error, /Coverage gate failed: line coverage is 50%, below the 80% threshold/)
+    assert.match(run.summary, /Coverage gate failed/)
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'failed')
+    assert.match(persisted.error, /Coverage gate failed/)
+    assert.equal(persisted.coverage.passed, false)
+    assert.match(readFileSync(run.reportPath, 'utf8'), /Gate: \*\*failed\*\*/)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('verification prefers the coverage command over the test command', async () => {
+  const root = tempDirectory('auto-testing-verify-coverage-command-')
+  try {
+    const { service, projectDir } = createService({ root })
+    const coverageCommand = nodeCommand("console.log('# tests 3'); console.log('# pass 3'); console.log('# fail 0')", 0)
+    await configureProject(service, {
+      directory: projectDir,
+      testCommand: nodeCommand("console.log('no test summary here')", 1),
+      coverage: { enabled: true, command: coverageCommand, threshold: 80 },
+    })
+    writeCoverageSummary(projectDir, 9)
+
+    const run = await verifyOnce(service)
+
+    assert.equal(run.command, coverageCommand)
+    assert.equal(run.status, 'passed')
+    assert.deepEqual(run.tests, { passed: 3, failed: 0, total: 3 })
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('verification fails with an actionable error when an enabled coverage report is missing', async () => {
+  const root = tempDirectory('auto-testing-verify-coverage-missing-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, {
+      directory: projectDir,
+      testCommand: nodeCommand("console.log('# tests 1'); console.log('# pass 1'); console.log('# fail 0')", 0),
+      coverage: { enabled: true, threshold: 80 },
+    })
+
+    const run = await verifyOnce(service)
+
+    assert.equal(run.status, 'failed')
+    assert.equal(run.coverage, null)
+    assert.equal(run.coveragePath, null)
+    assert.match(run.error, /Coverage is enabled but no supported coverage report was found/)
+    assert.match(run.summary, /Coverage could not be measured/)
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'failed')
+    assert.match(persisted.error, /no supported coverage report was found/)
+    assert.equal(persisted.coverage, undefined)
   } finally {
     removeDirectory(root)
   }

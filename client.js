@@ -41,6 +41,31 @@ window.__ModuleLoader__.load({
       'codeWatch.lastChange': '上次发现变化 {time}',
       'codeWatch.error': '代码检查失败：{message}',
       'codeWatch.invalidInterval': '检查间隔必须是 1 到 1440 之间的整数分钟。',
+      'coverage.enabledLabel': '测量覆盖率',
+      'coverage.enabledDescription': '运行覆盖率命令并解析机器可读报告（Istanbul JSON、coverage.py JSON 或 LCOV）；设置阈值后作为门禁。',
+      'coverage.commandLabel': '覆盖率命令（可选）',
+      'coverage.commandPlaceholder': '留空时使用上面的单元测试命令',
+      'coverage.commandHint': '应生成机器可读覆盖率报告；留空则使用单元测试命令。',
+      'coverage.reportLabel': '覆盖率报告路径（可选）',
+      'coverage.reportPlaceholder': '留空时自动查找 coverage-final.json、coverage-summary.json、coverage.json 或 lcov.info',
+      'coverage.reportHint': '相对项目根目录的路径；留空时按标准位置自动查找。',
+      'coverage.thresholdLabel': '行覆盖率阈值（0-100）',
+      'coverage.thresholdHint': '0 只记录不门禁；非 0 时低于阈值的运行失败。',
+      'coverage.invalidThreshold': '覆盖率阈值必须是 0 到 100 之间的数字。',
+      'coverage.perFileLabel': '按文件应用阈值',
+      'coverage.perFileDescription': '每个文件的行覆盖率都必须达到阈值，避免大文件掩盖覆盖不足的小文件。',
+      'coverage.badge': '覆盖率 {percent}%',
+      'coverage.details': '覆盖率',
+      'coverage.line': '行覆盖率 {percent}%（{covered}/{total} 行）',
+      'coverage.gatePassed': '阈值 {threshold}%（{mode}）通过',
+      'coverage.gateFailed': '阈值 {threshold}%（{mode}）未通过',
+      'coverage.gateOff': '未设置阈值（仅记录）',
+      'coverage.modeTotal': '总计',
+      'coverage.modePerFile': '按文件',
+      'coverage.failedFiles': '低于阈值的文件（{count}）',
+      'coverage.uncovered': '未覆盖位置（共 {count} 个）',
+      'coverage.showing': '仅显示前 {shown} 个',
+      'coverage.viewData': '查看覆盖率数据',
       'projects.title': '项目',
       'projects.description': '每个项目独立保存设置、运行记录、测试资产和测试日志。切换项目即可查看对应内容。',
       'projects.label': '选择项目',
@@ -127,6 +152,7 @@ window.__ModuleLoader__.load({
       'assets.testFiles': '测试文件',
       'assets.testDocs': '测试文档',
       'assets.reports': '运行报告',
+      'assets.coverage': '覆盖率数据',
       'assets.view': '查看',
       'assets.viewFor': '查看 {name}',
       'assets.viewerTitle': '测试资产查看',
@@ -176,6 +202,31 @@ window.__ModuleLoader__.load({
       'codeWatch.lastChange': 'Last change detected {time}',
       'codeWatch.error': 'Code check failed: {message}',
       'codeWatch.invalidInterval': 'The check interval must be a whole number of minutes from 1 to 1440.',
+      'coverage.enabledLabel': 'Measure coverage',
+      'coverage.enabledDescription': 'Runs the coverage command and parses a machine-readable report (Istanbul JSON, coverage.py JSON or LCOV). A threshold turns it into a gate.',
+      'coverage.commandLabel': 'Coverage command (optional)',
+      'coverage.commandPlaceholder': 'Uses the unit test command above when empty',
+      'coverage.commandHint': 'Must produce a machine-readable coverage report. Leave empty to use the unit test command.',
+      'coverage.reportLabel': 'Coverage report path (optional)',
+      'coverage.reportPlaceholder': 'Auto-detects coverage-final.json, coverage-summary.json, coverage.json or lcov.info when empty',
+      'coverage.reportHint': 'Path relative to the project root. Empty auto-detects the usual locations.',
+      'coverage.thresholdLabel': 'Line coverage threshold (0-100)',
+      'coverage.thresholdHint': '0 records coverage without a gate; above 0, runs below the threshold fail.',
+      'coverage.invalidThreshold': 'The coverage threshold must be a number from 0 to 100.',
+      'coverage.perFileLabel': 'Apply the threshold per file',
+      'coverage.perFileDescription': 'Every file must meet the line threshold, so a well-covered large file cannot hide a bare small file.',
+      'coverage.badge': 'Coverage {percent}%',
+      'coverage.details': 'Coverage',
+      'coverage.line': 'Line coverage {percent}% ({covered}/{total} lines)',
+      'coverage.gatePassed': 'Threshold {threshold}% ({mode}) passed',
+      'coverage.gateFailed': 'Threshold {threshold}% ({mode}) failed',
+      'coverage.gateOff': 'No threshold (record only)',
+      'coverage.modeTotal': 'total',
+      'coverage.modePerFile': 'per file',
+      'coverage.failedFiles': 'Files below threshold ({count})',
+      'coverage.uncovered': 'Uncovered locations ({count} total)',
+      'coverage.showing': 'Showing the first {shown}',
+      'coverage.viewData': 'View coverage data',
       'projects.title': 'Projects',
       'projects.description': 'Each project keeps its own settings, runs, test assets and test logs. Switch projects to view the matching content.',
       'projects.label': 'Project',
@@ -262,6 +313,7 @@ window.__ModuleLoader__.load({
       'assets.testFiles': 'Test files',
       'assets.testDocs': 'Test documents',
       'assets.reports': 'Run reports',
+      'assets.coverage': 'Coverage data',
       'assets.view': 'View',
       'assets.viewFor': 'View {name}',
       'assets.viewerTitle': 'Test asset viewer',
@@ -498,6 +550,11 @@ window.__ModuleLoader__.load({
         prWatch: project?.prWatch?.enabled ?? false,
         codeWatch: project?.codeWatch?.enabled ?? false,
         codeIntervalMinutes: String(Math.round((project?.codeWatch?.intervalSeconds ?? 300) / 60)),
+        coverageEnabled: project?.coverage?.enabled === true,
+        coverageCommand: project?.coverage?.command ?? '',
+        coverageReport: project?.coverage?.report ?? '',
+        coverageThreshold: String(project?.coverage?.threshold ?? 0),
+        coveragePerFile: project?.coverage?.perFile === true,
       }
     }
 
@@ -545,6 +602,12 @@ window.__ModuleLoader__.load({
       const date = new Date(value)
       if (Number.isNaN(date.getTime())) return null
       try { return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) } catch { return date.toLocaleString() }
+    }
+
+    function formatPercent(value) {
+      const number = Number(value)
+      if (!Number.isFinite(number)) return '—'
+      return String(Math.round(number * 100) / 100)
     }
 
     function Spin() {
@@ -610,6 +673,11 @@ window.__ModuleLoader__.load({
           setActionError(t('codeWatch.invalidInterval'))
           return
         }
+        const coverageThreshold = Number(form.coverageThreshold === '' ? 0 : form.coverageThreshold)
+        if (!Number.isFinite(coverageThreshold) || coverageThreshold < 0 || coverageThreshold > 100) {
+          setActionError(t('coverage.invalidThreshold'))
+          return
+        }
         setBusy('save')
         setActionError('')
         setNotice('')
@@ -620,6 +688,13 @@ window.__ModuleLoader__.load({
             : (currentSaved?.codeWatch?.intervalSeconds ?? 300)
           const payload = {
             repo: form.repo, directory: form.directory, testCommand: form.testCommand,
+            coverage: {
+              enabled: form.coverageEnabled,
+              command: form.coverageCommand,
+              report: form.coverageReport,
+              threshold: coverageThreshold,
+              perFile: form.coveragePerFile,
+            },
             prWatch: { enabled: form.prWatch, intervalSeconds: currentSaved?.prWatch?.intervalSeconds ?? 60 },
             codeWatch: { enabled: form.codeWatch, intervalSeconds: codeIntervalSeconds },
           }
@@ -788,6 +863,44 @@ window.__ModuleLoader__.load({
             h('p', { className: 'at-details-label' }, t('run.error')),
             h('pre', { className: 'at-pre' }, run.error)))
         }
+        if (run.coverage) {
+          const coverage = run.coverage
+          const mode = coverage.perFile ? t('coverage.modePerFile') : t('coverage.modeTotal')
+          const line = coverage.lines
+            ? t('coverage.line', {
+                percent: formatPercent(coverage.percent),
+                covered: coverage.lines.covered,
+                total: coverage.lines.total,
+              })
+            : t('coverage.badge', { percent: formatPercent(coverage.percent) })
+          const gate = coverage.threshold > 0
+            ? t(coverage.passed ? 'coverage.gatePassed' : 'coverage.gateFailed', {
+                threshold: formatPercent(coverage.threshold), mode,
+              })
+            : t('coverage.gateOff')
+          blocks.push(h('div', { key: 'coverage', className: 'at-detail-block' },
+            h('p', { className: 'at-details-label' }, t('coverage.details')),
+            h('p', { className: 'at-run-summary' }, `${line} · ${gate}`),
+            coverage.failedFileCount
+              ? h('div', { key: 'coverage-files' },
+                h('p', { className: 'at-details-label' }, t('coverage.failedFiles', { count: coverage.failedFileCount })),
+                h('ul', { className: 'at-asset-list' }, coverage.failedFiles.slice(0, 20).map(item => h('li', { key: item.file },
+                  h('code', { className: 'at-mono at-code' }, `${item.file}: ${formatPercent(item.percent)}%`)))),
+                coverage.failedFileCount > 20 ? h('p', { className: 'at-footnote' }, t('coverage.showing', { shown: 20 })) : null)
+              : null,
+            coverage.uncoveredCount
+              ? h('div', { key: 'coverage-uncovered' },
+                h('p', { className: 'at-details-label' }, t('coverage.uncovered', { count: coverage.uncoveredCount })),
+                h('ul', { className: 'at-asset-list' }, coverage.uncovered.slice(0, 10).map((item, index) => h('li', { key: `${item.file}:${item.line}:${item.column}:${item.kind}:${index}` },
+                  h('code', { className: 'at-mono at-code' }, `${item.file}:${item.line}:${item.column} uncovered ${item.kind}`)))),
+                coverage.uncoveredCount > 10 ? h('p', { className: 'at-footnote' }, t('coverage.showing', { shown: 10 })) : null)
+              : null,
+            run.coveragePath ? h('div', { className: 'at-actions' },
+              h('button', {
+                type: 'button', className: 'at-button at-outline',
+                onClick: () => { void openAsset(run.id, run.coveragePath, baseName(run.coveragePath)) },
+              }, t('coverage.viewData'))) : null))
+        }
         if (run.stdoutTail || run.stdoutLogPath) {
           blocks.push(h('div', { key: 'stdout', className: 'at-detail-block' },
             h('p', { className: 'at-details-label' }, t('run.stdout')),
@@ -902,6 +1015,48 @@ window.__ModuleLoader__.load({
             onChange: event => update({ testCommand: event.target.value }),
           }),
           h('small', null, t('testCommand.hint'))),
+        h('div', { className: 'at-switch-row' },
+          h('div', { className: 'at-switch-text' },
+            h('strong', { id: 'at-coverage-label' }, t('coverage.enabledLabel')),
+            h('span', null, t('coverage.enabledDescription'))),
+          h('button', {
+            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.coverageEnabled,
+            'aria-labelledby': 'at-coverage-label', disabled: !!busy,
+            onClick: () => update({ coverageEnabled: !form.coverageEnabled }),
+          }, h('span', { className: 'at-switch-thumb' }))),
+        form.coverageEnabled ? h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-coverage-command' }, t('coverage.commandLabel')),
+          h('input', {
+            id: 'at-coverage-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            placeholder: t('coverage.commandPlaceholder'), value: form.coverageCommand, disabled: !!busy,
+            onChange: event => update({ coverageCommand: event.target.value }),
+          }),
+          h('small', null, t('coverage.commandHint'))) : null,
+        form.coverageEnabled ? h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-coverage-report' }, t('coverage.reportLabel')),
+          h('input', {
+            id: 'at-coverage-report', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            placeholder: t('coverage.reportPlaceholder'), value: form.coverageReport, disabled: !!busy,
+            onChange: event => update({ coverageReport: event.target.value }),
+          }),
+          h('small', null, t('coverage.reportHint'))) : null,
+        form.coverageEnabled ? h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-coverage-threshold' }, t('coverage.thresholdLabel')),
+          h('input', {
+            id: 'at-coverage-threshold', className: 'at-input', type: 'number', min: 0, max: 100, step: 0.1,
+            value: form.coverageThreshold, disabled: !!busy,
+            onChange: event => update({ coverageThreshold: event.target.value }),
+          }),
+          h('small', null, t('coverage.thresholdHint'))) : null,
+        form.coverageEnabled ? h('div', { className: 'at-switch-row' },
+          h('div', { className: 'at-switch-text' },
+            h('strong', { id: 'at-coverage-per-file-label' }, t('coverage.perFileLabel')),
+            h('span', null, t('coverage.perFileDescription'))),
+          h('button', {
+            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.coveragePerFile,
+            'aria-labelledby': 'at-coverage-per-file-label', disabled: !!busy,
+            onClick: () => update({ coveragePerFile: !form.coveragePerFile }),
+          }, h('span', { className: 'at-switch-thumb' }))) : null,
         h('div', { className: 'at-switch-row' },
           h('div', { className: 'at-switch-text' },
             h('strong', { id: 'at-pr-watch-label' }, t('prWatch.label')),
@@ -1032,6 +1187,7 @@ window.__ModuleLoader__.load({
             h('span', null, trigger(run)),
             time ? h('span', null, time) : null,
             run.tests ? h('span', null, t('tests', run.tests)) : null,
+            run.coverage ? h('span', null, t('coverage.badge', { percent: formatPercent(run.coverage.percent) })) : null,
             run.trigger === 'pr' && run.pr ? h('span', { className: 'at-mono' }, run.pr.headSha.slice(0, 10)) : null),
           run.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: run.focus })) : null,
           summaryFor(run) ? h('p', { className: 'at-run-summary' }, summaryFor(run)) : null,
@@ -1062,10 +1218,16 @@ window.__ModuleLoader__.load({
         run => (run.reportPath ? [run.reportPath] : []),
         (run, path) => run.title || baseName(path),
       )
+      const coverageAssets = collectAssets(
+        runs,
+        run => (run.coveragePath ? [run.coveragePath] : []),
+        (run, path) => `${run.title || baseName(path)} · ${t('coverage.details')}`,
+      )
       const assetGroups = [
         { key: 'tests', title: t('assets.testFiles'), items: testAssets },
         { key: 'docs', title: t('assets.testDocs'), items: docAssets },
         { key: 'reports', title: t('assets.reports'), items: reportAssets },
+        { key: 'coverage', title: t('assets.coverage'), items: coverageAssets },
       ].filter(group => group.items.length)
 
       const assetItem = asset => h('li', { className: 'at-asset-item', key: asset.path },

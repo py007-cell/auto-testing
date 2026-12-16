@@ -17,6 +17,13 @@ export const DEFAULT_CODE_INTERVAL_SECONDS = 300
 export const MIN_CODE_INTERVAL_SECONDS = 60
 export const MAX_CODE_INTERVAL_SECONDS = 24 * 60 * 60
 export const STATE_VERSION = 2
+export const DEFAULT_COVERAGE = Object.freeze({
+  enabled: false,
+  command: '',
+  report: '',
+  threshold: 0,
+  perFile: false,
+})
 
 /** Files or directories that identify a conversation workspace as a software project. */
 export const PROJECT_MARKERS = [
@@ -147,6 +154,47 @@ export function emptyPrTracking(repo = '') {
   return { repo, initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 }
 }
 
+function coverageDefaults() {
+  return { ...DEFAULT_COVERAGE }
+}
+
+/** Validate optional coverage gate settings from the sidebar, API or tool. */
+export function normalizeCoverageSettings(input) {
+  if (input === undefined || input === null) return coverageDefaults()
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('coverage must be an object')
+  const allowed = new Set(['enabled', 'command', 'report', 'threshold', 'perFile'])
+  for (const key of Object.keys(input)) {
+    if (!allowed.has(key)) throw new Error(`Unknown coverage setting: ${key}`)
+  }
+  const enabled = input.enabled === undefined ? false : input.enabled
+  if (typeof enabled !== 'boolean') throw new Error('coverage.enabled must be true or false')
+  let command = input.command === undefined ? '' : input.command
+  if (typeof command !== 'string') throw new Error('coverage.command must be a string')
+  command = command.trim()
+  if (command.length > 4000) throw new Error('coverage.command is limited to 4000 characters')
+  if (command.includes('\0')) throw new Error('coverage.command contains an invalid character')
+  let report = input.report === undefined ? '' : input.report
+  if (typeof report !== 'string') throw new Error('coverage.report must be a string')
+  report = report.trim()
+  if (report.length > 2000) throw new Error('coverage.report is limited to 2000 characters')
+  if (report.includes('\0')) throw new Error('coverage.report contains an invalid character')
+  if (report && (isAbsolute(report) || /^[A-Za-z]:[\\/]/.test(report) || report.split(/[\\/]/).includes('..'))) {
+    throw new Error('coverage.report must be a relative path inside the project directory')
+  }
+  const thresholdInput = input.threshold === undefined ? 0 : input.threshold
+  if (typeof thresholdInput !== 'number' || !Number.isFinite(thresholdInput) || thresholdInput < 0 || thresholdInput > 100) {
+    throw new Error('coverage.threshold must be a number from 0 to 100')
+  }
+  const threshold = Math.round(thresholdInput * 100) / 100
+  const perFile = input.perFile === undefined ? false : input.perFile
+  if (typeof perFile !== 'boolean') throw new Error('coverage.perFile must be true or false')
+  return { enabled, command, report, threshold, perFile }
+}
+
+function sanitizeCoverageSettings(input) {
+  try { return normalizeCoverageSettings(input) } catch { return coverageDefaults() }
+}
+
 /** Accept project settings from the sidebar or the Host API. */
 export function normalizeProject(input, { checkFs = true } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Project settings must be an object')
@@ -193,6 +241,7 @@ export function normalizeProject(input, { checkFs = true } = {}) {
         ? input.codeIntervalMinutes * 60
         : (codeWatch.intervalSeconds ?? DEFAULT_CODE_INTERVAL_SECONDS),
     },
+    coverage: normalizeCoverageSettings(input.coverage),
   }
 }
 
@@ -221,6 +270,7 @@ export function publicProject(project) {
         ? project.codeWatch.intervalSeconds
         : DEFAULT_CODE_INTERVAL_SECONDS,
     },
+    coverage: sanitizeCoverageSettings(project.coverage),
   }
 }
 
@@ -303,6 +353,7 @@ function sanitizeProjectRecord(value, pr, now) {
     repoUrl,
     directory,
     testCommand: typeof value.testCommand === 'string' ? value.testCommand.slice(0, 4000) : '',
+    coverage: sanitizeCoverageSettings(value.coverage),
     prWatch: {
       enabled: !!repo && rawWatch.enabled !== false,
       intervalSeconds,
@@ -650,6 +701,9 @@ export function buildGeneratePrompt({
   project, run, stateDir, focus = '', runtime = {}, platform = process.platform, configCommand = '',
   resultFile = '', inline = false, changeSummary = '', allowSkip = false,
 }) {
+  const coverage = project.coverage && typeof project.coverage === 'object' ? project.coverage : null
+  const coverageEnabled = coverage?.enabled === true
+  const coverageCommand = coverageEnabled && typeof coverage.command === 'string' ? coverage.command.trim() : ''
   const preferredCommand = configCommand || project.testCommand || ''
   const artifactsDir = join(stateDir, 'runs', run.id)
   const resultPath = resultFile || join(artifactsDir, 'result.json')
@@ -673,6 +727,10 @@ export function buildGeneratePrompt({
   lines.push(`- Operating system: ${platform}`)
   lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(the current local changes and the behaviour most recently developed)'}`)
   if (preferredCommand) lines.push(`- Preferred test command from the sidebar: ${preferredCommand}`)
+  if (coverageEnabled) {
+    if (coverageCommand) lines.push(`- Coverage command: ${coverageCommand}`)
+    lines.push(`- Coverage gate: ${coverage.threshold > 0 ? `minimum ${coverage.threshold}% of lines${coverage.perFile ? ' per file' : ''}` : 'record only (threshold 0)'}; report path: ${coverage.report || '(auto-detected)'}`)
+  }
   lines.push('')
   if (changeSummary) {
     lines.push('## Local source changes')
@@ -688,6 +746,9 @@ export function buildGeneratePrompt({
   lines.push('3. Add or extend focused, deterministic unit tests for the requested feature or changed behaviour and its critical edge cases. Tests must assert behaviour through public or stable interfaces, not assert that source text contains a string. Use temporary files/directories for filesystem tests and restore any global state you change. Do not use real network services, live APIs, browsers, timers that make the test slow, or random data without a fixed seed.')
   lines.push('4. Run the unit tests and record the exact command, pass/fail counts and any skipped tests. Use the actual output; do not invent numbers. If a test cannot run in this environment, report the blocker instead of claiming success.')
   lines.push('   If the request asks for coverage, or the project already has a coverage command, run that coverage command with the tests and record the coverage percentage, the command, and the important uncovered areas in the test document and the result summary. Do not add a coverage dependency unless the project already provides one; if coverage cannot run, say so.')
+  if (coverageEnabled) {
+    lines.push('   The host coverage gate is enabled for this run. Run the coverage command so it writes a machine-readable report that the host can parse: coverage/coverage-final.json or coverage/coverage-summary.json (Istanbul), coverage.json (coverage.py), coverage/lcov.info, or lcov.info. If coverage.report is configured, write the report there. If the project cannot produce one without adding a dependency, report the blocker in result.json instead of inventing coverage numbers. The host reads the report and enforces the threshold; do not add a coverage object to result.json.')
+  }
   lines.push('5. Write or update the test document `docs/testing/unit-tests.md` (keep an existing equivalent document if the project already has one and preserve useful content). Write it in the project\'s documentation language; if that is unclear, use Chinese. It must include:')
   lines.push('   - the test scope and how it maps to the requirements/feature;')
   lines.push('   - a code-flow section that walks from entry point to the tested behaviour, naming files and symbols;')

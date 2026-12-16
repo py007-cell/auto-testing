@@ -7,16 +7,21 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useRef, useState } = React
     const NS = 'autoTesting'
     const PANEL_ID = 'auto-testing'
+    const PAGES = ['overview', 'suites', 'timing', 'history', 'assets', 'settings']
+    const SETTINGS_GROUPS = ['project', 'coverage']
+    const HISTORY_FILTERS = ['all', 'passed', 'failed', 'active']
+    const ROUTE_KEY = 'auto-testing/route'
+    const DEFAULT_ROUTE = { page: 'overview', group: 'project' }
 
     const zh = {
       panel: 'Auto testing',
       title: 'Auto testing',
-      subtitle: '为侧边栏中的本地项目或 GitHub 项目运行单元测试。侧边栏生成会在新对话里编写并运行测试；在对话里要求测试时会继续在当前对话执行。可选定期检查本地代码变化。',
+      subtitle: '管理当前项目的测试套件、触发时机、运行历史与测试资产。',
       loading: '加载中…',
       loadFailed: '无法加载 Auto testing 状态。',
       apiOffline: '无法连接 Auto testing。请刷新页面或确认插件已启用。',
       'settings.title': '项目设置',
-      'settings.description': '选择本地项目或 GitHub 项目；每个项目独立保存测试命令、本地代码检查、运行记录和测试资产。',
+      'settings.description': '维护项目目录、GitHub 仓库和单元测试命令。',
       'settings.newDescription': '填写本地目录即可创建项目，GitHub 仓库可以留空。',
       'repo.label': 'GitHub 仓库（可选）',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -72,7 +77,7 @@ window.__ModuleLoader__.load({
       'projects.new': '新建项目…',
       'projects.local': '本地',
       'projects.github': 'GitHub',
-      'projects.empty': '还没有项目。在下方填写本地目录并保存即可创建第一个项目。',
+      'projects.empty': '还没有项目。在「设置」中填写本地目录并保存即可创建第一个项目。',
       'projects.autoSelected': '已自动选择项目「{name}」。',
       'projects.externalSelected': '对话或其他窗口已选择项目「{name}」。当前页面的未保存修改不会显示在该项目下。',
       'projects.discardSwitch': '放弃修改并切换',
@@ -147,8 +152,8 @@ window.__ModuleLoader__.load({
       'run.stderr': '错误输出',
       'run.reportPath': '运行报告',
       'assets.title': '测试资产',
-      'assets.description': '当前项目由 Auto testing 生成的测试文件、测试文档和运行报告。点击查看文件内容。',
-      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档和报告。',
+      'assets.description': '当前项目的测试文件、测试文档、运行报告和覆盖率数据。点击查看文件内容。',
+      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档、报告和覆盖率数据。',
       'assets.testFiles': '测试文件',
       'assets.testDocs': '测试文档',
       'assets.reports': '运行报告',
@@ -167,17 +172,83 @@ window.__ModuleLoader__.load({
       dismiss: '关闭提示',
       stateDir: '状态目录',
       capability: '目前只实现了单元测试。组合测试、真实 API e2e、会话快照、浏览器 e2e 和性能基准尚未实现。',
+      tabsLabel: 'Auto testing 分区',
+      'tab.overview': '概览',
+      'tab.suites': '套件',
+      'tab.timing': '时机',
+      'tab.history': '历史',
+      'tab.assets': '资产',
+      'tab.settings': '设置',
+      'overview.attention': '需要处理',
+      'overview.recent': '最近运行',
+      'overview.noRun': '当前项目还没有运行记录。',
+      'overview.manageSuites': '查看套件',
+      'overview.configureTiming': '配置时机',
+      'overview.unsaved': '有未保存的设置更改。',
+      'overview.unsavedAction': '去设置',
+      'overview.noProject': '先选择一个项目，或新建项目。',
+      'overview.createProject': '新建项目',
+      'overview.viewRun': '查看运行',
+      'overview.viewAll': '查看全部历史',
+      'overview.timing': '自动时机',
+      'suites.title': '测试套件',
+      'suites.description': '当前项目可运行的测试类型。已实现的套件可以直接生成或运行；后续类型暂未开放。',
+      'suites.unit': '单元测试',
+      'suites.unitDescription': '在当前本地工作树中生成或运行单元测试。',
+      'suites.available': '可用',
+      'suites.configureHint': '测试命令和覆盖率在「设置」中维护。',
+      'suites.commandAuto': '自动识别',
+      'suites.futureTitle': '后续测试类型',
+      'suites.futureDescription': '以下类型尚未实现，先保留入口，暂不可用。',
+      'suites.integration': '集成测试',
+      'suites.integrationDescription': '验证模块、服务和依赖之间的协作。',
+      'suites.e2eApi': 'E2E · API',
+      'suites.e2eApiDescription': '通过 API 驱动 agent 或服务进行端到端验证。',
+      'suites.e2eBrowser': 'E2E · 浏览器',
+      'suites.e2eBrowserDescription': '在浏览器中执行端到端用户流程。',
+      'suites.benchmark': '基准测试',
+      'suites.benchmarkDescription': '记录指标、阈值和基线对比。',
+      'suites.notImplemented': '尚未实现',
+      'timing.title': '触发时机',
+      'timing.description': '配置自动检查的开关和间隔；手动触发在「套件」页。',
+      'timing.manualTitle': '手动触发',
+      'timing.manualDescription': '在「套件」页点击生成或运行按钮，或在对话里要求运行测试。',
+      'timing.localTitle': '本地代码变化',
+      'timing.localSwitch': '定期检查本地代码变化',
+      'timing.prTitle': 'PR 检查',
+      'timing.prSwitch': '每个新 PR 提交都运行测试',
+      'timing.scope': '适用套件：单元测试',
+      'timing.enabled': '已开启',
+      'timing.disabled': '已关闭',
+      'timing.futureTitle': '后续触发方式',
+      'timing.futureDescription': '定时触发和回归计划尚未实现，先保留入口。',
+      'timing.schedule': '定时触发',
+      'timing.scheduleDescription': '按固定间隔或 cron 运行指定套件。',
+      'timing.regression': '回归计划',
+      'timing.regressionDescription': '选择套件和测试范围，并基于基线做差异验证。',
+      'history.filterLabel': '按状态筛选',
+      'history.filter.all': '全部',
+      'history.filter.passed': '通过',
+      'history.filter.failed': '失败',
+      'history.filter.active': '运行中',
+      'history.filteredEmpty': '没有符合当前筛选的运行。',
+      'assets.tabsLabel': '资产类别',
+      'assets.back': '返回资产',
+      'assets.categoryEmpty': '该类别暂无资产。',
+      'settings.groupLabel': '设置分组',
+      'settings.group.project': '项目',
+      'settings.group.coverage': '覆盖率',
     }
 
     const en = {
       panel: 'Auto testing',
       title: 'Auto testing',
-      subtitle: 'Unit tests for local projects and GitHub projects in your sidebar. Sidebar Generate opens a new conversation; tests requested in a chat continue in that conversation. Optional local code-change checks can trigger a new conversation.',
+      subtitle: 'Manage the selected project\'s test suites, trigger timing, runs and test assets.',
       loading: 'Loading…',
       loadFailed: 'Could not load Auto testing state.',
       apiOffline: 'Auto testing could not be reached. Refresh the page or check that the plugin is active.',
       'settings.title': 'Project settings',
-      'settings.description': 'Use a local project or a GitHub project; each project keeps its own test command, local code checks, runs and test assets.',
+      'settings.description': 'Maintain the project directory, GitHub repository and unit-test command.',
       'settings.newDescription': 'Enter a local directory to create a project. The GitHub repository can be left empty.',
       'repo.label': 'GitHub repository (optional)',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -233,7 +304,7 @@ window.__ModuleLoader__.load({
       'projects.new': 'New project…',
       'projects.local': 'Local',
       'projects.github': 'GitHub',
-      'projects.empty': 'No projects yet. Enter a local directory below and save to create the first project.',
+      'projects.empty': 'No projects yet. Enter a local directory in Settings and save to create the first project.',
       'projects.autoSelected': 'Auto testing selected project "{name}".',
       'projects.externalSelected': 'Another project was selected from chat or another window: "{name}". Your unsaved edits here are not shown under that project.',
       'projects.discardSwitch': 'Discard edits and switch',
@@ -308,8 +379,8 @@ window.__ModuleLoader__.load({
       'run.stderr': 'Error output',
       'run.reportPath': 'Run report',
       'assets.title': 'Test assets',
-      'assets.description': 'Test files, test documents and run reports generated by Auto testing for the current project. Select one to read it.',
-      'assets.empty': 'This project has no generated test assets yet. Test files, documents and reports will appear here after generation or verification.',
+      'assets.description': 'Test files, test documents, run reports and coverage data for this project. Select one to read it.',
+      'assets.empty': 'This project has no generated test assets yet. Test files, documents, reports and coverage data will appear here after generation or verification.',
       'assets.testFiles': 'Test files',
       'assets.testDocs': 'Test documents',
       'assets.reports': 'Run reports',
@@ -328,6 +399,72 @@ window.__ModuleLoader__.load({
       dismiss: 'Dismiss',
       stateDir: 'State directory',
       capability: 'Unit tests are implemented now. Combination, API e2e, session snapshot, browser e2e and performance suites are not implemented yet.',
+      tabsLabel: 'Auto testing sections',
+      'tab.overview': 'Overview',
+      'tab.suites': 'Suites',
+      'tab.timing': 'Timing',
+      'tab.history': 'History',
+      'tab.assets': 'Assets',
+      'tab.settings': 'Settings',
+      'overview.attention': 'Needs attention',
+      'overview.recent': 'Recent runs',
+      'overview.noRun': 'This project has no runs yet.',
+      'overview.manageSuites': 'View suites',
+      'overview.configureTiming': 'Configure timing',
+      'overview.unsaved': 'There are unsaved settings changes.',
+      'overview.unsavedAction': 'Go to settings',
+      'overview.noProject': 'Select a project first, or create one.',
+      'overview.createProject': 'Create project',
+      'overview.viewRun': 'View run',
+      'overview.viewAll': 'View all history',
+      'overview.timing': 'Automatic timing',
+      'suites.title': 'Test suites',
+      'suites.description': 'Test types runnable for this project. Implemented suites can be generated or run now; later types are not available yet.',
+      'suites.unit': 'Unit tests',
+      'suites.unitDescription': 'Generate or run unit tests in the current local working tree.',
+      'suites.available': 'Available',
+      'suites.configureHint': 'The test command and coverage are configured in Settings.',
+      'suites.commandAuto': 'Auto-detected',
+      'suites.futureTitle': 'Later test types',
+      'suites.futureDescription': 'These types are not implemented yet; the entries are reserved and disabled.',
+      'suites.integration': 'Integration tests',
+      'suites.integrationDescription': 'Verify collaboration between modules, services and dependencies.',
+      'suites.e2eApi': 'E2E · API',
+      'suites.e2eApiDescription': 'Drive an agent or service through its API for end-to-end verification.',
+      'suites.e2eBrowser': 'E2E · Browser',
+      'suites.e2eBrowserDescription': 'Run end-to-end user flows in a browser.',
+      'suites.benchmark': 'Benchmarks',
+      'suites.benchmarkDescription': 'Track metrics, thresholds and baseline comparisons.',
+      'suites.notImplemented': 'Not implemented',
+      'timing.title': 'Trigger timing',
+      'timing.description': 'Configure automatic checks and intervals. Manual runs live in Suites.',
+      'timing.manualTitle': 'Manual triggers',
+      'timing.manualDescription': 'Use the generate or run buttons in Suites, or ask for tests in a conversation.',
+      'timing.localTitle': 'Local code changes',
+      'timing.localSwitch': 'Periodically check local code changes',
+      'timing.prTitle': 'PR checks',
+      'timing.prSwitch': 'Test every new PR head',
+      'timing.scope': 'Suites: Unit tests',
+      'timing.enabled': 'On',
+      'timing.disabled': 'Off',
+      'timing.futureTitle': 'Later trigger types',
+      'timing.futureDescription': 'Scheduled triggers and regression plans are not implemented yet; the entries are reserved.',
+      'timing.schedule': 'Scheduled trigger',
+      'timing.scheduleDescription': 'Run selected suites on an interval or cron schedule.',
+      'timing.regression': 'Regression plans',
+      'timing.regressionDescription': 'Select suites and test scope, then verify changes against a baseline.',
+      'history.filterLabel': 'Filter by status',
+      'history.filter.all': 'All',
+      'history.filter.passed': 'Passed',
+      'history.filter.failed': 'Failed',
+      'history.filter.active': 'Active',
+      'history.filteredEmpty': 'No runs match the current filter.',
+      'assets.tabsLabel': 'Asset categories',
+      'assets.back': 'Back to assets',
+      'assets.categoryEmpty': 'No assets in this category.',
+      'settings.groupLabel': 'Settings groups',
+      'settings.group.project': 'Project',
+      'settings.group.coverage': 'Coverage',
     }
 
     const CSS = `
@@ -448,6 +585,85 @@ window.__ModuleLoader__.load({
 }
 @media (pointer: coarse) {
   .at-input, .at-textarea { font-size: 16px; }
+}
+/* Tabbed panel layout. */
+.at-page { display: flex; flex-direction: column; height: 100%; overflow: hidden; padding: 0; }
+.at-shell { box-sizing: border-box; width: 100%; max-width: 960px; flex: 1; min-height: 0; margin: 0 auto; padding: 28px clamp(16px, 4vw, 48px) 0; display: flex; flex-direction: column; }
+.at-top { flex: none; display: flex; flex-direction: column; gap: 12px; }
+.at-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 20px 0 48px; }
+.at-page-content { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.at-header { align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+.at-header-main { display: flex; align-items: flex-start; gap: 12px; min-width: 0; flex: 1 1 320px; }
+.at-header-copy { min-width: 0; }
+.at-subtitle { max-width: 60ch; }
+.at-project { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; }
+.at-project label { flex: none; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-project .at-select { width: min(340px, 46vw); min-width: 0; }
+.at-tabs { flex: none; display: flex; align-items: flex-end; gap: 20px; overflow-x: auto; border-bottom: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); padding: 0; scrollbar-width: thin; }
+.at-tab { flex: none; height: 34px; padding: 0 2px; border: 0; border-radius: 0; background: none; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
+.at-tab:hover { color: var(--dsw-alias-label-primary); }
+.at-tab[aria-selected='true'] { color: var(--dsw-alias-label-primary); font-weight: 500; box-shadow: inset 0 -1.5px 0 var(--dsw-alias-label-primary); }
+.at-tab:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; border-radius: 4px; }
+.at-alerts { position: static; background: transparent; padding: 0; }
+.at-page-head { display: flex; flex-direction: column; gap: 4px; }
+.at-page-head h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.at-page-head p { margin: 0; max-width: 72ch; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.at-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.at-section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
+.at-section-head h2 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.at-section p { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.at-section-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.at-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.at-segments { align-self: flex-start; display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; padding: 3px; border-radius: 9px; background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.at-segment { height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.at-segment:hover { color: var(--dsw-alias-label-primary); }
+.at-segment[aria-pressed='true'] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1); }
+.at-segment:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.at-kv { display: grid; grid-template-columns: minmax(88px, 120px) minmax(0, 1fr); gap: 4px 12px; align-items: baseline; min-width: 0; }
+.at-kv-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-issue { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 10px; }
+.at-issue p { flex: 1 1 200px; margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.at-suite { padding: 16px; border-radius: 14px; }
+.at-suite-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.at-suite-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.at-suite-info h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.at-suite-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-tag { display: inline-flex; align-items: center; align-self: flex-start; flex: none; padding: 0 7px; border-radius: 999px; background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; line-height: 18px; white-space: nowrap; }
+.at-future-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.at-future-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 0.5px dashed var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 10px; opacity: 0.72; }
+.at-future-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.at-future-info strong { font-size: 13px; line-height: 20px; font-weight: 500; }
+.at-future-info p { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-suite-line { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.at-suite-line .at-suite-info strong { font-size: 13px; line-height: 20px; font-weight: 500; }
+.at-suite-line .at-status { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.at-scope { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-savebar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 0; border-top: 0.5px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); }
+.at-savebar .at-status { margin-right: auto; }
+.at-settings { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 24px; align-items: start; min-width: 0; }
+.at-settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; }
+.at-settings-link { padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.at-settings-link:hover { color: var(--dsw-alias-label-primary); }
+.at-settings-link[aria-current='page'] { background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); font-weight: 500; }
+.at-settings-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.at-settings-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.at-settings-body h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.at-run-toggle { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.at-run-toggle:hover .at-run-title { text-decoration: underline; text-underline-offset: 2px; }
+.at-run-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 6px; }
+.at-run-detail { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-bottom: 2px; }
+[data-platform='darwin'] .at-shell { padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px)); }
+@media (max-width: 640px) {
+  .at-shell { padding: 20px 14px 0; }
+  .at-scroll { padding: 16px 0 32px; }
+  .at-header-main { flex-basis: 100%; }
+  .at-project { width: 100%; }
+  .at-project .at-select { flex: 1 1 auto; width: auto; }
+  .at-page-head h2 { font-size: 17px; line-height: 24px; }
+  .at-tab { font-size: 13px; }
+  .at-kv { grid-template-columns: 1fr; gap: 2px; }
+  .at-settings { grid-template-columns: 1fr; gap: 12px; }
+  .at-settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }
 }
 `
 
@@ -610,12 +826,120 @@ window.__ModuleLoader__.load({
       return String(Math.round(number * 100) / 100)
     }
 
+    function initialRoute() {
+      try {
+        const stored = JSON.parse(sessionStorage.getItem(ROUTE_KEY) ?? 'null')
+        return {
+          page: PAGES.includes(stored?.page) ? stored.page : DEFAULT_ROUTE.page,
+          group: SETTINGS_GROUPS.includes(stored?.group) ? stored.group : DEFAULT_ROUTE.group,
+        }
+      } catch {
+        return { ...DEFAULT_ROUTE }
+      }
+    }
+
+    function rememberRoute(route) {
+      try { sessionStorage.setItem(ROUTE_KEY, JSON.stringify(route)) } catch {}
+    }
+
+    function matchesHistoryFilter(run, filter) {
+      if (filter === 'passed') return run.status === 'passed'
+      if (filter === 'failed') return run.status === 'failed' || run.status === 'error'
+      if (filter === 'active') return run.status === 'running' || run.status === 'queued'
+      return true
+    }
+
+    function prWatchStatusText(project, watcher, ghMissing, t) {
+      if (!project || project.local) return ''
+      if (ghMissing) return t('watcher.ghMissing')
+      if (!project.prWatch?.enabled) return t('watcher.disabled')
+      if (watcher?.lastError) return t('watcher.error', { message: watcher.lastError })
+      if (watcher?.running) return t('watcher.checking')
+      return [
+        watcher?.lastCheckAt
+          ? t('watcher.last', { time: formatTime(watcher.lastCheckAt) ?? watcher.lastCheckAt })
+          : t('watcher.never'),
+        watcher?.lastOpenCount ? t('watcher.open', { count: watcher.lastOpenCount }) : null,
+      ].filter(Boolean).join(' · ')
+    }
+
+    function prWatchSummary(project, watcher, ghMissing, t) {
+      if (!project) return ''
+      if (project.local) return t('prWatch.local')
+      if (!project.prWatch?.enabled) return t('timing.disabled')
+      return prWatchStatusText(project, watcher, ghMissing, t)
+    }
+
+    function codeWatchStatusText(project, t) {
+      if (!project?.codeWatch?.enabled) return t('timing.disabled')
+      if (project.codeWatchState?.lastError) return t('codeWatch.error', { message: project.codeWatchState.lastError })
+      if (!project.codeWatchState?.initialized || !project.codeWatchState?.lastCheckAt) return t('codeWatch.initializing')
+      return [
+        t('codeWatch.lastCheck', { time: formatTime(project.codeWatchState.lastCheckAt) ?? project.codeWatchState.lastCheckAt }),
+        project.codeWatchState.lastChangeAt
+          ? t('codeWatch.lastChange', { time: formatTime(project.codeWatchState.lastChangeAt) ?? project.codeWatchState.lastChangeAt })
+          : null,
+      ].filter(Boolean).join(' · ')
+    }
+
+    function PageHeader({ title, description }) {
+      return h('header', { className: 'at-page-head' },
+        h('h2', null, title),
+        description ? h('p', null, description) : null)
+    }
+
+    function Section({ title, action, children }) {
+      const body = children === undefined ? [] : Array.isArray(children) ? children : [children]
+      return h('section', { className: 'at-section' },
+        h('div', { className: 'at-section-head' },
+          h('h2', null, title),
+          action ? h('div', { className: 'at-section-actions' }, action) : null),
+        ...body)
+    }
+
+    function SwitchRow({ id, label, description, extra, checked, disabled, onChange }) {
+      return h('div', { className: 'at-switch-row' },
+        h('div', { className: 'at-switch-text' },
+          h('strong', { id }, label),
+          h('span', null, description),
+          extra ?? null),
+        h('button', {
+          type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': checked,
+          'aria-labelledby': id, disabled,
+          onClick: () => onChange(!checked),
+        }, h('span', { className: 'at-switch-thumb' })))
+    }
+
+    function PageTabs({ page, onChange, t }) {
+      const listRef = useRef(null)
+      const onKeyDown = event => {
+        const index = PAGES.indexOf(page)
+        const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: PAGES.length - 1 }[event.key]
+        if (next === undefined) return
+        event.preventDefault()
+        const target = PAGES[(next + PAGES.length) % PAGES.length]
+        if (target !== page) onChange(target)
+        requestAnimationFrame(() => {
+          const node = listRef.current?.querySelector('[role="tab"][aria-selected="true"]')
+          if (node?.focus) node.focus()
+        })
+      }
+      return h('div', {
+        ref: listRef, role: 'tablist', 'aria-label': t('tabsLabel'), className: 'at-tabs', onKeyDown,
+      }, PAGES.map(value => h('button', {
+        key: value, id: `at-tab-${value}`, type: 'button', role: 'tab', className: 'at-tab',
+        'aria-controls': 'at-panel', 'aria-selected': value === page, tabIndex: value === page ? 0 : -1,
+        onClick: () => onChange(value),
+      }, t(`tab.${value}`))))
+    }
+
     function Spin() {
       return h('span', { className: 'at-spinner', 'aria-hidden': 'true' })
     }
 
     function Mounted({ ctx, t }) {
       const state = usePoll(() => api('state', 'GET'), 2500)
+      const [route, setRoute] = useState(initialRoute)
       const [form, setForm] = useState(emptyForm())
       const initializedRef = useRef(false)
       const revisionRef = useRef(0)
@@ -627,8 +951,18 @@ window.__ModuleLoader__.load({
       const [focus, setFocus] = useState('')
       const [opening, setOpening] = useState('')
       const [viewer, setViewer] = useState(null)
+      const [historyFilter, setHistoryFilter] = useState('all')
+      const [expandedRunId, setExpandedRunId] = useState('')
+      const [assetCategory, setAssetCategory] = useState('tests')
       const viewerRef = useRef(null)
       const viewerTitleRef = useRef(null)
+      const scrollRef = useRef(null)
+
+      useEffect(() => { rememberRoute(route) }, [route])
+
+      useEffect(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = 0
+      }, [route.page, route.group])
 
       useEffect(() => {
         if (!state.data) return
@@ -648,6 +982,7 @@ window.__ModuleLoader__.load({
           selectedIdRef.current = serverSelected
           setForm(formFromState(state.data))
           setViewer(null)
+          setExpandedRunId('')
           if (changedExternally) {
             const nextProject = state.data.projects?.find(project => project.id === serverSelected)
             if (nextProject) setNotice(t('projects.autoSelected', { name: nextProject.name }))
@@ -724,6 +1059,7 @@ window.__ModuleLoader__.load({
           setForm(formFromProject(next.project))
           setDirty(false)
           setViewer(null)
+          setExpandedRunId('')
           state.refresh()
         } catch (error) {
           setActionError(messageOf(error, t))
@@ -805,6 +1141,7 @@ window.__ModuleLoader__.load({
         if (!runId || !filePath) return
         const name = title || baseName(filePath)
         setViewer({ runId, path: filePath, title: name, loading: true, error: '', content: '', truncated: false })
+        if (route.page !== 'assets') setRoute(previous => ({ ...previous, page: 'assets' }))
         try {
           const value = await api(`runs/${encodeURIComponent(runId)}/asset?path=${encodeURIComponent(filePath)}`, 'GET')
           setViewer(previous => (previous && previous.runId === runId && previous.path === filePath
@@ -815,6 +1152,30 @@ window.__ModuleLoader__.load({
             ? { runId, path: filePath, title: name, loading: false, error: messageOf(error, t), content: '', truncated: false }
             : previous))
         }
+      }
+
+      const selectPage = page => {
+        if (page === route.page) {
+          if (page === 'assets') setViewer(null)
+          if (page === 'history') setExpandedRunId('')
+          return
+        }
+        if (page === 'history') setExpandedRunId('')
+        setRoute(previous => ({ ...previous, page }))
+      }
+
+      const openSettings = group => {
+        setRoute(previous => ({ ...previous, page: 'settings', group: group ?? previous.group }))
+      }
+
+      const openRunInHistory = runId => {
+        setExpandedRunId(runId ?? '')
+        setRoute(previous => ({ ...previous, page: 'history' }))
+      }
+
+      const openHistory = () => {
+        setExpandedRunId('')
+        setRoute(previous => ({ ...previous, page: 'history' }))
       }
 
       useEffect(() => {
@@ -943,28 +1304,27 @@ window.__ModuleLoader__.load({
         : lastFinished ? t('live.finished', { title: lastFinished.title, status: t(`status.${lastFinished.status}`) }) : ''
 
       const header = h('header', { className: 'at-header' },
-        h('span', { className: 'at-mark' }, h(Glyph, { size: 22 })),
-        h('div', null,
-          h('h1', null, t('title')),
-          h('p', { className: 'at-subtitle' }, t('subtitle'))))
-
-      const projectCard = h('section', { className: 'at-card', 'aria-labelledby': 'at-projects-title' },
-        h('h2', { id: 'at-projects-title' }, t('projects.title')),
-        h('p', null, t('projects.description')),
-        h('div', { className: 'at-field' },
+        h('div', { className: 'at-header-main' },
+          h('span', { className: 'at-mark' }, h(Glyph, { size: 22 })),
+          h('div', { className: 'at-header-copy' },
+            h('h1', null, t('title')),
+            h('p', { className: 'at-subtitle' }, t('subtitle')))),
+        h('div', { className: 'at-project' },
           h('label', { htmlFor: 'at-project-select' }, t('projects.label')),
           h('select', {
             id: 'at-project-select', className: 'at-input at-select',
             value: form.isNew ? '__new__' : (form.id ?? data?.selectedProjectId ?? '__new__'),
-            disabled: !!busy || dirty,
+            disabled: !data || !!busy || dirty,
             onChange: event => {
               const value = event.target.value
               if (value === '__new__') {
                 setForm(emptyForm())
                 setDirty(true)
                 setViewer(null)
+                setExpandedRunId('')
                 setActionError('')
                 setNotice('')
+                setRoute(previous => ({ ...previous, page: 'settings', group: 'project' }))
                 return
               }
               if (value !== form.id) void selectProject(value)
@@ -972,58 +1332,189 @@ window.__ModuleLoader__.load({
           },
           ...(data?.projects ?? []).map(item => h('option', { key: item.id, value: item.id },
             projectOptionLabel(item, t))),
-          h('option', { key: '__new__', value: '__new__' }, t('projects.new')))),
-        externalSelectedProject ? h('div', { className: 'at-banner', role: 'status' },
-          h('span', null, t('projects.externalSelected', { name: externalSelectedProject.name })),
-          h('button', {
-            type: 'button', className: 'at-button at-outline', disabled: !!busy,
-            onClick: discardChanges,
-          }, t('projects.discardSwitch'))) : null,
-        data?.projects?.length ? null : h('p', { className: 'at-status' }, t('projects.empty')))
+          h('option', { key: '__new__', value: '__new__' }, t('projects.new')))))
 
-      const settings = h('section', { className: 'at-card', 'aria-labelledby': 'at-settings-title' },
-        h('h2', { id: 'at-settings-title' }, t('settings.title')),
-        h('p', null, form.isNew ? t('settings.newDescription') : t('settings.description')),
-        h('form', {
-          className: 'at-form',
-          onSubmit: event => { event.preventDefault(); void save() },
-        },
-        h('div', { className: 'at-field' },
-          h('label', { htmlFor: 'at-directory' }, t('directory.label')),
-          h('div', { className: 'at-dir' },
-            h('input', {
-              id: 'at-directory', className: 'at-input', type: 'text', autoComplete: 'off', spellCheck: false,
-              placeholder: t('directory.placeholder'), value: form.directory, disabled: !!busy,
-              onChange: event => update({ directory: event.target.value }),
-            }),
-            h('button', { type: 'button', className: 'at-button at-outline', disabled: !!busy, onClick: () => { void pickDirectory() } },
-              t('directory.choose'))),
-          h('small', null, t('directory.hint'))),
-        h('div', { className: 'at-field' },
-          h('label', { htmlFor: 'at-repo' }, t('repo.label')),
-          h('input', {
-            id: 'at-repo', className: 'at-input', type: 'text', autoComplete: 'off', spellCheck: false,
-            placeholder: t('repo.placeholder'), value: form.repo, disabled: !!busy,
-            onChange: event => update({ repo: event.target.value }),
-          }),
-          h('small', null, t('repo.hint'))),
-        h('div', { className: 'at-field' },
-          h('label', { htmlFor: 'at-test-command' }, t('testCommand.label')),
-          h('input', {
-            id: 'at-test-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
-            placeholder: t('testCommand.placeholder'), value: form.testCommand, disabled: !!busy,
-            onChange: event => update({ testCommand: event.target.value }),
-          }),
-          h('small', null, t('testCommand.hint'))),
-        h('div', { className: 'at-switch-row' },
-          h('div', { className: 'at-switch-text' },
-            h('strong', { id: 'at-coverage-label' }, t('coverage.enabledLabel')),
-            h('span', null, t('coverage.enabledDescription'))),
+      const externalBanner = externalSelectedProject ? h('div', { className: 'at-banner', role: 'status' },
+        h('span', null, t('projects.externalSelected', { name: externalSelectedProject.name })),
+        h('button', {
+          type: 'button', className: 'at-button at-outline', disabled: !!busy,
+          onClick: discardChanges,
+        }, t('projects.discardSwitch'))) : null
+
+      const saveBar = h('div', { className: 'at-savebar' },
+        dirty ? h('span', { className: 'at-status', role: 'status' }, t('save.dirty')) : h('span', { className: 'at-status' }),
+        dirty ? h('button', {
+          type: 'button', className: 'at-button at-outline', disabled: !!busy,
+          onClick: discardChanges,
+        }, t('projects.discard')) : null,
+        h('button', { type: 'submit', className: 'at-button at-primary', disabled: !dirty || !!busy },
+          busy === 'save' ? h(Spin) : null,
+          busy === 'save' ? (form.prWatch && repoPresent ? t('save.checkingPrs') : t('saving')) : t('save')))
+
+      const focusField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-focus' }, t('run.focusLabel')),
+        h('textarea', {
+          id: 'at-focus', className: 'at-textarea', placeholder: t('run.focusPlaceholder'), value: focus,
+          disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
+        }))
+
+      const latestRun = active ?? lastFinished ?? null
+
+      const trigger = run => {
+        if (run.pr) {
+          return run.pr.url
+            ? h('a', { className: 'at-link', href: run.pr.url, target: '_blank', rel: 'noreferrer' }, t('trigger.pr', { number: run.pr.number }))
+            : t('trigger.pr', { number: run.pr.number })
+        }
+        if (run.trigger === 'chat') return run.inline ? t('trigger.chatInline') : t('trigger.chat')
+        if (run.trigger === 'change') return t('trigger.change')
+        return t('trigger.sidebar')
+      }
+
+      const runHead = run => h('span', { className: 'at-run-head' },
+        h('span', { className: 'at-dot', 'data-status': run.status, 'aria-hidden': 'true' }),
+        h('span', { className: 'at-run-title' }, run.title),
+        h('span', { className: 'at-run-status', 'data-status': run.status }, t(`status.${run.status}`)))
+
+      const runMeta = run => {
+        const time = formatTime(run.finishedAt || run.startedAt || run.createdAt)
+        return h('span', { className: 'at-run-meta' },
+          h('span', null, t(`mode.${run.mode}`)),
+          h('span', null, trigger(run)),
+          time ? h('span', null, time) : null,
+          run.tests ? h('span', null, t('tests', run.tests)) : null,
+          run.coverage ? h('span', null, t('coverage.badge', { percent: formatPercent(run.coverage.percent) })) : null,
+          run.trigger === 'pr' && run.pr ? h('span', { className: 'at-mono' }, run.pr.headSha.slice(0, 10)) : null)
+      }
+
+      const sessionButton = run => run.sessionId ? h('button', {
+        type: 'button', className: 'at-button at-outline', disabled: !!opening,
+        'aria-label': t('history.openFor', { title: run.title }),
+        onClick: () => { void openSession(run.sessionId) },
+      }, opening === run.sessionId ? h(Spin) : null,
+      opening === run.sessionId ? t('history.opening') : t('history.open')) : null
+
+      const historyItem = run => {
+        const expanded = expandedRunId === run.id
+        const session = sessionButton(run)
+        return h('li', { className: 'at-run', key: run.id },
           h('button', {
-            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.coverageEnabled,
-            'aria-labelledby': 'at-coverage-label', disabled: !!busy,
-            onClick: () => update({ coverageEnabled: !form.coverageEnabled }),
-          }, h('span', { className: 'at-switch-thumb' }))),
+            type: 'button', className: 'at-run-toggle', 'aria-expanded': expanded,
+            onClick: () => setExpandedRunId(current => current === run.id ? '' : run.id),
+          }, runHead(run), runMeta(run)),
+          expanded ? h('div', { className: 'at-run-detail' },
+            run.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: run.focus })) : null,
+            summaryFor(run) ? h('p', { className: 'at-run-summary' }, summaryFor(run)) : null,
+            run.command ? h('div', { className: 'at-run-meta' },
+              h('span', null, t('run.command')),
+              h('code', { className: 'at-mono at-code' }, run.command)) : null,
+            run.unitDoc ? h('div', { className: 'at-run-meta' },
+              h('span', null, t('run.unitDoc')),
+              h('code', { className: 'at-mono at-code' }, run.unitDoc)) : null,
+            detailsFor(run),
+            session ? h('div', { className: 'at-actions' }, session) : null) : null)
+      }
+
+      const testAssets = collectAssets(runs, run => run.testFiles ?? [], (_run, path) => baseName(path))
+      const docAssets = collectAssets(
+        runs,
+        run => (run.unitDocPath ? [run.unitDocPath] : []),
+        (run, path) => run.unitDoc || baseName(path),
+      )
+      const reportAssets = collectAssets(
+        runs,
+        run => (run.reportPath ? [run.reportPath] : []),
+        (run, path) => run.title || baseName(path),
+      )
+      const coverageAssets = collectAssets(
+        runs,
+        run => (run.coveragePath ? [run.coveragePath] : []),
+        (run, path) => `${run.title || baseName(path)} · ${t('coverage.details')}`,
+      )
+      const assetGroups = [
+        { key: 'tests', title: t('assets.testFiles'), items: testAssets },
+        { key: 'docs', title: t('assets.testDocs'), items: docAssets },
+        { key: 'reports', title: t('assets.reports'), items: reportAssets },
+        { key: 'coverage', title: t('assets.coverage'), items: coverageAssets },
+      ]
+      const totalAssetCount = assetGroups.reduce((total, group) => total + group.items.length, 0)
+      const selectedAssetGroup = assetGroups.find(group => group.key === assetCategory) ?? assetGroups[0]
+
+      const assetItem = asset => h('li', { className: 'at-asset-item', key: asset.path },
+        h('div', { className: 'at-asset-info' },
+          h('span', { className: 'at-asset-name' }, asset.label),
+          h('code', { className: 'at-mono at-asset-path' }, asset.path)),
+        h('button', {
+          type: 'button', className: 'at-button at-outline',
+          'aria-label': t('assets.viewFor', { name: asset.label }),
+          onClick: () => { void openAsset(asset.runId, asset.path, asset.label) },
+        }, t('assets.view')))
+
+      const assetViewer = viewer ? h('section', {
+        className: 'at-card at-asset-viewer', ref: viewerRef, 'aria-labelledby': 'at-asset-viewer-title',
+      },
+      h('div', { className: 'at-asset-head' },
+        h('div', { className: 'at-asset-info' },
+          h('h2', { id: 'at-asset-viewer-title', ref: viewerTitleRef, tabIndex: -1 }, t('assets.viewerTitle')),
+          h('p', { className: 'at-run-meta' },
+            h('span', null, t('assets.file')),
+            h('code', { className: 'at-mono at-code' }, viewer.title))),
+        h('button', {
+          type: 'button', className: 'at-button at-outline',
+          onClick: () => setViewer(null),
+        }, t('assets.back'))),
+      h('p', { className: 'at-footnote at-mono' }, viewer.path),
+      viewer.loading ? h('p', { className: 'at-empty', role: 'status' }, h(Spin), t('assets.loading'))
+        : viewer.error ? h('p', { className: 'at-alert', role: 'alert' }, viewer.error)
+        : h('pre', { className: 'at-pre' }, viewer.content),
+      viewer.truncated ? h('p', { className: 'at-footnote' }, t('assets.truncated')) : null) : null
+
+      const directoryField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-directory' }, t('directory.label')),
+        h('div', { className: 'at-dir' },
+          h('input', {
+            id: 'at-directory', className: 'at-input', type: 'text', autoComplete: 'off', spellCheck: false,
+            placeholder: t('directory.placeholder'), value: form.directory, disabled: !!busy,
+            onChange: event => update({ directory: event.target.value }),
+          }),
+          h('button', { type: 'button', className: 'at-button at-outline', disabled: !!busy, onClick: () => { void pickDirectory() } },
+            t('directory.choose'))),
+        h('small', null, t('directory.hint')))
+
+      const repoField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-repo' }, t('repo.label')),
+        h('input', {
+          id: 'at-repo', className: 'at-input', type: 'text', autoComplete: 'off', spellCheck: false,
+          placeholder: t('repo.placeholder'), value: form.repo, disabled: !!busy,
+          onChange: event => update({ repo: event.target.value }),
+        }),
+        h('small', null, t('repo.hint')))
+
+      const testCommandField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-test-command' }, t('testCommand.label')),
+        h('input', {
+          id: 'at-test-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+          placeholder: t('testCommand.placeholder'), value: form.testCommand, disabled: !!busy,
+          onChange: event => update({ testCommand: event.target.value }),
+        }),
+        h('small', null, t('testCommand.hint')))
+
+      const projectGroup = h('div', { className: 'at-settings-body' },
+        h('h2', null, t('settings.group.project')),
+        directoryField,
+        repoField,
+        testCommandField,
+        h('p', { className: 'at-footnote' }, t('stateDir'), ' ',
+          h('code', { className: 'at-mono at-code' }, data?.stateDir ?? '—')))
+
+      const coverageGroup = h('div', { className: 'at-settings-body' },
+        h('h2', null, t('settings.group.coverage')),
+        h(SwitchRow, {
+          id: 'at-coverage-label', label: t('coverage.enabledLabel'),
+          description: t('coverage.enabledDescription'),
+          checked: form.coverageEnabled, disabled: !!busy,
+          onChange: value => update({ coverageEnabled: value }),
+        }),
         form.coverageEnabled ? h('div', { className: 'at-field' },
           h('label', { htmlFor: 'at-coverage-command' }, t('coverage.commandLabel')),
           h('input', {
@@ -1048,88 +1539,61 @@ window.__ModuleLoader__.load({
             onChange: event => update({ coverageThreshold: event.target.value }),
           }),
           h('small', null, t('coverage.thresholdHint'))) : null,
-        form.coverageEnabled ? h('div', { className: 'at-switch-row' },
-          h('div', { className: 'at-switch-text' },
-            h('strong', { id: 'at-coverage-per-file-label' }, t('coverage.perFileLabel')),
-            h('span', null, t('coverage.perFileDescription'))),
-          h('button', {
-            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.coveragePerFile,
-            'aria-labelledby': 'at-coverage-per-file-label', disabled: !!busy,
-            onClick: () => update({ coveragePerFile: !form.coveragePerFile }),
-          }, h('span', { className: 'at-switch-thumb' }))) : null,
-        h('div', { className: 'at-switch-row' },
-          h('div', { className: 'at-switch-text' },
-            h('strong', { id: 'at-pr-watch-label' }, t('prWatch.label')),
-            h('span', null, t('prWatch.description')),
-            !repoPresent ? h('small', null, t('prWatch.local')) : null),
-          h('button', {
-            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.prWatch && repoPresent,
-            'aria-labelledby': 'at-pr-watch-label', disabled: !!busy || !repoPresent,
-            onClick: () => update({ prWatch: !form.prWatch }),
-          }, h('span', { className: 'at-switch-thumb' }))),
-        h('div', { className: 'at-switch-row' },
-          h('div', { className: 'at-switch-text' },
-            h('strong', { id: 'at-code-watch-label' }, t('codeWatch.label')),
-            h('span', null, t('codeWatch.description'))),
-          h('button', {
-            type: 'button', className: 'at-switch', role: 'switch', 'aria-checked': form.codeWatch,
-            'aria-labelledby': 'at-code-watch-label', disabled: !!busy,
-            onClick: () => update({ codeWatch: !form.codeWatch }),
-          }, h('span', { className: 'at-switch-thumb' }))),
-        form.codeWatch ? h('div', { className: 'at-field' },
-          h('label', { htmlFor: 'at-code-interval' }, t('codeWatch.intervalLabel')),
-          h('input', {
-            id: 'at-code-interval', className: 'at-input', type: 'number', min: 1, max: 1440, step: 1,
-            value: form.codeIntervalMinutes, disabled: !!busy,
-            onChange: event => update({ codeIntervalMinutes: event.target.value }),
-          }),
-          h('small', null, t('codeWatch.intervalHint'))) : null,
-        h('div', { className: 'at-actions' },
-          h('button', { type: 'submit', className: 'at-button at-primary', disabled: !dirty || !!busy },
-          busy === 'save' ? h(Spin) : null,
-          busy === 'save' ? (form.prWatch && repoPresent ? t('save.checkingPrs') : t('saving')) : t('save')),
-          dirty ? h('button', {
-            type: 'button', className: 'at-button at-outline', disabled: !!busy,
-            onClick: discardChanges,
-          }, t('projects.discard')) : null,
-          dirty ? h('span', { className: 'at-status', role: 'status' }, t('save.dirty')) : null),
-        ),
-        project && !project.local ? h('div', { className: 'at-actions', style: { paddingTop: 2 } },
-          h('button', {
-            type: 'button', className: 'at-button at-outline', disabled: checkDisabled || !data,
-            onClick: () => { void checkPrs() },
-          }, busy === 'pr' ? h(Spin) : null, busy === 'pr' ? t('watcher.checkingButton') : t('watcher.check')),
-          dirty ? h('span', { className: 'at-status' }, t('watcher.dirty')) : null) : null,
-        project && !project.local ? h('div', { className: 'at-status', role: 'status', 'aria-live': 'polite', 'data-tone': ghMissing || watcher.lastError ? 'error' : 'normal' },
-          ghMissing ? t('watcher.ghMissing')
-            : !project.prWatch.enabled ? t('watcher.disabled')
-            : watcher.lastError ? t('watcher.error', { message: watcher.lastError })
-            : watcher.running ? t('watcher.checking')
-            : [watcher.lastCheckAt ? t('watcher.last', { time: formatTime(watcher.lastCheckAt) ?? watcher.lastCheckAt }) : t('watcher.never'),
-              watcher.lastOpenCount ? t('watcher.open', { count: watcher.lastOpenCount }) : null].filter(Boolean).join(' · ')) : null,
-        project && !project.local ? h('p', { className: 'at-footnote' }, t('prWatch.note')) : null,
-        project && project.codeWatch?.enabled ? h('div', {
-          className: 'at-status', role: 'status', 'aria-live': 'polite',
-          'data-tone': project.codeWatchState?.lastError ? 'error' : 'normal',
-        },
-        project.codeWatchState?.lastError ? t('codeWatch.error', { message: project.codeWatchState.lastError })
-          : !project.codeWatchState?.initialized || !project.codeWatchState?.lastCheckAt ? t('codeWatch.initializing')
-          : [t('codeWatch.lastCheck', { time: formatTime(project.codeWatchState.lastCheckAt) ?? project.codeWatchState.lastCheckAt }),
-            project.codeWatchState.lastChangeAt
-              ? t('codeWatch.lastChange', { time: formatTime(project.codeWatchState.lastChangeAt) ?? project.codeWatchState.lastChangeAt })
-              : null].filter(Boolean).join(' · ')) : null,
-        h('p', { className: 'at-footnote' }, t('stateDir'), ' ', h('code', { className: 'at-mono at-code' }, data?.stateDir ?? '—')))
+        form.coverageEnabled ? h(SwitchRow, {
+          id: 'at-coverage-per-file-label', label: t('coverage.perFileLabel'),
+          description: t('coverage.perFileDescription'),
+          checked: form.coveragePerFile, disabled: !!busy,
+          onChange: value => update({ coveragePerFile: value }),
+        }) : null)
 
-      const focusField = h('div', { className: 'at-field' },
-        h('label', { htmlFor: 'at-focus' }, t('run.focusLabel')),
-        h('textarea', {
-          id: 'at-focus', className: 'at-textarea', placeholder: t('run.focusPlaceholder'), value: focus,
-          disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
-        }))
+      const settingsPage = h('form', {
+        className: 'at-page-content',
+        onSubmit: event => { event.preventDefault(); void save() },
+      },
+      h(PageHeader, {
+        title: t('settings.title'),
+        description: form.isNew ? t('settings.newDescription') : t('settings.description'),
+      }),
+      h('div', { className: 'at-settings' },
+        h('nav', { className: 'at-settings-nav', 'aria-label': t('settings.groupLabel') },
+          SETTINGS_GROUPS.map(group => h('button', {
+            key: group, type: 'button', className: 'at-settings-link',
+            'aria-current': route.group === group ? 'page' : undefined,
+            onClick: () => setRoute(previous => ({ ...previous, group })),
+          }, t(`settings.group.${group}`)))),
+        route.group === 'coverage' ? coverageGroup : projectGroup),
+      saveBar)
 
-      const runCard = h('section', { className: 'at-card', 'aria-labelledby': 'at-run-title' },
-        h('h2', { id: 'at-run-title' }, t('run.title')),
-        h('p', null, t('run.description')),
+      const futureSuites = [
+        { key: 'integration', titleKey: 'suites.integration', descKey: 'suites.integrationDescription' },
+        { key: 'e2eApi', titleKey: 'suites.e2eApi', descKey: 'suites.e2eApiDescription' },
+        { key: 'e2eBrowser', titleKey: 'suites.e2eBrowser', descKey: 'suites.e2eBrowserDescription' },
+        { key: 'benchmark', titleKey: 'suites.benchmark', descKey: 'suites.benchmarkDescription' },
+      ]
+
+      const futureTriggers = [
+        { key: 'schedule', titleKey: 'timing.schedule', descKey: 'timing.scheduleDescription' },
+        { key: 'regression', titleKey: 'timing.regression', descKey: 'timing.regressionDescription' },
+      ]
+
+      const futureList = items => h('ul', { className: 'at-future-list' },
+        items.map(item => h('li', { className: 'at-future-item', key: item.key },
+          h('div', { className: 'at-future-info' },
+            h('strong', null, t(item.titleKey)),
+            h('p', null, t(item.descKey))),
+          h('span', { className: 'at-tag' }, t('suites.notImplemented')))))
+
+      const unitSuite = h('section', { className: 'at-card at-suite' },
+        h('div', { className: 'at-suite-head' },
+          h('div', { className: 'at-suite-info' },
+            h('h2', null, t('suites.unit')),
+            h('p', null, t('suites.unitDescription'))),
+          h('span', { className: 'at-tag' }, t('suites.available'))),
+        h('div', { className: 'at-suite-meta' },
+          h('span', null, h('span', { className: 'at-details-label' }, t('run.command')), ' ',
+            h('code', { className: 'at-mono at-code' }, form.testCommand.trim() || t('suites.commandAuto'))),
+          form.coverageEnabled ? h('span', null, t('coverage.enabledLabel')) : null),
+        h('p', { className: 'at-footnote' }, t('suites.configureHint')),
         focusField,
         h('div', { className: 'at-actions' },
           h('button', {
@@ -1142,138 +1606,211 @@ window.__ModuleLoader__.load({
           }, busy === 'verify' ? h(Spin) : null, busy === 'verify' ? t('run.verifying') : t('run.verify'))),
         h('p', { className: 'at-footnote' }, t('run.chatHint')),
         !project ? h('p', { className: 'at-status' }, t('run.noProject'))
-          : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null,
-        active ? h('div', { className: 'at-active' },
-          h('div', { className: 'at-active-head' },
-            h('span', { className: 'at-dot', 'data-status': active.status, 'aria-hidden': 'true' }),
-            h('strong', null, t('run.active')),
-            h('span', { className: 'at-active-title' }, active.title),
-            h('span', { className: 'at-run-status', 'data-status': active.status }, t(`status.${active.status}`))),
-          active.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: active.focus })) : null,
-          h('div', {
-            className: 'at-progress', role: 'progressbar', 'aria-label': t('run.progress'), 'aria-valuetext': t(`status.${active.status}`),
-          }, h('div', { className: 'at-progress-bar' })),
-          queuedCount > 0 ? h('p', { className: 'at-status' }, t('run.queuedCount', { count: queuedCount })) : null,
-          summaryFor(active) ? h('p', { className: 'at-run-summary' }, summaryFor(active)) : null,
-          detailsFor(active),
-          active.sessionId ? h('div', { className: 'at-actions' },
-            h('button', {
-              type: 'button', className: 'at-button at-outline', disabled: !!opening,
-              'aria-label': t('history.openFor', { title: active.title }),
-              onClick: () => { void openSession(active.sessionId) },
-            }, opening === active.sessionId ? h(Spin) : null,
-            opening === active.sessionId ? t('history.opening') : t('history.open'))) : null) : null)
+          : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null)
 
-      const trigger = run => {
-        if (run.pr) {
-          return run.pr.url
-            ? h('a', { className: 'at-link', href: run.pr.url, target: '_blank', rel: 'noreferrer' }, t('trigger.pr', { number: run.pr.number }))
-            : t('trigger.pr', { number: run.pr.number })
-        }
-        if (run.trigger === 'chat') return run.inline ? t('trigger.chatInline') : t('trigger.chat')
-        if (run.trigger === 'change') return t('trigger.change')
-        return t('trigger.sidebar')
-      }
+      const activeCard = active ? h('div', { className: 'at-active' },
+        h('div', { className: 'at-active-head' },
+          h('span', { className: 'at-dot', 'data-status': active.status, 'aria-hidden': 'true' }),
+          h('span', { className: 'at-active-title' }, active.title),
+          h('span', { className: 'at-run-status', 'data-status': active.status }, t(`status.${active.status}`))),
+        active.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: active.focus })) : null,
+        h('div', {
+          className: 'at-progress', role: 'progressbar', 'aria-label': t('run.progress'), 'aria-valuetext': t(`status.${active.status}`),
+        }, h('div', { className: 'at-progress-bar' })),
+        queuedCount > 0 ? h('p', { className: 'at-status' }, t('run.queuedCount', { count: queuedCount })) : null,
+        summaryFor(active) ? h('p', { className: 'at-run-summary' }, summaryFor(active)) : null,
+        detailsFor(active),
+        sessionButton(active) ? h('div', { className: 'at-actions' }, sessionButton(active)) : null) : null
 
-      const historyItem = run => {
-        const time = formatTime(run.finishedAt || run.startedAt || run.createdAt)
-        return h('li', { className: 'at-run', key: run.id },
-          h('div', { className: 'at-run-head' },
-            h('span', { className: 'at-dot', 'data-status': run.status, 'aria-hidden': 'true' }),
-            h('span', { className: 'at-run-title' }, run.title),
-            h('span', { className: 'at-run-status', 'data-status': run.status }, t(`status.${run.status}`))),
-          h('div', { className: 'at-run-meta' },
-            h('span', null, t(`mode.${run.mode}`)),
-            h('span', null, trigger(run)),
-            time ? h('span', null, time) : null,
-            run.tests ? h('span', null, t('tests', run.tests)) : null,
-            run.coverage ? h('span', null, t('coverage.badge', { percent: formatPercent(run.coverage.percent) })) : null,
-            run.trigger === 'pr' && run.pr ? h('span', { className: 'at-mono' }, run.pr.headSha.slice(0, 10)) : null),
-          run.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: run.focus })) : null,
-          summaryFor(run) ? h('p', { className: 'at-run-summary' }, summaryFor(run)) : null,
-          run.command ? h('div', { className: 'at-run-meta' },
-            h('span', null, t('run.command')),
-            h('code', { className: 'at-mono at-code' }, run.command)) : null,
-          run.unitDoc ? h('div', { className: 'at-run-meta' },
-            h('span', null, t('run.unitDoc')),
-            h('code', { className: 'at-mono at-code' }, run.unitDoc)) : null,
-          detailsFor(run),
-          run.sessionId ? h('div', { className: 'at-actions' },
-            h('button', {
-              type: 'button', className: 'at-button at-outline', disabled: !!opening,
-              'aria-label': t('history.openFor', { title: run.title }),
-              onClick: () => { void openSession(run.sessionId) },
-            }, opening === run.sessionId ? h(Spin) : null,
-            opening === run.sessionId ? t('history.opening') : t('history.open'))) : null)
-      }
-
-      const testAssets = collectAssets(runs, run => run.testFiles ?? [], (_run, path) => baseName(path))
-      const docAssets = collectAssets(
-        runs,
-        run => (run.unitDocPath ? [run.unitDocPath] : []),
-        (run, path) => run.unitDoc || baseName(path),
-      )
-      const reportAssets = collectAssets(
-        runs,
-        run => (run.reportPath ? [run.reportPath] : []),
-        (run, path) => run.title || baseName(path),
-      )
-      const coverageAssets = collectAssets(
-        runs,
-        run => (run.coveragePath ? [run.coveragePath] : []),
-        (run, path) => `${run.title || baseName(path)} · ${t('coverage.details')}`,
-      )
-      const assetGroups = [
-        { key: 'tests', title: t('assets.testFiles'), items: testAssets },
-        { key: 'docs', title: t('assets.testDocs'), items: docAssets },
-        { key: 'reports', title: t('assets.reports'), items: reportAssets },
-        { key: 'coverage', title: t('assets.coverage'), items: coverageAssets },
-      ].filter(group => group.items.length)
-
-      const assetItem = asset => h('li', { className: 'at-asset-item', key: asset.path },
-        h('div', { className: 'at-asset-info' },
-          h('span', { className: 'at-asset-name' }, asset.label),
-          h('code', { className: 'at-mono at-asset-path' }, asset.path)),
-        h('button', {
+      const suiteSummary = project ? h(Section, {
+        title: t('suites.title'),
+        action: h('button', {
           type: 'button', className: 'at-button at-outline',
-          'aria-label': t('assets.viewFor', { name: asset.label }),
-          onClick: () => { void openAsset(asset.runId, asset.path, asset.label) },
-        }, t('assets.view')))
-
-      const assetsCard = project ? h('section', { className: 'at-card', 'aria-labelledby': 'at-assets-title' },
-        h('h2', { id: 'at-assets-title' }, t('assets.title')),
-        h('p', null, t('assets.description')),
-        assetGroups.length
-          ? h('div', { className: 'at-assets' },
-            ...assetGroups.map(group => h('div', { key: group.key, className: 'at-detail-block' },
-              h('h3', null, group.title),
-              h('ul', { className: 'at-asset-list' }, group.items.map(assetItem)))))
-          : h('p', { className: 'at-empty' }, t('assets.empty'))) : null
-
-      const assetViewer = viewer ? h('section', {
-        className: 'at-card at-asset-viewer', ref: viewerRef, 'aria-labelledby': 'at-asset-viewer-title',
+          onClick: () => selectPage('suites'),
+        }, t('overview.manageSuites')),
       },
-      h('div', { className: 'at-asset-head' },
-        h('div', { className: 'at-asset-info' },
-          h('h2', { id: 'at-asset-viewer-title', ref: viewerTitleRef, tabIndex: -1 }, t('assets.viewerTitle')),
-          h('p', { className: 'at-run-meta' },
-            h('span', null, t('assets.file')),
-            h('code', { className: 'at-mono at-code' }, viewer.title))),
-        h('button', {
-          type: 'button', className: 'at-button at-outline',
-          onClick: () => setViewer(null),
-        }, t('assets.close'))),
-      h('p', { className: 'at-footnote at-mono' }, viewer.path),
-      viewer.loading ? h('p', { className: 'at-empty', role: 'status' }, h(Spin), t('assets.loading'))
-        : viewer.error ? h('p', { className: 'at-alert', role: 'alert' }, viewer.error)
-        : h('pre', { className: 'at-pre' }, viewer.content),
-      viewer.truncated ? h('p', { className: 'at-footnote' }, t('assets.truncated')) : null) : null
+      h('div', { className: 'at-suite-line' },
+        h('div', { className: 'at-suite-info' },
+          h('strong', null, t('suites.unit')),
+          h('p', null, t('suites.unitDescription'))),
+        h('span', { className: 'at-status' },
+          latestRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestRun.status, 'aria-hidden': 'true' }),
+            t(`status.${latestRun.status}`)] : t('overview.noRun')))) : null
 
-      const history = project ? h('section', { className: 'at-card', 'aria-labelledby': 'at-history-title' },
-        h('h2', { id: 'at-history-title' }, t('history.title')),
-        h('p', null, t('history.description')),
-        runs.length === 0 ? h('p', { className: 'at-empty' }, t('history.empty'))
-          : h('ul', { className: 'at-runs' }, runs.map(historyItem))) : null
+      const timingSummary = project ? h(Section, {
+        title: t('overview.timing'),
+        action: h('button', {
+          type: 'button', className: 'at-button at-outline',
+          onClick: () => selectPage('timing'),
+        }, t('overview.configureTiming')),
+      },
+      h('div', { className: 'at-kv' },
+        h('span', { className: 'at-kv-label' }, t('timing.prTitle')),
+        h('span', { className: 'at-status' }, prWatchSummary(project, watcher, ghMissing, t))),
+      h('div', { className: 'at-kv' },
+        h('span', { className: 'at-kv-label' }, t('timing.localTitle')),
+        h('span', { className: 'at-status' }, codeWatchStatusText(project, t)))) : null
+
+      const recentRuns = runs.slice(0, 3)
+      const recentSection = project ? h(Section, {
+        title: t('overview.recent'),
+        action: runs.length ? h('button', {
+          type: 'button', className: 'at-button at-outline', onClick: openHistory,
+        }, t('overview.viewAll')) : null,
+      },
+      recentRuns.length ? h('ul', { className: 'at-runs' },
+        recentRuns.map(run => h('li', { className: 'at-run', key: run.id },
+          h('button', {
+            type: 'button', className: 'at-run-toggle',
+            onClick: () => openRunInHistory(run.id),
+          }, runHead(run), runMeta(run))))) : h('p', { className: 'at-empty' }, t('overview.noRun'))) : null
+
+      const currentSection = active ? h(Section, {
+        title: t('run.active'),
+        action: h('button', {
+          type: 'button', className: 'at-button at-outline', onClick: () => openRunInHistory(active.id),
+        }, t('overview.viewRun')),
+      },
+      h('div', { className: 'at-active' },
+        h('div', { className: 'at-active-head' },
+          h('span', { className: 'at-dot', 'data-status': active.status, 'aria-hidden': 'true' }),
+          h('span', { className: 'at-active-title' }, active.title),
+          h('span', { className: 'at-run-status', 'data-status': active.status }, t(`status.${active.status}`))),
+        active.focus ? h('p', { className: 'at-run-summary' }, t('run.focusLine', { focus: active.focus })) : null,
+        h('div', {
+          className: 'at-progress', role: 'progressbar', 'aria-label': t('run.progress'), 'aria-valuetext': t(`status.${active.status}`),
+        }, h('div', { className: 'at-progress-bar' })),
+        queuedCount > 0 ? h('p', { className: 'at-status' }, t('run.queuedCount', { count: queuedCount })) : null,
+        summaryFor(active) ? h('p', { className: 'at-run-summary' }, summaryFor(active)) : null,
+        sessionButton(active) ? h('div', { className: 'at-actions' }, sessionButton(active)) : null)) : null
+
+      const overviewIssues = []
+      if (dirty) overviewIssues.push({
+        key: 'dirty', text: t('overview.unsaved'), action: t('overview.unsavedAction'),
+        onClick: () => openSettings('project'),
+      })
+      if (!project) overviewIssues.push({
+        key: 'noProject', text: t('overview.noProject'), action: t('overview.createProject'),
+        onClick: () => openSettings('project'),
+      })
+      if (project && !project.local && ghMissing) overviewIssues.push({
+        key: 'ghMissing', text: t('watcher.ghMissing'), action: t('overview.configureTiming'),
+        onClick: () => selectPage('timing'),
+      })
+      else if (project && !project.local && watcher?.lastError) overviewIssues.push({
+        key: 'watcher', text: t('watcher.error', { message: watcher.lastError }), action: t('overview.configureTiming'),
+        onClick: () => selectPage('timing'),
+      })
+      if (project?.codeWatch?.enabled && project.codeWatchState?.lastError) overviewIssues.push({
+        key: 'codeWatch', text: t('codeWatch.error', { message: project.codeWatchState.lastError }),
+        action: t('overview.configureTiming'), onClick: () => selectPage('timing'),
+      })
+
+      const overviewAttention = overviewIssues.length ? h(Section, { title: t('overview.attention') },
+        overviewIssues.map(issue => h('div', { className: 'at-issue', key: issue.key },
+          h('p', null, issue.text),
+          h('button', { type: 'button', className: 'at-button at-outline', onClick: issue.onClick }, issue.action)))) : null
+
+      const overviewPage = h('div', { className: 'at-page-content' },
+        overviewAttention,
+        currentSection,
+        suiteSummary,
+        timingSummary,
+        recentSection)
+
+      const historyFiltered = runs.filter(run => matchesHistoryFilter(run, historyFilter))
+      const historyPage = h('div', { className: 'at-page-content' },
+        h(PageHeader, { title: t('history.title'), description: t('history.description') }),
+        project ? h('div', { className: 'at-filter', role: 'group', 'aria-label': t('history.filterLabel') },
+          HISTORY_FILTERS.map(filter => h('button', {
+            key: filter, type: 'button', className: 'at-segment',
+            'aria-pressed': historyFilter === filter,
+            onClick: () => { setHistoryFilter(filter); setExpandedRunId('') },
+          }, t(`history.filter.${filter}`)))) : null,
+        !project ? h('p', { className: 'at-empty' }, t('run.noProject'))
+          : runs.length === 0 ? h('p', { className: 'at-empty' }, t('history.empty'))
+          : historyFiltered.length === 0 ? h('p', { className: 'at-empty' }, t('history.filteredEmpty'))
+          : h('ul', { className: 'at-runs' }, historyFiltered.map(historyItem)))
+
+      const assetsBody = viewer ? assetViewer
+        : !project ? h('p', { className: 'at-empty' }, t('run.noProject'))
+        : totalAssetCount === 0 ? h('p', { className: 'at-empty' }, t('assets.empty'))
+        : [
+          h('div', {
+            className: 'at-segments', role: 'group', 'aria-label': t('assets.tabsLabel'), key: 'segments',
+          }, assetGroups.map(group => h('button', {
+            key: group.key, type: 'button', className: 'at-segment',
+            'aria-pressed': assetCategory === group.key,
+            onClick: () => { setAssetCategory(group.key); setViewer(null) },
+          }, `${group.title} ${group.items.length}`))),
+          selectedAssetGroup.items.length
+            ? h('ul', { className: 'at-asset-list', key: 'list' }, selectedAssetGroup.items.map(assetItem))
+            : h('p', { className: 'at-empty', key: 'empty' }, t('assets.categoryEmpty')),
+        ]
+      const assetsPage = h('div', { className: 'at-page-content' },
+        h(PageHeader, { title: t('assets.title'), description: t('assets.description') }),
+        assetsBody)
+
+      const suitesPage = h('div', { className: 'at-page-content' },
+        h(PageHeader, { title: t('suites.title'), description: t('suites.description') }),
+        unitSuite,
+        active ? h(Section, { title: t('run.active') }, activeCard) : null,
+        h(Section, { title: t('suites.futureTitle') },
+          h('p', { className: 'at-footnote' }, t('suites.futureDescription')),
+          futureList(futureSuites)))
+
+      const timingPage = h('form', {
+        className: 'at-page-content',
+        onSubmit: event => { event.preventDefault(); void save() },
+      },
+      h(PageHeader, { title: t('timing.title'), description: t('timing.description') }),
+      h(Section, { title: t('timing.manualTitle') },
+        h('p', null, t('timing.manualDescription'))),
+      h(Section, { title: t('timing.localTitle') },
+        h(SwitchRow, {
+          id: 'at-code-watch-label', label: t('timing.localSwitch'),
+          description: t('codeWatch.description'),
+          checked: form.codeWatch, disabled: !!busy,
+          onChange: value => update({ codeWatch: value }),
+        }),
+        h('p', { className: 'at-scope' }, t('timing.scope')),
+        form.codeWatch ? h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-code-interval' }, t('codeWatch.intervalLabel')),
+          h('input', {
+            id: 'at-code-interval', className: 'at-input', type: 'number', min: 1, max: 1440, step: 1,
+            value: form.codeIntervalMinutes, disabled: !!busy,
+            onChange: event => update({ codeIntervalMinutes: event.target.value }),
+          }),
+          h('small', null, t('codeWatch.intervalHint'))) : null,
+        project?.codeWatch?.enabled && form.codeWatch ? h('div', {
+          className: 'at-status', role: 'status', 'aria-live': 'polite',
+          'data-tone': project.codeWatchState?.lastError ? 'error' : 'normal',
+        }, codeWatchStatusText(project, t)) : null),
+      h(Section, { title: t('timing.prTitle') },
+        h(SwitchRow, {
+          id: 'at-pr-watch-label', label: t('timing.prSwitch'),
+          description: t('prWatch.description'),
+          extra: !repoPresent ? h('small', null, t('prWatch.local')) : null,
+          checked: form.prWatch && repoPresent,
+          disabled: !!busy || !repoPresent,
+          onChange: value => update({ prWatch: value }),
+        }),
+        h('p', { className: 'at-scope' }, t('timing.scope')),
+        project && !project.local ? h('div', { className: 'at-actions' },
+          h('button', {
+            type: 'button', className: 'at-button at-outline', disabled: checkDisabled || !data,
+            onClick: () => { void checkPrs() },
+          }, busy === 'pr' ? h(Spin) : null, busy === 'pr' ? t('watcher.checkingButton') : t('watcher.check')),
+          dirty ? h('span', { className: 'at-status' }, t('watcher.dirty')) : null) : null,
+        project && !project.local ? h('div', {
+          className: 'at-status', role: 'status', 'aria-live': 'polite',
+          'data-tone': ghMissing || watcher?.lastError ? 'error' : 'normal',
+        }, prWatchStatusText(project, watcher, ghMissing, t)) : null,
+        project && !project.local ? h('p', { className: 'at-footnote' }, t('prWatch.note')) : null),
+      h(Section, { title: t('timing.futureTitle') },
+        h('p', { className: 'at-footnote' }, t('timing.futureDescription')),
+        futureList(futureTriggers)),
+      saveBar)
 
       const ready = !!data && formReady
       const loading = (!data && !state.error) || (!!data && !formReady)
@@ -1293,20 +1830,27 @@ window.__ModuleLoader__.load({
           notice ? h('p', { className: 'at-status', role: 'status', 'data-tone': 'success' }, notice) : null)
         : null
 
+      const pageContent = route.page === 'overview' ? overviewPage
+        : route.page === 'suites' ? suitesPage
+        : route.page === 'timing' ? timingPage
+        : route.page === 'history' ? historyPage
+        : route.page === 'assets' ? assetsPage
+        : settingsPage
+
       return h('div', { className: 'at-page' },
         h('style', null, CSS),
         h('p', { className: 'at-sr-only', role: 'status', 'aria-live': 'polite' }, liveText),
-        h('div', { className: 'at-column' },
-          header,
-          alerts,
-          loading,
-          ready ? projectCard : null,
-          ready ? settings : null,
-          ready ? runCard : null,
-          ready ? assetViewer : null,
-          ready ? assetsCard : null,
-          ready ? history : null,
-          h('p', { className: 'at-footnote' }, t('capability'))))
+        h('div', { className: 'at-shell' },
+          h('div', { className: 'at-top' },
+            header,
+            h(PageTabs, { page: route.page, onChange: selectPage, t }),
+            alerts,
+            externalBanner),
+          h('main', {
+            ref: scrollRef, id: 'at-panel', role: 'tabpanel',
+            'aria-labelledby': `at-tab-${route.page}`,
+            className: 'at-scroll',
+          }, loading ?? (ready ? pageContent : null))))
     }
 
     function apply(ctx) {

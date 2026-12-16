@@ -66,7 +66,16 @@ test('the client module registers both slots and every static locale key exists 
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
   const used = [...source.matchAll(/\bt\('([^']+)'/g)].map(match => match[1])
   const dynamic = ['status.queued', 'status.running', 'status.passed', 'status.failed', 'status.error', 'status.cancelled', 'status.skipped',
-    'mode.generate', 'mode.verify']
+    'mode.generate', 'mode.verify',
+    'tab.overview', 'tab.suites', 'tab.timing', 'tab.history', 'tab.assets', 'tab.settings',
+    'settings.group.project', 'settings.group.coverage',
+    'history.filter.all', 'history.filter.passed', 'history.filter.failed', 'history.filter.active',
+    'suites.integration', 'suites.integrationDescription',
+    'suites.e2eApi', 'suites.e2eApiDescription',
+    'suites.e2eBrowser', 'suites.e2eBrowserDescription',
+    'suites.benchmark', 'suites.benchmarkDescription',
+    'timing.schedule', 'timing.scheduleDescription',
+    'timing.regression', 'timing.regressionDescription']
   for (const key of new Set([...used, ...dynamic])) {
     assert.ok(Object.hasOwn(zh, key), `missing zh locale key ${key}`)
     assert.ok(Object.hasOwn(en, key), `missing en locale key ${key}`)

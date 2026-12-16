@@ -8,7 +8,7 @@
 
 ## 它做什么
 
-- **多项目侧边栏**：本地项目和 GitHub 项目都可以登记，GitHub 仓库可选。每个项目独立保存目录、测试命令、PR 开关、本地代码检查开关/间隔、运行记录、测试资产和测试日志。
+- **多项目侧边栏**：本地项目和 GitHub 项目都可以登记，GitHub 仓库可选。每个项目独立保存目录、测试命令、PR 开关、本地代码检查开关/间隔、运行记录、测试资产和测试日志。面板按 **概览 / 套件 / 时机 / 历史 / 资产 / 设置** 分区；当前已实现的单元测试正常使用，集成/E2E/回归/基准和定时触发以禁用占位保留。
 - **对话中登记本地项目并生成测试**：在对话里要求助手测试当前项目，或给刚完成的本地功能补测试时，助手调用 `auto_testing` 的 `unit` 动作。插件会按当前对话工作目录或显式目录自动登记本地项目、选中它，并把测试任务排队到**当前对话的下一轮**继续执行，不新开对话窗口。侧边栏的“生成单元测试”按钮仍会新建测试对话。
 - **本地代码变化检查（可选）**：每个项目可以设置 1–1440 分钟的检查间隔；首次启用只建立快照基线，之后发现本地源码新增、修改或删除时，新开一个测试对话并在提示词中附上变更摘要，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化继续由 PR 监听处理。
 - **测试资产与日志**：侧边栏按项目列出生成的测试文件、测试文档和运行报告，点击可查看文件内容；运行记录按项目展示命令、错误、完整测试输出和完整错误日志。
@@ -74,7 +74,7 @@
 
 ## 示例：Python agent 的单元测试与覆盖率
 
-仓库内的 [examples/python-agent/README.md](examples/python-agent/README.md) 是一个本地确定性 Python agent 示例。它的测试和测试文档由本插件的 `unit` 动作生成；当前生成结果为 **134 项 pytest 测试全部通过、总覆盖率 99%**（pytest-cov，含分支覆盖），详情见 [examples/python-agent/docs/testing/unit-tests.md](examples/python-agent/docs/testing/unit-tests.md)。
+仓库内的 [examples/python-agent/README.md](examples/python-agent/README.md) 是一个本地确定性 Python agent 示例。它的测试和测试文档由本插件的 `unit` 动作生成，并随新增的运行事件回调功能同步补充；当前结果为 **164 项 pytest 测试全部通过、总覆盖率 99%**（pytest-cov，含分支覆盖），详情见 [examples/python-agent/docs/testing/unit-tests.md](examples/python-agent/docs/testing/unit-tests.md)。
 
 示例有自己的 `.venv`，测试命令为：
 

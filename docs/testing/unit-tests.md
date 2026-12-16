@@ -23,7 +23,8 @@
 | 本地项目与多项目 | 仓库可选、项目记录独立、从对话 `cwd`/显式目录自动登记并选中、项目切换、旧版单项目状态迁移、按项目运行记录 | `src/core.js` 的 `migrateState`、`directoriesEqual`、`directoryContains`、`looksLikeProjectDirectory`；`src/runner.js` 的 `saveProject`、`selectProject`、`resolveProjectTarget`、`createRun`、`getState`；`src/store.js` | `test/project.test.mjs`、`test/store.test.mjs`、`test/plugin.test.mjs` |
 | 测试资产与日志 | 运行带 `projectId`；按项目聚合测试文件/测试文档/报告；资产读取只允许登记路径，限制 512 KiB；本地与 GitHub 项目共用 | `src/runner.js` 的 `summarizeRun`、`getRunAsset`、`getState`；`index.js` 的资产路由；`client.js` 的项目选择与资产查看 | `test/project.test.mjs`、`test/api.test.mjs`、`test/client.test.mjs` |
 | HTTP API | `/auto-testing/api` 的同源头校验、项目保存（含可选代码检查配置与基线状态）、项目选择、验证启动、状态/结果读取、测试资产读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
-| 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全、动态状态键、宿主主题 token 兜底；代码检查设置和状态文案（未做视觉渲染验证） | `client.js` | `test/client.test.mjs` |
+| 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全、动态状态键、宿主主题 token 兜底 | `client.js` | `test/client.test.mjs` |
+| 侧边栏标签页面板 | 概览/套件/时机/历史/资产/设置六个分区；`sessionStorage` 记住路由与设置分组、非法或损坏存储回退；标签方向键/Home/End 循环导航；历史按通过/失败/运行中筛选；资产按测试文件/测试文档/报告/覆盖率分类并按路径去重；需处理项与最近运行跳转；本地/远程项目的代码检查与 PR 开关和状态展示 | `client.js` 的 `initialRoute`、`rememberRoute`、`matchesHistoryFilter`、`collectAssets`、`prWatchSummary`、`codeWatchStatusText`、`PageTabs`、`Mounted` | `test/client-ui.test.mjs`、`test-support/client-renderer.mjs`、`test-support/client-harness.mjs` |
 | 状态持久化 | 原子写入、同引用保存、损坏备份、临时文件清理、v1→v2 项目迁移 | `src/store.js`、`src/core.js` 的 `migrateState` | `test/store.test.mjs` |
 | 代码流程文档 | 入口 → 工具/侧边栏/PR → 队列 → 执行器 → 报告/结果的完整链路 | `index.js`、`src/runner.js`、`src/core.js`、`src/gh.js`、`src/git.js`、`src/store.js`、`client.js` | 本文第 2 节与 `docs/ARCHITECTURE.md` |
 
@@ -117,7 +118,7 @@
 - `getState()` 返回 `projects`、`selectedProjectId`、带 `watcher` 与 `codeWatchState` 的选中项目（并保留兼容的 `project`/`watcher` 别名）；`createRun` 生成的运行带 `projectId` 与项目快照；运行摘要带 `inline` 与 `changeFiles`，`skipped` 也是终态。
 - `getRunAsset(runId, path)` 只接受该运行记录过的 `testFiles`（必须解析到项目内）、`unitDocPath`、`reportPath`、`resultPath`、`stdoutLogPath`、`stderrLogPath`，读取为 UTF-8 文本并限制 512 KiB；API 路由 `GET /auto-testing/api/runs/:id/asset?path=...` 负责返回。
 - `finishRun` 生成的 `report.md` 包含状态、模式（区分当前对话、新对话、代码变化新对话与验证）、触发器、项目、仓库/目录、PR、会话、命令、计数、耗时、退出码、摘要/错误、代码流程、变更文件、测试文件、测试文档与日志尾巴。
-- `client.js` 以相对路径轮询 `GET /auto-testing/api/state`，支持项目选择/新建、本地项目设置、本地代码检查开关/间隔/基线状态、按项目筛选运行、测试资产卡片和文件内容查看；识别内联对话与代码变化 trigger，显示 `skipped`；渲染与视觉布局仍没有单元测试（属于浏览器 e2e 范围）。
+- `client.js` 以相对路径轮询 `GET /auto-testing/api/state`。界面现在拆成六个标签页：`overview`（需处理项、当前运行、套件与自动时机摘要、最近三次运行）、`suites`（单元测试入口与未实现的后续测试类型）、`timing`（本地代码变化与 PR 检查开关/间隔、状态）、`history`（按状态筛选并展开运行详情）、`assets`（测试文件/测试文档/报告/覆盖率四类资产及查看器）、`settings`（项目与覆盖率两组设置）。`initialRoute` 从 `sessionStorage` 的 `auto-testing/route` 读取并校验 `page`/`group`（六个页面与 `project`/`coverage` 两组），`rememberRoute` 在路由变化时写回；`PageTabs` 处理方向键、Home、End 并循环切换。`matchesHistoryFilter` 把 `failed`/`error` 归入失败、`running`/`queued` 归入运行中；`collectAssets` 遍历当前项目运行收集路径并按路径去重；`prWatchStatusText`/`prWatchSummary`/`codeWatchStatusText` 生成概览和时机页的状态文案。套件页的 `run.generate`/`run.verify` 按钮调用 `startRun` 发送 `POST /auto-testing/api/run`（`generate` 带 `focus`，`verify` 不带）并在设置未保存时禁用；`openAsset` 从历史详情或资产列表调用 `GET /auto-testing/api/runs/:id/asset` 并切换到资产页展示内容，`openAsset`/`openSettings`/`openRunInHistory` 负责跨页跳转；设置表单的 `save` 发送 `PUT /auto-testing/api/project`，`__new__` 项目选项会进入空的设置表单。这些行为由 `test/client-ui.test.mjs` 通过最小 React 渲染器挂载 `Mounted` 验证；真实浏览器中的视觉布局、焦点滚动、CSS 呈现、实际定时轮询和网络交互仍属于浏览器 e2e 范围。
 
 ### 2.8 覆盖率统计与门禁
 
@@ -187,6 +188,24 @@
 | `test/generate.test.mjs` | `a code-change run can complete with skipped when no feature needs new tests` | `trigger=change` 的 skipped 结果成为运行状态 skipped，counts/command/unitDoc 为空，active 释放 |
 | `test/generate.test.mjs` | `a skipped result is rejected for an ordinary chat generation run` | 普通 chat 生成运行不允许 skipped，失败为 error |
 | `test/generate.test.mjs` | `startGenerate for a code-change run opens a new conversation with the diff and skip instructions` | 代码变化运行走新对话路径；提示词含变更摘要/跳过说明；session id 与 prompt 提交参数正确 |
+| `test/client-ui.test.mjs` | `the panel opens on overview, renders the six section tabs and remembers tab changes` | 默认选中 `overview`；六个标签 id 与顺序完整；`aria-labelledby` 指向当前标签；标签显示 `history.title`；点击标签后路由写入 `sessionStorage` 的 `auto-testing/route` |
+| `test/client-ui.test.mjs` | `a stored settings route is restored and its groups can be switched and remembered` | 预存 `settings/coverage` 时直接进入覆盖率分组且对应开关可见；切到项目分组显示目录输入并写回存储；切回覆盖率分组并打开 `coverage.enabled` 后显示命令/报告/阈值输入；切换标签后分组保持 |
+| `test/client-ui.test.mjs` | `invalid or corrupt stored routes fall back to overview and the project group` | 非法页面与分组、非 JSON 存储都回退到概览和项目分组；存储中的合法分组在页面非法时仍保留，进入设置后选中该分组 |
+| `test/client-ui.test.mjs` | `the tab list supports arrow, Home and End navigation with wrapping` | 左右方向键、Home、End 切换标签；首尾循环；无关按键不改变选中项且不调用 `preventDefault` |
+| `test/client-ui.test.mjs` | `history filters runs by passed, failed and active status for the current project` | 只显示当前项目运行；`all` 显示全部；`failed` 含 `failed`/`error`，`active` 含 `running`/`queued`，`passed` 仅通过；筛选按钮 `aria-pressed` 正确；其他项目运行被排除 |
+| `test/client-ui.test.mjs` | `history shows an empty-filter message when no run matches the active filter` | 当前项目只有通过运行时选择失败筛选显示 `history.filteredEmpty`，不显示运行条目 |
+| `test/client-ui.test.mjs` | `assets separate tests, docs, reports and coverage data and dedupe shared paths` | 四类资产计数（测试文件 2、文档 1、报告 0、覆盖率 1）；同一运行内重复路径与跨运行共享路径去重；分类按钮 `aria-pressed`；覆盖率标签含运行标题；文档标签取运行文档标题；空分类显示 `assets.categoryEmpty` |
+| `test/client-ui.test.mjs` | `asset categories with no items show the category empty message` | 只有测试文件时默认测试分类列出文件；切到报告分类显示空分类文案 |
+| `test/client-ui.test.mjs` | `overview shows attention items and routes them to timing and settings` | 代码检查错误触发 `overview.attention` 并跳转到时机页，代码检查开关与 5 分钟间隔正确回填；修改目录后概览出现 `overview.unsaved`，点击去设置保留未保存值 |
+| `test/client-ui.test.mjs` | `overview lists three recent runs and opening one routes to its expanded history entry` | 概览只显示最近三次运行；“查看全部历史”按钮存在；点击最近运行跳到历史页并展开对应运行，历史列出全部五次运行 |
+| `test/client-ui.test.mjs` | `timing switches code-watch and PR inspection, disabling PR checks without a repository` | 本地项目 PR 开关禁用并显示 `prWatch.local`；打开本地代码检查显示间隔输入（5 分钟）和未保存提示；关闭后间隔输入消失 |
+| `test/client-ui.test.mjs` | `timing shows PR status for a GitHub project and disables checking when gh is missing` | GitHub 项目 PR 开关勾选且可用；缺少 gh 时显示 `watcher.ghMissing`、隐藏 `prWatch.local` 并禁用 `watcher.check` |
+| `test/client-ui.test.mjs` | `overview without a project offers to create one and opens the empty settings form` | 无项目时概览显示 `overview.noProject`、不显示最近运行；点击新建项目进入设置页并显示新建描述、空目录输入与默认路由 |
+| `test/client-ui.test.mjs` | `suites shows the unit suite and future placeholders and starts generate and verify runs` | 套件页显示单元套件、已配置命令与四个未实现占位；生成/验证按钮同时可用；输入 focus 后点击生成发送 `POST /auto-testing/api/run`（`action=generate`、带 focus），点击验证发送 `action=verify`、空 focus，均带同源请求头与 projectId |
+| `test/client-ui.test.mjs` | `suites reports unsaved settings and disables starting a run while dirty` | 干净状态下生成/验证按钮可用；修改设置后未保存时套件页显示 `run.dirty` 并禁用生成/验证按钮，focus 输入仍可用 |
+| `test/client-ui.test.mjs` | `opening a run report from history switches to assets and loads its content` | 展开历史运行并点击查看报告后切换到资产页；请求 `GET /auto-testing/api/runs/run-1/asset?path=...`（路径编码、同源请求头）；查看器显示内容与截断提示；关闭查看器后可切到报告分类并看到资产路径 |
+| `test/client-ui.test.mjs` | `choosing the new project option opens an empty project settings form` | 项目下拉选择 `__new__` 后路由到设置页项目分组、显示新建描述与空目录输入、写回存储、表单进入未保存状态 |
+| `test/client-ui.test.mjs` | `saving settings from the coverage group sends the normalized coverage and watch payload` | 在覆盖率分组打开开关并填写命令/报告/阈值后提交表单，发送 `PUT /auto-testing/api/project`，载荷含 id、目录/命令、coverage（阈值转数字）、PR 与代码检查设置；保存成功显示 `save.saved` |
 
 | `test/coverage.test.mjs` | `parseCoverageReport reads Istanbul coverage-final.json with per-file metrics and uncovered locations` | Istanbul final 的行/语句/函数/分支指标、文件相对路径、未覆盖语句/函数/分支位置与计数 |
 | `test/coverage.test.mjs` | `parseCoverageReport counts Istanbul line coverage by statement start lines` | 行覆盖只按语句起始行统计（跨行语句不再展开 `end.line` 区间），`lines`/`statements` 与未覆盖语句位置正确 |
@@ -270,17 +289,17 @@ node --test
 最近一次真实运行（2026-12-16，Node.js v24.22.3，win32，`node --test`，退出码 0）：
 
 ```text
-ℹ tests 122
+ℹ tests 140
 ℹ suites 0
-ℹ pass 122
+ℹ pass 140
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 8139.8668
+ℹ duration_ms 11367.2947
 ```
 
-即：122 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。仅在 `test/coverage.test.mjs` 运行的子集为 25 个用例，全部通过（`node --test test/coverage.test.mjs`，退出码 0）。测试文件：
+即：140 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 单独运行（`node --test test/client-ui.test.mjs`，退出码 0）为 18 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
 
 ```text
 test/core.test.mjs
@@ -296,11 +315,12 @@ test/project.test.mjs
 test/code-watch.test.mjs
 test/code-watch-runner.test.mjs
 test/client.test.mjs
+test/client-ui.test.mjs
 test/coverage.test.mjs
 test/coverage-runner.test.mjs
 ```
 
-共享测试辅助代码在 `test-support/helpers.mjs`（放在 `test/` 外，避免被 `node --test` 当作测试文件执行）。
+共享测试辅助代码在 `test-support/helpers.mjs`、`test-support/client-renderer.mjs` 和 `test-support/client-harness.mjs`（放在 `test/` 外，避免被 `node --test` 当作测试文件执行）。`client-renderer.mjs` 只实现客户端用到的 `useState`/`useEffect`/`useRef`/`useCallback` 与 `createElement`，把宿主节点渲染成普通对象；`client-harness.mjs` 注入临时 `document`/`sessionStorage`/`fetch`/缺失的定时器，加载 `client.js` 并挂载 `main` 槽位组件。
 
 ### 手工集成验证（不属于上面的 Node 单元测试）
 
@@ -314,7 +334,7 @@ test/coverage-runner.test.mjs
 1. **真实 gh / GitHub / git 未覆盖**：PR 流程用 Node 执行临时 `pr` 脚本模拟 `gh pr list`，并替换 `execute` 避免真的创建 worktree，因此 `listOpenPrs` 的进程级参数/认证、`createPrWorktree` 的 fetch/headSha 校验/Schannel 重试、`removeWorktree` 与 PR worktree 中的真实测试执行都没有单元测试覆盖。
 2. **生成会话的真实 DSH 交互未覆盖**：`startGenerate`/`finalizeGenerate` 使用伪 `ctx.sessionController`、`workspaceRegistry`、`permissionPresets`、`agents`；`session/event` 的 `turn/end`、`tickGenerate` 轮询、`agent/error`、超时取消、`lastAssistantText` 诊断等分支没有端到端验证。内联路径的真实 DSH 握手已在临时会话中验证：`Agent.followup` 在 turn 2 以标记消息开启同一会话；但该临时会话没有真实用户可批准 `node --test` 的沙箱升级，turn 在审批处取消，所以“真实会话中完成测试并回收内联 result”和超时/错误诊断仍没有端到端覆盖。DSH 会话行为属于集成/快照测试范围。
 3. **超时杀进程树与输出截断未覆盖**：`runCommand` 的超时、`killTree`（Windows `taskkill /T /F`）、4 MiB 输出截断和 15 秒硬超时没有测试；这些路径涉及真实计时和进程树清理，测试会变慢且依赖环境。
-4. **客户端 UI 未覆盖**：`/auto-testing/api/*` 的同源头校验、项目保存/选择、验证启动、结果和资产读取现由 `test/api.test.mjs` 覆盖（请求/响应是测试内构造的对象）；`test/client.test.mjs` 只覆盖浏览器模块工厂、槽位注册、静态文案键完整性和 CSS 主题 token fallback 的静态规则。实际轮询、渲染、代码检查开关/间隔输入与状态刷新、内联/代码变化 trigger、`skipped` 标签、项目切换、资产查看、目录选择器和会话打开行为仍未在已登录的浏览器中做视觉验证；这属于后续浏览器 e2e 范围。
+4. **客户端 UI 的覆盖边界**：`/auto-testing/api/*` 的同源头校验、项目保存/选择、验证启动、结果和资产读取由 `test/api.test.mjs` 覆盖（请求/响应是测试内构造的对象）；`test/client.test.mjs` 覆盖浏览器模块工厂、槽位注册、静态文案键完整性和 CSS 主题 token fallback；`test/client-ui.test.mjs` 通过测试内最小 React 渲染器挂载 `Mounted`，覆盖标签页路由与持久化、键盘导航、历史筛选、资产分类/去重、概览需处理项与最近运行跳转、时机页开关和 PR/代码检查状态、套件页生成/验证请求与未保存禁用、新项目表单跳转、设置保存载荷，以及历史详情打开资产查看器后的请求与渲染（接口由测试内构造的响应代替）。以下仍没有真实浏览器验证：CSS 视觉布局与主题、焦点/滚动行为、真实 `setInterval` 轮询与页面可见性切换、真实网络请求与失败提示、文件选择器、会话打开、资产查看器的 Escape 关闭与加载/错误状态、`useEffect` 在真实 React 调度下的清理时机，以及标签页在窄屏下的布局。它们属于后续浏览器 e2e 范围。
 5. **平台差异**：测试在 win32 上运行；Linux/macOS 的路径分隔、`killTree` 进程组和 gh 查找分支没有在本机验证。`findRuntimePaths`/`withExtraPath` 通过显式 `platform` 参数覆盖了两种 PATH 形式，但真实运行时目录结构可能不同。
 6. **时间相关断言使用 mock.timers**：`finalizeGenerate` 的 750ms 重试只验证了调度逻辑，没有验证真实时间流逝；若未来调整重试延迟或次数，需要同步更新测试。
 7. **代码变化检查是启发式的**：只监控常见源码扩展名和 manifest；测试、文档、示例、依赖/构建产物、二进制及大于 512 KiB 的文件被忽略，超过 5000 个候选文件会报错；没有代码审查意义上的“功能”判定器，功能是否变化由新对话中的测试助手判断。远程仓库变化仅沿用现有 PR 监听，不检查默认分支，也不自动拉取/提交。

@@ -261,14 +261,16 @@ When project settings are saved:
 It uses only React from the module table and no Harness Client component package. The panel:
 
 - polls `GET /state` every 2.5 seconds (slower while the page is hidden);
-- lists projects, switches the selected project through `POST /project/select`, and creates/edits projects with an optional GitHub repository;
-- configures optional local code watching (switch, interval in minutes and baseline/last-change status) independently from GitHub PR watch;
+- organizes the page into Overview, Suites, Timing, History, Assets and Settings tabs, keeps the selected project in the shared header, and remembers the active tab in `sessionStorage`;
+- keeps project settings and coverage settings in a two-group secondary navigation inside the Settings tab;
+- lists the implemented unit suite in Suites, keeps the generate/verify actions and active run there, and shows integration/E2E/benchmark suites as disabled placeholders;
+- configures optional local code watching (switch, interval in minutes and baseline/last-change status) and GitHub PR watch in the Timing tab while keeping the same polling state;
 - can pick a directory through `ctx.uiWorkspace.pickDirectory()`;
 - starts generation/verification runs;
 - checks PRs manually;
 - opens the generated conversation through the Client Session catalog and `ctx.uiWorkspace.openSession`;
-- shows active progress and only the selected project's recent runs, test counts, errors, document paths, inline/code-change trigger labels, skipped outcomes and PR links;
-- lists the selected project's generated test files/test documents/reports and reads them through `GET /runs/:id/asset`; run details also open full stdout/stderr logs and report contents;
+- shows active progress in Overview and Suites and only the selected project's recent runs, test counts, errors, document paths, inline/code-change trigger labels, skipped outcomes and PR links in History;
+- groups generated test files/test documents/reports/coverage data behind asset-category tabs, reads them through `GET /runs/:id/asset`, and opens the viewer in place; run details also open full stdout/stderr logs and report contents;
 - configures coverage settings (enable, command, report path, threshold and per-file mode), shows coverage metrics and gate state on runs, lists low-coverage files and uncovered locations, and exposes the normalized `coverage.json` as a run asset;
 - uses theme tokens (`--dsw-alias-*`) and has Chinese and English strings.
 

@@ -1,0 +1,630 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { findAll, findOne, textOf, hasClass } from '../test-support/client-renderer.mjs'
+import { createPanelHarness, ROUTE_KEY } from '../test-support/client-harness.mjs'
+
+const TAB_IDS = ['overview', 'suites', 'timing', 'history', 'assets', 'settings']
+  .map(page => `at-tab-${page}`)
+
+function makeProject(overrides = {}) {
+  return {
+    id: 'project-1',
+    name: 'Demo',
+    local: true,
+    directory: 'C:\\demo',
+    repo: '',
+    repoUrl: '',
+    testCommand: 'node --test',
+    prWatch: { enabled: false, intervalSeconds: 60 },
+    codeWatch: { enabled: false, intervalSeconds: 300, initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null },
+    coverage: { enabled: false, command: '', report: '', threshold: 0, perFile: false },
+    watcher: { ghFound: true, lastCheckAt: null, lastOpenCount: 0, lastError: null, running: false },
+    codeWatchState: { initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null },
+    createdAt: null,
+    updatedAt: null,
+    runCount: 0,
+    ...overrides,
+  }
+}
+
+function makeRun(overrides = {}) {
+  return {
+    id: 'run-1',
+    projectId: 'project-1',
+    title: 'Run 1',
+    status: 'passed',
+    mode: 'verify',
+    trigger: 'sidebar',
+    pr: null,
+    inline: false,
+    changeFiles: [],
+    sessionId: null,
+    focus: '',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    startedAt: '2026-01-01T00:00:00.000Z',
+    finishedAt: '2026-01-01T00:00:01.000Z',
+    summary: '',
+    error: '',
+    tests: { passed: 1, failed: 0, total: 1 },
+    command: 'node --test',
+    coverage: null,
+    coveragePath: null,
+    testFiles: [],
+    unitDoc: null,
+    unitDocPath: null,
+    codeFlow: [],
+    reportPath: null,
+    stdoutLogPath: null,
+    stderrLogPath: null,
+    ...overrides,
+  }
+}
+
+function makeState({ project = makeProject(), projects, runs = [], ...overrides } = {}) {
+  const list = projects ?? (project ? [project] : [])
+  const selected = project ? (list.includes(project) ? project : (list.find(item => item.id === project.id) ?? project)) : null
+  return {
+    plugin: 'auto-testing',
+    stateDir: 'C:\\state',
+    platform: 'win32',
+    activeRunId: null,
+    selectedProjectId: selected?.id ?? null,
+    projects: list,
+    project: selected,
+    watcher: selected?.watcher ?? { ghFound: true, lastCheckAt: null, lastOpenCount: 0, lastError: null, running: false },
+    capabilities: { unit: true, combination: false, api_e2e: false, session_snapshot: false, browser_e2e: false, performance: false },
+    projectRevision: 1,
+    runs,
+    ...overrides,
+  }
+}
+
+function route(page, group = 'project') {
+  return { [ROUTE_KEY]: JSON.stringify({ page, group }) }
+}
+
+function tabs(harness) {
+  return findAll(harness.getTree(), node => node.props?.role === 'tab')
+}
+
+function selectedTabIds(harness) {
+  return tabs(harness).filter(node => node.props['aria-selected'] === true).map(node => node.props.id)
+}
+
+function byId(harness, id) {
+  return findOne(harness.getTree(), node => node.props?.id === id)
+}
+
+function buttonWithText(harness, text) {
+  return findOne(harness.getTree(), node => node.type === 'button' && textOf(node).includes(text))
+}
+
+function hasText(harness, text) {
+  return findAll(harness.getTree(), node => textOf(node).includes(text)).length > 0
+}
+
+function jsonResponse(value, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: name => (name.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    async text() { return value === undefined ? '' : JSON.stringify(value) },
+  }
+}
+
+function settingsLinks(harness) {
+  return findAll(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-settings-link'))
+}
+
+function historyRunIds(harness) {
+  return findAll(harness.getTree(), node => node.type === 'li' && hasClass(node, 'at-run'))
+    .map(node => node.props.key)
+}
+
+test('the panel opens on overview, renders the six section tabs and remembers tab changes', async t => {
+  const harness = await createPanelHarness(t, { state: makeState({ runs: [makeRun()] }) })
+
+  assert.deepEqual(tabs(harness).map(node => node.props.id), TAB_IDS)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-overview'])
+  const panel = findOne(harness.getTree(), node => node.props?.role === 'tabpanel')
+  assert.equal(panel.props['aria-labelledby'], 'at-tab-overview')
+  assert.ok(findOne(harness.getTree(), node => node.type === 'h2' && textOf(node) === 'overview.recent'))
+  assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'overview', group: 'project' })
+
+  harness.click(findOne(harness.getTree(), node => node.props?.id === 'at-tab-history'))
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-history'])
+  assert.equal(findOne(harness.getTree(), node => node.props?.role === 'tabpanel').props['aria-labelledby'], 'at-tab-history')
+  assert.ok(findOne(harness.getTree(), node => node.type === 'h2' && textOf(node) === 'history.title'))
+  assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'history', group: 'project' })
+})
+
+test('a stored settings route is restored and its groups can be switched and remembered', async t => {
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [makeRun()] }),
+    storage: route('settings', 'coverage'),
+  })
+
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
+  const links = settingsLinks(harness)
+  assert.deepEqual(links.map(textOf), ['settings.group.project', 'settings.group.coverage'])
+  assert.deepEqual(links.filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.coverage'])
+  assert.equal(byId(harness, 'at-directory'), null)
+  const coverageSwitch = () => findOne(harness.getTree(), node => node.props?.role === 'switch' && node.props['aria-labelledby'] === 'at-coverage-label')
+  assert.ok(coverageSwitch())
+
+  harness.click(buttonWithText(harness, 'settings.group.project'))
+  assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'settings', group: 'project' })
+  assert.deepEqual(settingsLinks(harness).filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.project'])
+  assert.ok(byId(harness, 'at-directory'))
+  assert.equal(coverageSwitch(), null)
+
+  harness.click(buttonWithText(harness, 'settings.group.coverage'))
+  assert.ok(coverageSwitch())
+  assert.equal(coverageSwitch().props['aria-checked'], false)
+  harness.click(coverageSwitch())
+  assert.equal(coverageSwitch().props['aria-checked'], true)
+  assert.ok(byId(harness, 'at-coverage-command'))
+  assert.ok(byId(harness, 'at-coverage-report'))
+  assert.ok(byId(harness, 'at-coverage-threshold'))
+
+  harness.click(byId(harness, 'at-tab-history'))
+  harness.click(byId(harness, 'at-tab-settings'))
+  assert.deepEqual(settingsLinks(harness).filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.coverage'])
+  assert.ok(coverageSwitch())
+})
+
+test('invalid or corrupt stored routes fall back to overview and the project group', async t => {
+  const invalid = await createPanelHarness(t, {
+    state: makeState(),
+    storage: route('nope', 'nope'),
+  })
+  assert.deepEqual(selectedTabIds(invalid), ['at-tab-overview'])
+  invalid.click(byId(invalid, 'at-tab-settings'))
+  assert.deepEqual(settingsLinks(invalid).filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.project'])
+  assert.ok(byId(invalid, 'at-directory'))
+
+  const corrupt = await createPanelHarness(t, {
+    state: makeState(),
+    storage: { [ROUTE_KEY]: 'not-json' },
+  })
+  assert.deepEqual(selectedTabIds(corrupt), ['at-tab-overview'])
+  assert.deepEqual(JSON.parse(corrupt.storage.getItem(ROUTE_KEY)), { page: 'overview', group: 'project' })
+
+  const keepsGroup = await createPanelHarness(t, {
+    state: makeState(),
+    storage: route('nope', 'coverage'),
+  })
+  assert.deepEqual(selectedTabIds(keepsGroup), ['at-tab-overview'])
+  keepsGroup.click(byId(keepsGroup, 'at-tab-settings'))
+  assert.deepEqual(settingsLinks(keepsGroup).filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.coverage'])
+})
+
+test('the tab list supports arrow, Home and End navigation with wrapping', async t => {
+  const harness = await createPanelHarness(t, { state: makeState() })
+  const tablist = () => findOne(harness.getTree(), node => node.props?.role === 'tablist')
+
+  assert.equal(harness.press(tablist(), 'ArrowRight'), true)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-suites'])
+  assert.equal(harness.press(tablist(), 'ArrowRight'), true)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-timing'])
+  assert.equal(harness.press(tablist(), 'ArrowLeft'), true)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-suites'])
+  assert.equal(harness.press(tablist(), 'Home'), true)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-overview'])
+  assert.equal(harness.press(tablist(), 'End'), true)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
+  assert.equal(harness.press(tablist(), 'ArrowRight'), true)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-overview'])
+  assert.equal(harness.press(tablist(), 'ArrowLeft'), true)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
+  assert.equal(harness.press(tablist(), 'a'), false)
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
+})
+
+test('history filters runs by passed, failed and active status for the current project', async t => {
+  const statuses = ['passed', 'failed', 'error', 'running', 'queued', 'cancelled', 'skipped']
+  const runs = statuses.map(status => makeRun({ id: `run-${status}`, status, title: `Run ${status}` }))
+  runs.push(makeRun({ id: 'run-other', projectId: 'project-2', status: 'passed', title: 'Other project' }))
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs }),
+    storage: route('history'),
+  })
+
+  const expectedAll = statuses.map(status => `run-${status}`)
+  assert.deepEqual(historyRunIds(harness), expectedAll)
+
+  harness.click(buttonWithText(harness, 'history.filter.failed'))
+  assert.deepEqual(historyRunIds(harness), ['run-failed', 'run-error'])
+  assert.equal(buttonWithText(harness, 'history.filter.failed').props['aria-pressed'], true)
+  assert.equal(buttonWithText(harness, 'history.filter.all').props['aria-pressed'], false)
+
+  harness.click(buttonWithText(harness, 'history.filter.active'))
+  assert.deepEqual(historyRunIds(harness), ['run-running', 'run-queued'])
+
+  harness.click(buttonWithText(harness, 'history.filter.passed'))
+  assert.deepEqual(historyRunIds(harness), ['run-passed'])
+
+  harness.click(buttonWithText(harness, 'history.filter.all'))
+  assert.deepEqual(historyRunIds(harness), expectedAll)
+})
+
+test('history shows an empty-filter message when no run matches the active filter', async t => {
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [makeRun({ id: 'run-passed', status: 'passed' })] }),
+    storage: route('history'),
+  })
+
+  assert.deepEqual(historyRunIds(harness), ['run-passed'])
+  harness.click(buttonWithText(harness, 'history.filter.failed'))
+  assert.deepEqual(historyRunIds(harness), [])
+  assert.ok(hasText(harness, 'history.filteredEmpty'))
+})
+
+test('assets separate tests, docs, reports and coverage data and dedupe shared paths', async t => {
+  const coverage = {
+    percent: 80,
+    lines: { covered: 8, total: 10 },
+    threshold: 0,
+    perFile: false,
+    passed: true,
+    failedFileCount: 0,
+    failedFiles: [],
+    uncoveredCount: 0,
+    uncovered: [],
+  }
+  const runs = [
+    makeRun({
+      id: 'run-a',
+      title: 'Run A',
+      testFiles: ['test/a.test.mjs', 'test/a.test.mjs'],
+      unitDocPath: 'docs/testing/unit-tests.md',
+      unitDoc: 'Test document',
+      reportPath: null,
+      coveragePath: 'coverage.json',
+      coverage,
+    }),
+    makeRun({
+      id: 'run-b',
+      title: 'Run B',
+      testFiles: ['test/b.test.mjs'],
+      reportPath: null,
+      coveragePath: 'coverage.json',
+      coverage,
+    }),
+  ]
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs }),
+    storage: route('assets'),
+  })
+
+  const segments = () => findAll(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-segment'))
+  assert.deepEqual(segments().map(textOf), [
+    'assets.testFiles 2',
+    'assets.testDocs 1',
+    'assets.reports 0',
+    'assets.coverage 1',
+  ])
+  const segment = text => findOne(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-segment') && textOf(node) === text)
+  const assetPaths = () => findAll(harness.getTree(), node => node.type === 'code' && hasClass(node, 'at-asset-path')).map(textOf)
+
+  assert.equal(segment('assets.testFiles 2').props['aria-pressed'], true)
+  assert.deepEqual(assetPaths(), ['test/a.test.mjs', 'test/b.test.mjs'])
+
+  harness.click(segment('assets.coverage 1'))
+  assert.equal(segment('assets.coverage 1').props['aria-pressed'], true)
+  assert.equal(segment('assets.testFiles 2').props['aria-pressed'], false)
+  assert.deepEqual(assetPaths(), ['coverage.json'])
+  const coverageLabel = findOne(harness.getTree(), node => hasClass(node, 'at-asset-name'))
+  assert.match(textOf(coverageLabel), /Run A/)
+
+  harness.click(segment('assets.testDocs 1'))
+  assert.deepEqual(assetPaths(), ['docs/testing/unit-tests.md'])
+  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-asset-name')).map(textOf), ['Test document'])
+
+  harness.click(segment('assets.reports 0'))
+  assert.deepEqual(assetPaths(), [])
+  assert.ok(hasText(harness, 'assets.categoryEmpty'))
+})
+
+test('asset categories with no items show the category empty message', async t => {
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [makeRun({ testFiles: ['test/a.test.mjs'] })] }),
+    storage: route('assets'),
+  })
+  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-asset-name')).map(textOf), ['a.test.mjs'])
+  harness.click(findOne(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-segment') && textOf(node).startsWith('assets.reports')))
+  assert.ok(hasText(harness, 'assets.categoryEmpty'))
+})
+
+test('overview shows attention items and routes them to timing and settings', async t => {
+  const project = makeProject({
+    codeWatch: { enabled: true, intervalSeconds: 300, initialized: true, lastCheckAt: '2026-01-01T00:00:00.000Z', lastError: 'boom', lastChangeAt: null },
+    codeWatchState: { initialized: true, lastCheckAt: '2026-01-01T00:00:00.000Z', lastError: 'boom', lastChangeAt: null },
+  })
+  const harness = await createPanelHarness(t, { state: makeState({ project, runs: [makeRun()] }) })
+
+  assert.ok(findOne(harness.getTree(), node => node.type === 'h2' && textOf(node) === 'overview.attention'))
+  assert.ok(hasText(harness, 'codeWatch.error'))
+  assert.equal(hasText(harness, 'overview.unsaved'), false)
+  harness.click(buttonWithText(harness, 'overview.configureTiming'))
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-timing'])
+  assert.ok(findOne(harness.getTree(), node => node.type === 'h2' && textOf(node) === 'timing.title'))
+  assert.equal(byId(harness, 'at-code-interval').props.value, '5')
+  const codeSwitch = findOne(harness.getTree(), node => node.props?.role === 'switch' && node.props['aria-labelledby'] === 'at-code-watch-label')
+  assert.equal(codeSwitch.props['aria-checked'], true)
+
+  harness.click(byId(harness, 'at-tab-settings'))
+  const directory = byId(harness, 'at-directory')
+  directory.props.onChange({ target: { value: 'C:\\changed' } })
+  assert.ok(hasText(harness, 'save.dirty'))
+  harness.click(byId(harness, 'at-tab-overview'))
+  assert.ok(hasText(harness, 'overview.unsaved'))
+  harness.click(buttonWithText(harness, 'overview.unsavedAction'))
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
+  assert.equal(byId(harness, 'at-directory').props.value, 'C:\\changed')
+})
+
+test('overview lists three recent runs and opening one routes to its expanded history entry', async t => {
+  const runs = ['run-1', 'run-2', 'run-3', 'run-4', 'run-5'].map((id, index) => makeRun({
+    id,
+    title: `Run ${index + 1}`,
+    startedAt: `2026-01-0${index + 1}T00:00:00.000Z`,
+    finishedAt: `2026-01-0${index + 1}T00:00:01.000Z`,
+  }))
+  const harness = await createPanelHarness(t, { state: makeState({ runs }) })
+
+  const recent = findAll(harness.getTree(), node => node.type === 'li' && hasClass(node, 'at-run'))
+  assert.equal(recent.length, 3)
+  assert.deepEqual(recent.map(node => node.props.key), ['run-1', 'run-2', 'run-3'])
+  assert.ok(buttonWithText(harness, 'overview.viewAll'))
+
+  harness.click(findOne(recent[0], node => node.type === 'button' && hasClass(node, 'at-run-toggle')))
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-history'])
+  assert.equal(historyRunIds(harness).length, 5)
+  const expanded = findAll(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-run-toggle') && node.props['aria-expanded'] === true)
+  assert.equal(expanded.length, 1)
+  assert.match(textOf(expanded[0]), /Run 1/)
+})
+
+test('timing switches code-watch and PR inspection, disabling PR checks without a repository', async t => {
+  const harness = await createPanelHarness(t, {
+    state: makeState(),
+    storage: route('timing'),
+  })
+  const switchFor = labelId => findOne(harness.getTree(), node => node.props?.role === 'switch' && node.props['aria-labelledby'] === labelId)
+  const codeSwitch = () => switchFor('at-code-watch-label')
+  const prSwitch = () => switchFor('at-pr-watch-label')
+
+  assert.equal(codeSwitch().props['aria-checked'], false)
+  assert.equal(codeSwitch().props.disabled, false)
+  assert.equal(prSwitch().props['aria-checked'], false)
+  assert.equal(prSwitch().props.disabled, true)
+  assert.ok(hasText(harness, 'prWatch.local'))
+  assert.equal(byId(harness, 'at-code-interval'), null)
+
+  harness.click(codeSwitch())
+  assert.equal(codeSwitch().props['aria-checked'], true)
+  assert.equal(byId(harness, 'at-code-interval').props.value, '5')
+  assert.ok(hasText(harness, 'save.dirty'))
+
+  harness.click(codeSwitch())
+  assert.equal(codeSwitch().props['aria-checked'], false)
+  assert.equal(byId(harness, 'at-code-interval'), null)
+})
+
+test('timing shows PR status for a GitHub project and disables checking when gh is missing', async t => {
+  const watcher = { ghFound: false, lastCheckAt: null, lastOpenCount: 0, lastError: null, running: false }
+  const project = makeProject({
+    local: false,
+    repo: 'owner/name',
+    repoUrl: 'https://github.com/owner/name',
+    prWatch: { enabled: true, intervalSeconds: 60 },
+    watcher,
+  })
+  const harness = await createPanelHarness(t, {
+    state: makeState({ project, projects: [project] }),
+    storage: route('timing'),
+  })
+  const prSwitch = findOne(harness.getTree(), node => node.props?.role === 'switch' && node.props['aria-labelledby'] === 'at-pr-watch-label')
+
+  assert.equal(prSwitch.props['aria-checked'], true)
+  assert.equal(prSwitch.props.disabled, false)
+  assert.ok(hasText(harness, 'watcher.ghMissing'))
+  assert.equal(hasText(harness, 'prWatch.local'), false)
+  const check = buttonWithText(harness, 'watcher.check')
+  assert.ok(check)
+  assert.equal(check.props.disabled, true)
+})
+
+test('overview without a project offers to create one and opens the empty settings form', async t => {
+  const harness = await createPanelHarness(t, { state: makeState({ project: null, projects: [], runs: [] }) })
+
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-overview'])
+  assert.ok(hasText(harness, 'overview.noProject'))
+  assert.equal(hasText(harness, 'overview.recent'), false)
+  harness.click(buttonWithText(harness, 'overview.createProject'))
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
+  assert.ok(hasText(harness, 'settings.newDescription'))
+  assert.equal(byId(harness, 'at-directory').props.value, '')
+  assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'settings', group: 'project' })
+})
+
+test('suites shows the unit suite and future placeholders and starts generate and verify runs', async t => {
+  const runRequests = []
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [makeRun()] }),
+    storage: route('suites'),
+    fetchHandler: async (url, init) => {
+      if (String(url).endsWith('/api/run')) {
+        runRequests.push({ url: String(url), init, body: JSON.parse(init.body) })
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+
+  const suite = findOne(harness.getTree(), node => hasClass(node, 'at-suite'))
+  assert.ok(suite)
+  assert.ok(textOf(suite).includes('suites.unit'))
+  assert.equal(textOf(findOne(suite, node => node.type === 'code')), 'node --test')
+  const future = findAll(harness.getTree(), node => hasClass(node, 'at-future-item'))
+  assert.deepEqual(future.map(node => textOf(findOne(node, child => child.type === 'strong'))), [
+    'suites.integration', 'suites.e2eApi', 'suites.e2eBrowser', 'suites.benchmark',
+  ])
+  assert.ok(future.every(node => textOf(node).includes('suites.notImplemented')))
+  assert.equal(buttonWithText(harness, 'run.generate').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verify').props.disabled, false)
+
+  const focus = byId(harness, 'at-focus')
+  focus.props.onChange({ target: { value: 'cover the parser' } })
+  assert.equal(byId(harness, 'at-focus').props.value, 'cover the parser')
+  harness.click(buttonWithText(harness, 'run.generate'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'run.verify'))
+  await harness.settle()
+
+  assert.equal(runRequests.length, 2)
+  assert.ok(runRequests.every(request => request.url === '/auto-testing/api/run'))
+  assert.ok(runRequests.every(request => request.init.method === 'POST'))
+  assert.ok(runRequests.every(request => request.init.headers['x-auto-testing-request'] === '1'))
+  assert.deepEqual(runRequests.map(request => request.body), [
+    { action: 'generate', focus: 'cover the parser', projectId: 'project-1' },
+    { action: 'verify', focus: '', projectId: 'project-1' },
+  ])
+})
+
+test('suites reports unsaved settings and disables starting a run while dirty', async t => {
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [makeRun()] }),
+    storage: route('settings'),
+  })
+  harness.click(byId(harness, 'at-tab-suites'))
+
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-suites'])
+  assert.equal(buttonWithText(harness, 'run.generate').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verify').props.disabled, false)
+
+  harness.click(byId(harness, 'at-tab-settings'))
+  byId(harness, 'at-test-command').props.onChange({ target: { value: 'npm test' } })
+  harness.click(byId(harness, 'at-tab-suites'))
+
+  assert.ok(hasText(harness, 'run.dirty'))
+  assert.equal(buttonWithText(harness, 'run.generate').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.verify').props.disabled, true)
+  assert.equal(byId(harness, 'at-focus').props.disabled, false)
+})
+
+test('opening a run report from history switches to assets and loads its content', async t => {
+  const assetRequests = []
+  const run = makeRun({
+    reportPath: 'runs/run-1/report.md',
+    stdoutLogPath: 'runs/run-1/stdout.log',
+  })
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [run] }),
+    storage: route('history'),
+    fetchHandler: async (url, init) => {
+      assetRequests.push({ url: String(url), init })
+      if (String(url).includes('/api/runs/run-1/asset?')) {
+        return jsonResponse({ path: 'runs/run-1/report.md', content: '# Report\npassed', truncated: true })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+
+  harness.click(findOne(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-run-toggle')))
+  const viewReport = buttonWithText(harness, 'run.viewReport')
+  assert.ok(viewReport)
+  harness.click(viewReport)
+  await harness.settle()
+
+  assert.equal(assetRequests.length, 1)
+  assert.equal(assetRequests[0].url, '/auto-testing/api/runs/run-1/asset?path=runs%2Frun-1%2Freport.md')
+  assert.equal(assetRequests[0].init.method, 'GET')
+  assert.equal(assetRequests[0].init.headers['x-auto-testing-request'], '1')
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-assets'])
+  assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'assets', group: 'project' })
+  assert.equal(textOf(findOne(harness.getTree(), node => node.type === 'pre' && hasClass(node, 'at-pre'))), '# Report\npassed')
+  assert.ok(findOne(harness.getTree(), node => hasClass(node, 'at-asset-viewer')))
+  assert.ok(hasText(harness, 'assets.truncated'))
+
+  harness.click(buttonWithText(harness, 'assets.back'))
+  assert.equal(findOne(harness.getTree(), node => hasClass(node, 'at-asset-viewer')), null)
+  harness.click(buttonWithText(harness, 'assets.reports 1'))
+  assert.deepEqual(findAll(harness.getTree(), node => node.type === 'code' && hasClass(node, 'at-asset-path')).map(textOf), [
+    'runs/run-1/report.md',
+  ])
+})
+
+test('choosing the new project option opens an empty project settings form', async t => {
+  const harness = await createPanelHarness(t, { state: makeState({ runs: [makeRun()] }) })
+
+  assert.equal(byId(harness, 'at-project-select').props.value, 'project-1')
+  byId(harness, 'at-project-select').props.onChange({ target: { value: '__new__' } })
+
+  assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
+  assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'settings', group: 'project' })
+  assert.ok(hasText(harness, 'settings.newDescription'))
+  assert.equal(byId(harness, 'at-directory').props.value, '')
+  assert.equal(byId(harness, 'at-project-select').props.value, '__new__')
+  assert.ok(hasText(harness, 'save.dirty'))
+})
+
+test('saving settings from the coverage group sends the normalized coverage and watch payload', async t => {
+  const projectRequests = []
+  const harness = await createPanelHarness(t, {
+    state: makeState(),
+    storage: route('settings', 'coverage'),
+    fetchHandler: async (url, init) => {
+      if (String(url).endsWith('/api/project') && init.method === 'PUT') {
+        const body = JSON.parse(init.body)
+        projectRequests.push({ url: String(url), init, body })
+        return jsonResponse({
+          projectRevision: 2,
+          selectedProjectId: 'project-1',
+          project: makeProject({
+            directory: body.directory,
+            repoUrl: body.repo,
+            testCommand: body.testCommand,
+            coverage: body.coverage,
+            prWatch: body.prWatch,
+            codeWatch: { ...makeProject().codeWatch, ...body.codeWatch },
+          }),
+        })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+
+  const coverageSwitch = () => findOne(harness.getTree(), node => node.props?.role === 'switch' && node.props['aria-labelledby'] === 'at-coverage-label')
+  harness.click(coverageSwitch())
+  byId(harness, 'at-coverage-command').props.onChange({ target: { value: 'npm run coverage' } })
+  byId(harness, 'at-coverage-report').props.onChange({ target: { value: 'coverage/coverage-summary.json' } })
+  byId(harness, 'at-coverage-threshold').props.onChange({ target: { value: '75' } })
+
+  const form = findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-page-content'))
+  form.props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+
+  assert.equal(projectRequests.length, 1)
+  assert.equal(projectRequests[0].url, '/auto-testing/api/project')
+  assert.equal(projectRequests[0].init.method, 'PUT')
+  assert.deepEqual(projectRequests[0].body, {
+    id: 'project-1',
+    repo: '',
+    directory: 'C:\\demo',
+    testCommand: 'node --test',
+    coverage: {
+      enabled: true,
+      command: 'npm run coverage',
+      report: 'coverage/coverage-summary.json',
+      threshold: 75,
+      perFile: false,
+    },
+    prWatch: { enabled: false, intervalSeconds: 60 },
+    codeWatch: { enabled: false, intervalSeconds: 300 },
+  })
+  assert.ok(hasText(harness, 'save.saved'))
+  assert.equal(byId(harness, 'at-test-command'), null)
+  assert.equal(coverageSwitch().props['aria-checked'], true)
+})

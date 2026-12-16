@@ -17,7 +17,7 @@
 | 生成运行与提示词 | 新建会话路径（侧边栏/代码变化）、权限、重命名、提示词落盘、无结果重试、覆盖率指令；代码变化提示词附带 diff 和跳过指令 | `src/runner.js` 的 `startGenerate`、`watchGenerate`、`finalizeGenerate`、`scheduleGenerateFinalize`；`src/core.js` 的 `buildGeneratePrompt` | `test/generate.test.mjs`、`test/core.test.mjs` |
 | 对话触发内联生成 | 对话 `unit` 不新建会话；用当前 Agent 的 `followup` 在当前对话下一轮执行；标记消息、忽略排队时的 turn/end、工作区结果回收与清理；内联结果不允许 `skipped` | `src/runner.js` 的 `startInlineGenerate`、`markerEvent`、`taskFinished`、`finalizeGenerate`、`cleanupInlineResultSource`；`src/core.js` 的 `inlineFollowupMessage`、`followupMessageId`；`index.js` 的 `unit` 工具 | `test/generate.test.mjs`、`test/core.test.mjs`、`test/project.test.mjs` |
 | 本地代码变化检查 | 每项目可选 `codeWatch`、间隔、首次基线、源码过滤、文件快照/哈希、新增/修改/删除分类、diff 摘要、忙时合并、非 git 项目、目录/开关变更；检测到变化新开对话，由测试助手判断并在不需要时 `skipped` | `src/core.js` 的 `normalizeProject`/`sanitizeProjectRecord`/`publicProject`；`src/runner.js` 的 `saveProject`、`watchedCodeProjects`、`ensureCodeTimer`、`checkDueCodeChanges`、`checkCodeChanges`；`src/code-watch.js`；`client.js` 的代码检查设置与状态 | `test/code-watch.test.mjs`、`test/code-watch-runner.test.mjs`、`test/core.test.mjs`、`test/plugin.test.mjs`、`test/api.test.mjs` |
-| 覆盖率统计与门禁 | 每项目可选 `coverage`（`enabled`、`command`、`report`、`threshold`、`perFile`）；验证运行优先使用覆盖率命令，解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 和 LCOV；阈值未达标时把测试通过改为 `failed` 并记录结构化覆盖率与 `coverage.json`；生成运行按助手产出的报告执行同一门禁；缺失/损坏报告给出可操作错误；报告路径限制在项目内；配置采用部分合并 | `src/coverage.js` 的 `findCoverageReport`、`parseCoverageReport`、`applyCoverageGate`、`collectCoverage`、`coverageGateMessage`；`src/core.js` 的 `normalizeCoverageSettings`、`normalizeProject`、`publicProject`、`sanitizeProjectRecord`、`buildGeneratePrompt`；`src/runner.js` 的 `saveProject`、`verifyRun`、`finalizeGenerate`、`finishRun`、`getRunAsset`；`index.js` 的 `parseToolArgs`、`projectSummary`、`runResult` | `test/coverage.test.mjs`、`test/coverage-runner.test.mjs`、`test/core.test.mjs`、`test/verify.test.mjs`、`test/generate.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs` |
+| 覆盖率统计与门禁 | 每项目可选 `coverage`（`enabled`、`command`、`report`、`threshold`、`perFile`）；验证运行优先使用覆盖率命令，解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 和 LCOV；阈值未达标时把测试通过改为 `failed` 并记录结构化覆盖率与 `coverage.json`；生成运行按助手产出的报告执行同一门禁；缺失/损坏报告给出可操作错误；报告路径限制在项目内；运行前快照报告并拒绝未在本次运行新建/更新的旧报告（LCOV `FN` 兼容旧式与 2.x 结束行格式）；配置采用部分合并 | `src/coverage.js` 的 `findCoverageReport`、`snapshotCoverageReports`、`reportWasUpdated`、`parseCoverageReport`、`applyCoverageGate`、`collectCoverage`、`coverageGateMessage`；`src/core.js` 的 `normalizeCoverageSettings`、`normalizeProject`、`publicProject`、`sanitizeProjectRecord`、`buildGeneratePrompt`；`src/runner.js` 的 `saveProject`、`startGenerate`、`verifyRun`、`finalizeGenerate`、`finishRun`、`getRunAsset`；`index.js` 的 `parseToolArgs`、`projectSummary`、`runResult` | `test/coverage.test.mjs`、`test/coverage-runner.test.mjs`、`test/core.test.mjs`、`test/verify.test.mjs`、`test/generate.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs` |
 | `skipped` 结果 | 仅 `trigger=change` 的生成运行允许 `skipped`；可省略 command/tests/unitDoc；其他运行仍要求 passed/failed 的完整结果；侧边栏显示“无需测试” | `src/core.js` 的 `validateTestResult`、`TERMINAL_STATUSES`；`src/runner.js` 的 `finalizeGenerate`；`client.js` 的 status/trigger 文案 | `test/core.test.mjs`、`test/generate.test.mjs`、`test/client.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；本地项目无需仓库；`codeWatch` 配置；递归/内联运行中的调用守卫与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs`、`test/project.test.mjs` |
 | 本地项目与多项目 | 仓库可选、项目记录独立、从对话 `cwd`/显式目录自动登记并选中、项目切换、旧版单项目状态迁移、按项目运行记录 | `src/core.js` 的 `migrateState`、`directoriesEqual`、`directoryContains`、`looksLikeProjectDirectory`；`src/runner.js` 的 `saveProject`、`selectProject`、`resolveProjectTarget`、`createRun`、`getState`；`src/store.js` | `test/project.test.mjs`、`test/store.test.mjs`、`test/plugin.test.mjs` |
@@ -194,17 +194,21 @@
 | `test/coverage.test.mjs` | `parseCoverageReport reads coverage.py coverage.json including missing lines and branches` | coverage.py totals/文件 summary、分支指标、`missing_lines` 与 `missing_branches` 映射为未覆盖位置 |
 | `test/coverage.test.mjs` | `parseCoverageReport reads LCOV line, function and branch records` | LCOV `DA`/`FN`/`FNDA`/`BRDA` 解析、未覆盖行/函数/分支、函数起始行查找、同名行去重取最大命中 |
 | `test/coverage.test.mjs` | `parseCoverageReport reads LCOV FN records with an end line` | LCOV `FN:<start>,<end>,<name>`（coverage.py 7.x）解析、函数未覆盖位置使用起始行 |
+| `test/coverage.test.mjs` | `parseCoverageReport parses LCOV function names with commas and numeric names` | 旧式 `FN:<start>,<name>` 且函数名含逗号或纯数字时不被误判为结束行；2.x 记录 `FN:<start>,<end>,obj,method` 保留逗号分隔的函数名；函数起始行定位正确 |
 | `test/coverage.test.mjs` | `parseCoverageReport falls back to LCOV LF/LH summary counters when no DA records exist` | 没有 `DA`/`FNDA`/`BRDA` 时使用 `LF`/`LH`、`FNF`/`FNH`、`BRF`/`BRH` 汇总；无逐行记录时 `uncoveredCount=0` |
 | `test/coverage.test.mjs` | `parseCoverageReport reports missing, empty, malformed and unsupported reports` | 路径不存在、空文件、非法 JSON、未知 JSON、未知文本、summary 缺行指标、传入目录的报错 |
 | `test/coverage.test.mjs` | `findCoverageReport prefers known candidates and honours a configured relative path` | 候选顺序（`coverage/lcov.info` 优先于根 `lcov.info`）、配置相对路径、配置缺失返回 `null`、`..` 与绝对路径越界拒绝 |
 | `test/coverage.test.mjs` | `applyCoverageGate applies an optional total or per-file threshold` | `threshold=0` 只记录（`passed=null`）、总阈值通过/失败、边界相等通过、`perFile` 仅列失败文件并计数、排序与全部达标 |
 | `test/coverage.test.mjs` | `collectCoverage reads the report, records the gate and exposes the relative report path` | 统一结构、相对报告路径、门禁字段、命令记录、`threshold=0`、配置报告缺失与自动发现缺失的错误信息 |
 | `test/coverage.test.mjs` | `collectCoverage rejects a coverage report that was not created or updated after the snapshot` | 运行前不存在、运行后新建的报告可通过；快照时已存在且未变化的报告被拒绝并给出门禁错误 |
+| `test/coverage.test.mjs` | `snapshotCoverageReports records snapshots for configured or candidate report files` | 未配置时记录全部候选报告的存在性/`mtimeMs`/大小（缺失为 `{exists:false}`）；配置报告时只快照该路径；配置路径越出项目目录被拒绝 |
+| `test/coverage.test.mjs` | `collectCoverage accepts an existing report updated after the snapshot` | 已存在报告内容与 mtime 完全不变时被拒绝；仅大小变化或仅 mtime 变化（`utimesSync` 固定时间）时被接受，覆盖“旧报告刷新”的正向分支 |
 | `test/coverage.test.mjs` | `coverageGateMessage describes total and per-file failures` | 未失败/`null` 返回空串、总覆盖率失败文案、`perFile` 最多列 5 个文件并追加剩余数量、0 个失败文件文案 |
 | `test/coverage-runner.test.mjs` | `verification runs the configured coverage command and records a passing gate` | 验证运行采用 `coverage.command` 而非 `testCommand`；记录 90% 覆盖率、`coverage.json`、`result.json.coverage`、摘要与报告 `## Coverage`/门禁通过 |
 | `test/coverage-runner.test.mjs` | `verification fails a passing test run when the coverage threshold is not met` | 测试通过但覆盖率 75% 低于 80% 时改为 `failed`，错误与摘要带门禁信息，退出码与计数保留，报告门禁失败 |
 | `test/coverage-runner.test.mjs` | `verification fails a passing test run when coverage is enabled but no report exists` | 启用覆盖率但自动发现不到报告：`failed`、`coverage=null`、`result.json` 无 `coverage`、摘要说明无法测量 |
 | `test/coverage-runner.test.mjs` | `verification rejects a coverage report left by an earlier run` | 运行前已有报告且命令未更新时：`failed`、`coverage=null`、错误提示报告未被本次运行更新 |
+| `test/coverage-runner.test.mjs` | `verification accepts an existing coverage report refreshed by the coverage command` | 运行前已有一份旧报告（40%），覆盖率命令重新写入 95% 报告时验证通过并记录新百分比与门禁通过，证明快照检查不会误杀本次新生成的报告 |
 | `test/coverage-runner.test.mjs` | `a disabled coverage setting is ignored even when its report is missing` | `coverage.enabled=false` 时忽略阈值和缺失报告，不写 `coverage.json`，正常运行通过 |
 | `test/coverage-runner.test.mjs` | `finalizeGenerate records coverage for a generated run and renders it in the report` | 生成运行按项目覆盖率配置读取报告、写 `coverage.json` 与 `result.json.coverage`、报告渲染覆盖率与门禁通过 |
 | `test/coverage-runner.test.mjs` | `finalizeGenerate turns a passing generated result into failed when the coverage gate fails` | 生成结果通过但覆盖率 40% 低于 80% 时改为 `failed`，保留测试计数并写入门禁错误 |
@@ -213,7 +217,7 @@
 | `test/coverage-runner.test.mjs` | `finalizeGenerate skips coverage measurement for a skipped code-change result` | `trigger=change` 的 `skipped` 结果在启用覆盖率且报告缺失时仍为 `skipped`，不测量覆盖率 |
 | `test/coverage-runner.test.mjs` | `saving a project merges partial coverage settings and publishes the normalized values` | 首次保存规范化命令/报告/两位小数阈值；仅更新 `threshold` 保留其他字段；关闭 `enabled` 保留阈值；非法阈值与越界报告被拒绝 |
 | `test/core.test.mjs` | `normalizeProject validates coverage gate settings and publishes them` | 缺省覆盖率、字段规范化、两位小数阈值、`publicProject` 发布；对数组/字符串/数字、未知字段、类型错误、过长命令、NUL 字符、绝对/盘符/`..` 报告、阈值越界、NaN、非布尔 `perFile` 全部拒绝 |
-| `test/core.test.mjs` | `buildGeneratePrompt explains an enabled coverage gate and its machine-readable report` | 启用覆盖率时提示覆盖率命令、阈值、报告路径、机器可读报告要求与禁止向 `result.json` 自加 coverage |
+| `test/core.test.mjs` | `buildGeneratePrompt explains an enabled coverage gate and its machine-readable report` | 启用覆盖率时提示覆盖率命令、阈值、报告路径、机器可读报告要求、必须写本次运行的新报告（旧报告不被接受）与禁止向 `result.json` 自加 coverage |
 | `test/verify.test.mjs` | `verification records structured coverage and a passing gate`、`verification fails the coverage gate even when the tests pass`、`verification prefers the coverage command over the test command`、`verification fails with an actionable error when an enabled coverage report is missing` | 验证路径覆盖率记录、门禁翻转、覆盖率命令优先于测试命令、缺失报告的可操作错误及 `result.json`/报告内容 |
 | `test/generate.test.mjs` | `finalizeGenerate attaches host-parsed coverage and writes it to result.json and the report`、`finalizeGenerate turns a passing result into a failed coverage gate`、`finalizeGenerate fails a passing result when an enabled coverage report is missing`、`a skipped code-change result does not require coverage` | 生成路径的覆盖率附带、门禁失败、缺失报告失败与 skipped 运行豁免 |
 | `test/api.test.mjs` | `the management API saves coverage settings and rejects invalid thresholds` | Web API 保存并规范化覆盖率配置、部分更新保留字段、非法阈值返回 400 |
@@ -257,17 +261,17 @@ node --test
 最近一次真实运行（2026-12-16，Node.js v24.22.3，win32，退出码 0）：
 
 ```text
-ℹ tests 109
+ℹ tests 113
 ℹ suites 0
-ℹ pass 109
+ℹ pass 113
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 5760.2346
+ℹ duration_ms 6290.2364
 ```
 
-即：109 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
+即：113 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。测试文件：
 
 ```text
 test/core.test.mjs
@@ -305,5 +309,5 @@ test/coverage-runner.test.mjs
 5. **平台差异**：测试在 win32 上运行；Linux/macOS 的路径分隔、`killTree` 进程组和 gh 查找分支没有在本机验证。`findRuntimePaths`/`withExtraPath` 通过显式 `platform` 参数覆盖了两种 PATH 形式，但真实运行时目录结构可能不同。
 6. **时间相关断言使用 mock.timers**：`finalizeGenerate` 的 750ms 重试只验证了调度逻辑，没有验证真实时间流逝；若未来调整重试延迟或次数，需要同步更新测试。
 7. **代码变化检查是启发式的**：只监控常见源码扩展名和 manifest；测试、文档、示例、依赖/构建产物、二进制及大于 512 KiB 的文件被忽略，超过 5000 个候选文件会报错；没有代码审查意义上的“功能”判定器，功能是否变化由新对话中的测试助手判断。远程仓库变化仅沿用现有 PR 监听，不检查默认分支，也不自动拉取/提交。
-8. **覆盖率解析与门禁的覆盖边界**：仓库的 `package.json` 没有覆盖率命令或覆盖率依赖，自动化测试仍主要使用手工构造的 Istanbul/coverage.py/LCOV 报告样本；仓库外的 `coverage-gate-demo` 已用真实 pytest-cov 7.1.0 / coverage.py 7.18.0 手工验证 coverage.py JSON/LCOV、真实门禁和旧报告拒绝。尚未覆盖真实 nyc/vitest 输出差异、超过 32 MiB 的报告、未覆盖位置 500 条/失败文件 100 条的截断上限，以及真实工具下的 `perFile` 和“测试本身失败时仍附加覆盖率”分支。Istanbul summary 与只有 `LF`/`LH` 等汇总计数的 LCOV 没有逐行/逐函数记录，当前实现报告 `uncovered=[]` 且 `uncoveredCount=0`。
+8. **覆盖率解析与门禁的覆盖边界**：仓库的 `package.json` 没有覆盖率命令或覆盖率依赖，自动化测试仍主要使用手工构造的 Istanbul/coverage.py/LCOV 报告样本；仓库外的 `coverage-gate-demo` 已用真实 pytest-cov 7.1.0 / coverage.py 7.18.0 手工验证 coverage.py JSON/LCOV、真实门禁和旧报告拒绝。旧报告快照检查的单元测试已覆盖“未新建”“已存在且未变化被拒”“仅大小变化或仅 mtime 变化被接受”“配置路径越界”以及验证/生成两条路径；但该检查只依据 `mtimeMs` 与大小，若工具在同一文件系统时间粒度内以相同大小重写报告，仍可能被误判为未更新（已通过固定时间/大小差异的确定性用例避免测试自身抖动）。尚未覆盖真实 nyc/vitest 输出差异、超过 32 MiB 的报告、未覆盖位置 500 条/失败文件 100 条的截断上限，以及真实工具下的 `perFile` 和“测试本身失败时仍附加覆盖率”分支。Istanbul summary 与只有 `LF`/`LH` 等汇总计数的 LCOV 没有逐行/逐函数记录，当前实现报告 `uncovered=[]` 且 `uncoveredCount=0`。
 9. **未发现生产缺陷**：本次所有用例通过，没有保留失败用例。若后续修改 `src/runner.js` 的队列/校验/计数逻辑或 `src/coverage.js` 的解析/门禁逻辑导致测试失败，应先判断是生产回归还是测试预期需要更新。

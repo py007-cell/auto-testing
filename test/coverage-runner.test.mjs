@@ -192,6 +192,39 @@ test('verification rejects a coverage report left by an earlier run', async () =
   }
 })
 
+test('verification accepts an existing coverage report refreshed by the coverage command', async () => {
+  const root = tempDirectory('auto-testing-coverage-verify-refresh-')
+  try {
+    const { service, projectDir } = createService({ root })
+    // Write the earlier report with different formatting so its size differs from the fresh one.
+    const staleReport = writeCoverageSummary(projectDir, 40)
+    writeFileSync(staleReport, JSON.stringify(summaryReport(projectDir, 40), null, 2), 'utf8')
+    const coverageCommandValue = coverageCommand(projectDir, 95)
+    await service.saveProject({
+      directory: projectDir,
+      testCommand: nodeCommand("console.log('# tests 1'); console.log('# pass 0'); console.log('# fail 1')", 1),
+      prWatch: { enabled: false },
+      coverage: {
+        enabled: true,
+        command: coverageCommandValue,
+        report: 'coverage/coverage-summary.json',
+        threshold: 80,
+      },
+    })
+
+    const run = await verifyOnce(service)
+
+    assert.equal(run.status, 'passed')
+    assert.deepEqual(run.tests, { passed: 2, failed: 0, total: 2 })
+    assert.equal(run.coverage.percent, 95)
+    assert.equal(run.coverage.threshold, 80)
+    assert.equal(run.coverage.passed, true)
+    assert.equal(run.coverage.command, coverageCommandValue)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('a disabled coverage setting is ignored even when its report is missing', async () => {
   const root = tempDirectory('auto-testing-coverage-verify-disabled-')
   try {

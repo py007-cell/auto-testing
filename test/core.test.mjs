@@ -330,6 +330,8 @@ test('buildGeneratePrompt explains an enabled coverage gate and its machine-read
   assert.match(prompt, /Coverage gate: minimum 85% of lines per file/)
   assert.match(prompt, /report path: coverage\/coverage-final\.json/)
   assert.match(prompt, /machine-readable report/)
+  assert.match(prompt, /Write a fresh report during this run/i)
+  assert.match(prompt, /a report that already existed before the run is not accepted/i)
   assert.match(prompt, /do not add a coverage object to result\.json/)
 })
 

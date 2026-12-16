@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
+  COVERAGE_REPORT_CANDIDATES,
   applyCoverageGate,
   collectCoverage,
   coverageGateMessage,
@@ -268,6 +269,43 @@ test('parseCoverageReport reads LCOV FN records with an end line', () => {
   }
 })
 
+test('parseCoverageReport parses LCOV function names with commas and numeric names', () => {
+  const root = tempDirectory('auto-testing-coverage-lcov-fn-names-')
+  try {
+    const report = writeReport(root, 'coverage/lcov.info', [
+      `SF:${join(root, 'src', 'a.js')}`,
+      'FN:3,5,obj,method',
+      'FN:8,42',
+      'FN:12,9,run',
+      'FNDA:0,obj,method',
+      'FNDA:0,42',
+      'FNDA:0,run',
+      'DA:3,0',
+      'DA:8,0',
+      'DA:12,0',
+      'LF:3',
+      'LH:0',
+      'FNF:3',
+      'FNH:0',
+      'end_of_record',
+    ].join('\n'))
+
+    const parsed = parseCoverageReport(report, { root })
+
+    assert.equal(parsed.functions.covered, 0)
+    assert.equal(parsed.functions.total, 3)
+    assert.deepEqual(
+      parsed.uncovered.map(item => [item.line, item.kind]),
+      [
+        [3, 'line'], [8, 'line'], [12, 'line'],
+        [3, 'function'], [8, 'function'], [12, 'function'],
+      ],
+    )
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('parseCoverageReport falls back to LCOV LF/LH summary counters when no DA records exist', () => {
   const root = tempDirectory('auto-testing-coverage-lcov-summary-')
   try {
@@ -443,6 +481,75 @@ test('collectCoverage rejects a coverage report that was not created or updated 
     assert.throws(
       () => collectCoverage({ root, report: 'coverage/coverage-summary.json', threshold: 80, before: stale }),
       /coverage report at coverage\/coverage-summary\.json was not updated by this run/i,
+    )
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('snapshotCoverageReports records snapshots for configured or candidate report files', () => {
+  const root = tempDirectory('auto-testing-coverage-snapshot-')
+  try {
+    writeReport(root, 'coverage/lcov.info', 'TN:\n')
+
+    const all = snapshotCoverageReports(root)
+    const candidates = COVERAGE_REPORT_CANDIDATES.map(candidate => join(root, candidate))
+    assert.deepEqual(Object.keys(all).sort(), [...candidates].sort())
+    const existing = all[join(root, 'coverage', 'lcov.info')]
+    assert.equal(existing.exists, true)
+    assert.equal(typeof existing.mtimeMs, 'number')
+    assert.ok(existing.size > 0)
+    assert.deepEqual(all[join(root, 'lcov.info')], { exists: false })
+    assert.deepEqual(all[join(root, 'coverage.json')], { exists: false })
+
+    const configured = snapshotCoverageReports(root, 'reports/custom.json')
+    const target = join(root, 'reports', 'custom.json')
+    assert.deepEqual(Object.keys(configured), [target])
+    assert.deepEqual(configured[target], { exists: false })
+    assert.throws(
+      () => snapshotCoverageReports(root, '../outside.json'),
+      /must stay inside the project directory/i,
+    )
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('collectCoverage accepts an existing report updated after the snapshot', () => {
+  const root = tempDirectory('auto-testing-coverage-updated-')
+  try {
+    const content = JSON.stringify({
+      total: { lines: { total: 4, covered: 3 }, statements: { total: 4, covered: 3 } },
+      [join(root, 'src', 'a.js')]: {
+        lines: { total: 4, covered: 3 },
+        statements: { total: 4, covered: 3 },
+      },
+    })
+    const report = writeReport(root, 'coverage/coverage-summary.json', content)
+    const fixed = new Date('2024-01-01T00:00:00.000Z')
+    utimesSync(report, fixed, fixed)
+
+    const unchanged = snapshotCoverageReports(root, 'coverage/coverage-summary.json')
+    writeFileSync(report, content, 'utf8')
+    utimesSync(report, fixed, fixed)
+    assert.throws(
+      () => collectCoverage({ root, report: 'coverage/coverage-summary.json', before: unchanged }),
+      /was not updated by this run/i,
+    )
+
+    const beforeSize = snapshotCoverageReports(root, 'coverage/coverage-summary.json')
+    writeFileSync(report, `${content}\n`, 'utf8')
+    assert.equal(
+      collectCoverage({ root, report: 'coverage/coverage-summary.json', before: beforeSize }).percent,
+      75,
+    )
+
+    const beforeTime = snapshotCoverageReports(root, 'coverage/coverage-summary.json')
+    const later = new Date('2024-06-01T00:00:00.000Z')
+    utimesSync(report, later, later)
+    assert.equal(
+      collectCoverage({ root, report: 'coverage/coverage-summary.json', before: beforeTime }).percent,
+      75,
     )
   } finally {
     removeDirectory(root)

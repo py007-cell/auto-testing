@@ -42,12 +42,17 @@ export function createService({ root, ctx = {}, serviceClass = AutoTesting, ...o
 
 export async function configureProject(service, {
   directory, testCommand = '', integrationCommand = '', repo = 'owner/name', coverage,
+  apiE2eCommand = '', apiE2eRequiredEnv, browserE2eCommand = '', benchmarkCommand = '',
 } = {}) {
   await service.saveProject({
     repo,
     directory,
     testCommand,
     integrationCommand,
+    apiE2eCommand,
+    ...(apiE2eRequiredEnv === undefined ? {} : { apiE2eRequiredEnv }),
+    browserE2eCommand,
+    benchmarkCommand,
     ...(coverage === undefined ? {} : { coverage }),
     prWatch: { enabled: false },
   })

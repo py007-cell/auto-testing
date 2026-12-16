@@ -1,20 +1,23 @@
 # auto-testing
 
-一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试资产和测试日志；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试和回归测试。可选的覆盖率门禁会解析机器可读覆盖率报告，记录结构化覆盖率并在低于项目阈值时让运行失败。集成测试会先生成真实入口、边界和场景计划，并由宿主独立复跑命令。
+一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试资产和测试日志；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试和回归测试。可选的覆盖率门禁会解析机器可读覆盖率报告，记录结构化覆盖率并在低于项目阈值时让运行失败。集成、API E2E 和浏览器 E2E 生成会先写入计划，并由宿主独立复跑命令；性能基准会先写入固定负载和预算计划。
 
-> **当前阶段：单元测试、集成测试、覆盖率门禁和回归测试。** 回归测试优先使用项目已有的确定性回放命令；没有套件时由对话建立测试套件和影响面清单。集成测试通过侧边栏或对话手动生成/验证，生成后由宿主独立复跑集成命令。PR 监听会运行已启用的单元测试与回归回放；回归按影响面选择用例，无法安全选择时回退全量。PR 监听和本地代码变化检查暂不触发集成测试。组合测试、真实 API e2e、浏览器 e2e 和性能基准尚未实现。
+> **当前阶段：单元测试、集成测试、API E2E、浏览器 E2E、性能基准、覆盖率门禁和回归测试。** 回归测试优先使用项目已有的确定性回放命令；没有套件时由对话建立测试套件和影响面清单。集成、API E2E 和浏览器 E2E 通过侧边栏或对话手动生成/验证，生成时先生成机器可读场景计划，完成后由宿主独立复跑命令。性能基准生成时先声明固定合成负载、采样和预算，命令必须在超预算时失败并由宿主复跑。PR 监听会运行已启用的单元测试与回归回放；回归按影响面选择用例，无法安全选择时回退全量。PR 监听和本地代码变化检查暂不触发集成、API E2E、浏览器 E2E 或基准测试。组合测试和会话快照尚未实现。
 
-> 覆盖率是独立的结构化结果与门禁层：每个项目可配置覆盖率命令、报告路径、行覆盖率阈值（可按文件）和只记录模式。verify 与生成运行都由宿主解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 或 LCOV 报告，把指标、未覆盖位置和门禁结果写入运行记录、`result.json`、`report.md` 与侧边栏。插件不安装覆盖率依赖；启用覆盖率但报告缺失、无法解析或不是本次运行生成时，运行会失败并给出可操作的错误。覆盖率门禁适用于单元测试；集成运行由计划、场景结果和宿主复跑校验。
+> 覆盖率是独立的结构化结果与门禁层：每个项目可配置覆盖率命令、报告路径、行覆盖率阈值（可按文件）和只记录模式。verify 与生成运行都由宿主解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 或 LCOV 报告，把指标、未覆盖位置和门禁结果写入运行记录、`result.json`、`report.md` 与侧边栏。插件不安装覆盖率依赖；启用覆盖率但报告缺失、无法解析或不是本次运行生成时，运行会失败并给出可操作的错误。覆盖率门禁仅适用于单元测试；集成、API E2E、浏览器 E2E 和基准运行由计划、证据和宿主复跑校验。
 
 ## 它做什么
 
-- **多项目侧边栏**：本地项目和 GitHub 项目都可以登记，GitHub 仓库可选。每个项目独立保存目录、单元/集成测试命令、回归命令、PR 开关、本地代码检查开关/间隔、运行记录、测试资产和测试日志。面板按 **概览 / 套件 / 时机 / 历史 / 资产 / 设置** 分区；单元测试、集成测试和回归测试可直接使用，E2E/基准和定时触发以禁用占位保留。
-- **对话中登记本地项目并生成测试**：在对话里要求助手测试当前项目，或给刚完成的本地功能补测试时，助手调用 `auto_testing` 的 `unit` 或 `integration` 动作。插件会按当前对话工作目录或显式目录自动登记本地项目、选中它，并把测试任务排队到**当前对话的下一轮**继续执行，不新开对话窗口。侧边栏的生成按钮仍会新建测试对话。
+- **多项目侧边栏**：本地项目和 GitHub 项目都可以登记，GitHub 仓库可选。每个项目独立保存目录、单元/集成/API E2E/浏览器 E2E/基准测试命令及其配置、回归命令、PR 开关、本地代码检查开关/间隔、运行记录、测试资产和测试日志。面板按 **概览 / 套件 / 时机 / 历史 / 资产 / 设置** 分区；单元测试、集成测试、API E2E、浏览器 E2E、性能基准和回归测试都可直接生成或运行，定时触发以禁用占位保留。
+- **对话中登记本地项目并生成测试**：在对话里要求助手测试当前项目，或给刚完成的本地功能补测试时，助手调用 `auto_testing` 的 `unit`、`integration`、`api_e2e`、`browser_e2e` 或 `benchmark` 动作。插件会按当前对话工作目录或显式目录自动登记本地项目、选中它，并把测试任务排队到**当前对话的下一轮**继续执行，不新开对话窗口。侧边栏的生成按钮仍会新建测试对话。
 - **本地代码变化检查（可选）**：每个项目可以设置 1–1440 分钟的检查间隔；首次启用只建立快照基线，之后发现本地源码新增、修改或删除时，新开一个测试对话并在提示词中附上变更摘要，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化继续由 PR 监听处理。
-- **测试资产与日志**：侧边栏按项目列出生成的测试文件、测试文档、集成计划和运行报告，点击可查看文件内容；运行记录按项目展示命令、错误、完整测试输出和完整错误日志。
+- **测试资产与日志**：侧边栏按项目列出生成的测试文件、测试文档、测试计划和运行报告，点击可查看文件内容；运行记录按项目展示命令、错误、完整测试输出和完整错误日志。
 - **结构化覆盖率门禁**：可选测量行覆盖率、statements、branches 和 functions，设置总阈值或按文件阈值；运行记录保存结构化覆盖率、低覆盖文件列表和精确的未覆盖 `file:line:column` 位置，侧边栏可查看，门禁失败时运行标记为 `failed`。
-- **直接验证**：`verify` 动作或侧边栏按钮直接在当前本地工作树运行已配置/自动识别的单元或集成测试命令，不新建对话。
+- **直接验证**：`verify` 动作或侧边栏按钮直接在当前本地工作树运行已配置/自动识别的测试命令，不新建对话；`type` 选择 unit、integration、api_e2e、browser_e2e 或 benchmark。
 - **集成测试**：生成运行先写 `integration-plan.json`，声明真实入口、替换的外部边界、共享 harness 和每个场景的 oracle/证据；随后写测试、`docs/testing/integration-tests.md` 和结果。宿主会校验计划、场景覆盖和生产源码是否被改动，并独立复跑集成命令。
+- **API E2E**：面向项目公开 API 或服务入口。生成先写 `api_e2e` 场景计划，声明入口、外部依赖、场景 oracle/证据和命令；宿主校验场景覆盖、生产源码保护和独立复跑。配置 `apiE2eRequiredEnv` 后，宿主会在启动生成或验证前检查这些环境变量名是否存在，不会读取或保存其值；命令退出成功但所有测试都被跳过也会判为失败，避免“无密钥却绿色”的假通过。
+- **浏览器 E2E**：驱动真实浏览器和真实应用入口，计划要求 `entry.kind: "browser"`，并记录场景、用户可见 oracle 与独立证据。生成提示要求使用项目现有浏览器框架、确定性外部边界、稳定定位器和状态等待，避免固定 sleep 与 `networkidle`。
+- **性能基准**：生成先写 `benchmark` 计划，声明固定合成负载、预热/采样和每个指标的预算与比较方式。结果记录指标值、样本数和环境信息；宿主校验计划/指标覆盖与预算，并独立复跑基准命令。超预算必须由项目命令以非零退出状态体现。
 - **回归测试**：优先自动识别项目已有的 `test:regression` / `test:snapshot` 命令及录制、刷新脚本和 fixture 目录；回放只读并 fail-closed 地检查意外写入。PR 可按影响面清单选择受影响用例，缺少验证、清单、选择命令或出现未映射变更时回退全量。没有套件时通过 `regression` 的 `generate` 模式在对话中建立测试套件和影响面清单。
 - **GitHub PR 提交触发**：GitHub 项目开启监听后，插件轮询打开的 PR。每个新的 head commit 都会进入队列，在从 PR 拉取的独立 git worktree 中运行单元测试和已启用的回归回放，记录日志和报告。
 - **运行记录**：侧边栏展示每个项目的运行状态、测试计数、对话入口、资产和文档路径；每次运行在状态目录写入可追溯的报告。
@@ -35,12 +38,16 @@
    - **GitHub 仓库（可选）**：例如 `https://github.com/py007-cell/auto-testing`；纯本地项目留空；
    - **单元测试命令**：可留空，按项目自动识别；
    - **集成测试命令**：可留空，尝试识别 `test:integration` 脚本或 pytest/vitest 的 `tests/integration` 目录；
+   - **API E2E 命令**：可留空，尝试识别 `test:api-e2e`、`test:e2e:api`、`api:e2e` 等脚本；有明确浏览器脚本时的 `test:e2e` 也会作为 API E2E；没有浏览器执行器时 `test:e2e` 作为回退；
+   - **必需的 API 环境变量**：可选，逗号或换行分隔的变量名；每次 API E2E 生成/验证前，宿主只检查它们是否存在，不读取或保存值；
+   - **浏览器 E2E 命令**：可留空，尝试识别 `test:web`、`test:browser` 等脚本及 Playwright/Cypress 配置；
+   - **性能基准命令**：可留空，尝试识别 `test:bench`、`benchmark`、`bench`、`test:perf` 等脚本；有 vitest 和 `benchmarks` 目录时也可识别 `vitest bench`；
    - **每个新 PR 提交都运行测试**：仅 GitHub 项目可用，本地项目会自动关闭。
    - **定期检查本地代码变化**：可选，默认关闭；开启后可填写 1–1440 分钟的检查间隔（默认 5 分钟）。首次开启或修改目录时只建立基线。
    - **测量覆盖率**：可选；填写覆盖率命令、报告路径（可留空自动查找）、行覆盖率阈值（0 只管记录不门禁）和是否按文件应用阈值。
    - **回归测试**：在「设置 · 回归测试」中维护回放命令、录制/刷新命令、`{tests}` 选测命令模板、fixture 目录、影响面清单路径和 PR 开关；新建项目时若存在显式的 `test:regression` 或 `test:snapshot` 脚本，会先自动识别并填入。
 3. 点击 **保存设置**。如果开启了 PR 监听，保存时会把当前已经打开的 PR 记录为基线，这些 PR 不会立即运行；之后新开的 PR 或新的提交会运行。开启本地代码检查时，保存会建立当前源码基线，不立即触发对话。
-4. 在面板点击 **生成单元测试**、**生成集成测试** 或 **生成回归测试** 会新开对应的测试对话；在对话里要求助手调用 `auto_testing` 时，任务会在当前对话继续执行，不新开窗口。真实项目可以直接在对话里说：“这是一个本地项目，帮我测试刚完成的功能”；插件会自动登记该目录并选中项目。
+4. 在面板点击对应的生成或运行按钮会新开对应的测试对话（或直接运行）；在对话里要求助手调用 `auto_testing` 时，任务会在当前对话继续执行，不新开窗口。真实项目可以直接在对话里说：“这是一个本地项目，帮我测试刚完成的功能”；插件会自动登记该目录并选中项目。
 
 ## 在对话里使用
 
@@ -50,10 +57,13 @@
 |---|---|---|
 | `unit` | 在当前对话的下一轮继续执行，不新建对话会话；侧边栏生成仍新开对话 | `focus` 可选；`directory` 可指向本地项目并自动登记；`wait` 被忽略 |
 | `integration` | 生成集成测试并按计划验证真实入口、边界和场景；在当前对话的下一轮继续执行 | `focus` 可选；`directory` 可指向本地项目并自动登记；`wait` 被忽略 |
-| `verify` | 在当前本地工作树直接运行现有单元或集成测试命令；`type` 默认 `unit` | `type: "unit" \| "integration"`；`directory` 可选；`wait`，`maxWaitSeconds` |
+| `api_e2e` | 生成 API E2E，写场景计划、suite 文档和结果；宿主校验场景覆盖、生产源码保护并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
+| `browser_e2e` | 生成真实浏览器 E2E，写 browser 场景计划、suite 文档和结果；宿主追踪浏览器入口并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
+| `benchmark` | 生成性能基准，写固定负载、采样和预算计划；宿主校验指标/预算并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
+| `verify` | 在当前本地工作树直接运行现有测试命令；`type` 默认 `unit` | `type: "unit" \| "integration" \| "api_e2e" \| "browser_e2e" \| "benchmark"`；`directory` 可选；`wait`，`maxWaitSeconds` |
 | `regression` | 生成/回放/录制/刷新回归测试；`generate` 排队到当前对话，`verify` 运行只读回放，`record`/`refresh` 需要显式确认 | `mode`：`generate`/`verify`/`record`/`refresh`，省略时已有回放命令则 `verify`，否则 `generate`；`confirm`；`focus` |
 | `status` | 查询运行；省略 `runId` 时列出项目和最近运行 | `runId` |
-| `configure` | 创建或更新项目设置（与侧边栏共用） | `directory` 或 `projectId`，可选 `repo`、`testCommand`、`integrationCommand`、`coverage`、`regression`、`prWatch`、`codeWatch`、`codeIntervalMinutes` |
+| `configure` | 创建或更新项目设置（与侧边栏共用） | `directory` 或 `projectId`，可选 `repo`、`testCommand`、`integrationCommand`、`apiE2eCommand`、`apiE2eRequiredEnv`、`browserE2eCommand`、`benchmarkCommand`、`coverage`、`regression`、`prWatch`、`codeWatch`、`codeIntervalMinutes` |
 | `check_prs` | 立即检查一次 GitHub 项目的 PR | 可选 `projectId`/`directory` |
 
 示例：
@@ -70,6 +80,20 @@
 
 ```json
 { "action": "integration", "focus": "订单创建从 HTTP 入口到数据库的协作" }
+```
+
+要求 API E2E、浏览器 E2E 或性能基准：
+
+```json
+{ "action": "api_e2e", "focus": "创建订单与查询订单的真实 HTTP 流程" }
+{ "action": "browser_e2e", "focus": "登录后在浏览器中创建订单的完整流程" }
+{ "action": "benchmark", "focus": "启动后首个请求的延迟预算" }
+```
+
+直接运行并选择套件：
+
+```json
+{ "action": "verify", "type": "api_e2e" }
 ```
 
 直接运行已有集成命令：
@@ -104,7 +128,7 @@
 
 ## 生成的测试对话
 
-从侧边栏生成或由本地代码变化触发时，插件创建标题形如 `auto-testing · <项目名> · <短运行 ID>` 的新对话（使用 DSH 的 `standard` preset）；集成测试生成标题带有 `integration`；从对话触发的 `unit` 或 `integration` 不新建对话，而是在当前对话的下一轮继续执行。PR 运行使用 `auto-testing · PR #<编号> · <项目名或仓库>`。本地项目没有 GitHub 仓库时，提示词会明确说明不要执行任何 GitHub、fetch、push 或 PR 操作。
+从侧边栏生成或由本地代码变化触发时，插件创建标题形如 `auto-testing · <项目名> · <短运行 ID>` 的新对话（使用 DSH 的 `standard` preset）；集成测试生成标题带有 `integration`，其他套件分别带有 `api e2e`、`browser e2e`、`benchmark` 或 `regression`；从对话触发的生成动作不新建对话，而是在当前对话的下一轮继续执行。PR 运行使用 `auto-testing · PR #<编号> · <项目名或仓库>`。本地项目没有 GitHub 仓库时，提示词会明确说明不要执行任何 GitHub、fetch、push 或 PR 操作。
 
 - 阅读 README、需求/设计文档、manifest、现有测试和实现代码；
 - 针对指定功能补充确定性的单元测试，覆盖关键代码路径、错误和边界；
@@ -118,6 +142,12 @@
 约束包括：只能修改测试、测试辅助和测试文档，不能为了通过测试而改生产代码；发现生产 bug 时保留失败测试并报告；不能 commit、push 或创建 PR；不得引入组合、API e2e、会话快照、浏览器 e2e 或性能测试。项目已有文档语言时沿用该语言，否则使用中文。
 
 **集成测试生成**使用同一套对话流程，但先生成并保存一个机器可读的集成计划（推荐 `tests/integration/plan.json`）：声明真实入口、替换的外部边界、共享 harness 和每个场景的 oracle/证据。随后写入集成测试、`docs/testing/integration-tests.md` 和结果。宿主会在开始时记录生产源码哈希，结束时检查已有生产源码未被修改或删除；随后校验计划结构、场景覆盖和路径，并独立复跑集成命令。只有宿主复跑通过且结果报告通过时，运行才标记为 `passed`。集成运行不套用单元测试的覆盖率门禁。
+
+**API E2E 生成**沿用计划/场景/证据协议（`tests/api-e2e/plan.json`、`suiteDoc` 和 `scenarios`），但在计划中声明 API 入口和可替换的外部提供方，提示词参考 DSH 的 real-API e2e 流程：使用真实协议，禁止把被测 API 换成 mock，凭据只来自环境或项目已有测试配置，不在仓库、日志或结果中写入密钥。`apiE2eRequiredEnv` 会在运行前做预检；没有配置预检时，命令退出成功但所有测试被跳过（或运行器报告零个已执行测试）仍判为失败，避免无凭据伪绿色。
+
+**浏览器 E2E 生成**写入 `tests/browser-e2e/plan.json`、`docs/testing/browser-e2e-tests.md` 和结果。提示词参考 DSH 的 keyless browser-e2e 车道：保持真实浏览器、真实应用组成和真实客户端/服务端传输，只替换昂贵或不稳定的外部边界；要求场景 oracle、用户可见或独立宿主侧证据、稳定定位器、确定性视图/语言/时区、状态等待和失败证据，禁止用 `networkidle` 或零散 sleep 作为同步手段。没有可用浏览器或 runner 时报告阻塞，不把浏览器场景降级成 HTTP-only/jsdom 测试。
+
+**性能基准生成**写入 `tests/benchmark/plan.json`、`docs/testing/benchmark-tests.md` 和结果。计划必须给出固定合成负载、预热/采样和每个指标的预算/比较方式；结果记录真实指标值、样本数和环境信息。宿主校验计划的指标覆盖和预算，并独立复跑基准命令。项目命令必须在超出预算时以非零退出码失败；宿主复跑失败的基准不能因为生成结果声称通过而变为通过。基准运行不套用单元覆盖率门禁。
 
 **权限说明**：为了让新对话在无人值守时能写文件、运行测试，侧边栏生成和本地代码变化创建的新对话被设为 `danger-full-access`。从对话触发的测试在当前对话中执行，沿用该对话已有的权限和工作区规则，插件不会自动提升权限；写项目文件或运行测试命令（例如需要子进程的 `node --test`）可能触发当前会话的沙箱升级/工具审批，测试助手会在原对话中请求批准。新对话仍然受上述行为约束，但拥有与当前用户相同的本机权限。不要将插件指向不受信任的仓库。
 
@@ -134,7 +164,14 @@
 - DSH 自带的 Node/Python 运行时会加入子进程 PATH，因此即使 `node` 不在系统 PATH 上，`node --test` 也能运行；
 - stdout/stderr 分别写入运行目录，命令退出码、测试计数（可识别 Node TAP、Jest、Vitest、pytest、Mocha 摘要）和超时状态会被记录。
 
-当 `verify` 指定 `type: "integration"` 时，使用 `integrationCommand`；留空时尝试识别 `package.json` 的 `scripts.test:integration`、`scripts.integration`、`scripts.test:int`，以及 pytest/vitest 项目的 `tests/integration` 目录。集成运行不套用覆盖率门禁。
+当 `verify` 指定套件时，分别使用对应配置，未配置时尝试识别：
+
+- `integration`：`integrationCommand`，`test:integration`/`integration`/`test:int` 脚本，以及 pytest/vitest 的 `tests/integration` 目录；
+- `api_e2e`：`apiE2eCommand`，`test:api-e2e`/`test:e2e:api`/`api:e2e`/`api-e2e`/`test:api`，以及无浏览器执行器或存在明确浏览器脚本时的 `test:e2e`；
+- `browser_e2e`：`browserE2eCommand`，`test:web`/`test:browser`/`test:e2e:browser`/`browser:e2e`，或 Playwright/Cypress 配置与依赖；
+- `benchmark`：`benchmarkCommand`，`test:bench`/`test:benchmark`/`benchmark`/`bench`/`test:perf`/`perf`，或 vitest `benchmarks` 目录。
+
+除单元测试外的套件不套用覆盖率门禁。API E2E/浏览器 E2E/基准运行会拒绝“命令退出 0 但所有测试被跳过”的情况；性能基准不要求测试计数，但必须由命令体现预算是否通过。
 
 PR 检查的具体行为：
 
@@ -142,11 +179,30 @@ PR 检查的具体行为：
 - 通过 `gh pr list` 读取打开的 PR（包括草稿），草稿也会被测试；
 - 第一次成功检查只建立基线；之后按 `(PR number, headSha)` 去重，只有在 PR 新开、重新打开、关闭后重开或 headSha 变化时才会排队；
 - 拉取 `refs/pull/<number>/head` 到 `refs/auto-testing/pr/<number>`，核对 headSha 后创建分离式 worktree，测试在 worktree 中运行；
-- 每个新的 PR head 会运行单元测试；项目启用回归且 `runOnPr` 为真时，还会排队一个回归回放运行。回归只有在项目已通过全量验证、清单与选测命令可用且 PR 文件均可映射时才选择子集；否则回退全量。录制和刷新永远不会由 PR 触发；集成测试目前不随 PR 自动运行；
+- 每个新的 PR head 会运行单元测试；项目启用回归且 `runOnPr` 为真时，还会排队一个回归回放运行。回归只有在项目已通过全量验证、清单与选测命令可用且 PR 文件均可映射时才选择子集；否则回退全量。录制和刷新永远不会由 PR 触发；集成、API E2E、浏览器 E2E 和性能基准目前不随 PR 自动运行；
 - 测试结束后移除该 worktree（失败时报告会注明是否成功移除），日志和结果留在状态目录；
 - 所有运行串行执行：同一本地目录不会被多个自动测试同时改动。
 
 **依赖限制**：PR worktree 是干净 checkout，不包含本地 `node_modules` 或其他未跟踪依赖。需要安装依赖的项目请把安装步骤放进测试命令，例如 `npm ci && npm test`，或先确保测试所需的依赖已随仓库提供。
+
+## API E2E、浏览器 E2E 与性能基准
+
+这三个套件与 unit/integration/regression 并列，通常从侧边栏或 `auto_testing` 的对应动作手动生成/验证；PR 监听、本地代码变化检查暂不自动触发它们。每个套件都有自己的命令、计划、文档和结果校验，生成运行不套用单元测试覆盖率门禁。
+
+| 套件 | 项目设置 | 生成产物（推荐路径） | 宿主校验 |
+|---|---|---|---|
+| `api_e2e` | `apiE2eCommand`、`apiE2eRequiredEnv` | `tests/api-e2e/plan.json`、`docs/testing/api-e2e-tests.md` | API 场景计划、场景覆盖/证据、生产源码保护、必需环境变量预检、独立复跑、拒绝全部跳过 |
+| `browser_e2e` | `browserE2eCommand` | `tests/browser-e2e/plan.json`、`docs/testing/browser-e2e-tests.md` | 必须声明 `entry.kind: "browser"`；场景覆盖/证据、生产源码保护、独立复跑、拒绝全部跳过 |
+| `benchmark` | `benchmarkCommand` | `tests/benchmark/plan.json`、`docs/testing/benchmark-tests.md` | 固定负载/采样/指标定义、预算比较、计划覆盖、生产源码保护、独立复跑 |
+
+- 生成结果必须写 `result.json`：API/浏览器 E2E 使用 `suiteDoc`、`plan`、`scenarios` 和命令；性能基准使用 `suiteDoc`、`plan`、`benchmark.metrics` 和命令。
+- 计划的 `version` 必须为 1，`suite` 必须与套件一致；plan 会被校验后复制到运行目录，作为资产可查看。
+- 生成开始前保存生产源码哈希，结束时检查已有生产源码未被修改或删除；只允许测试、测试辅助、测试配置和文档变化。
+- API E2E 的 `apiE2eRequiredEnv` 只保存环境变量名，不保存也不输出值；缺少变量时生成/验证在启动命令前失败。
+- API E2E 命令退出成功但测试全部跳过（或解析到没有任何已执行测试）会判定失败；这对应 DSH real-API e2e 的“缺少密钥不能产生假绿色”原则。没有配置预检时，项目仍可通过自跳过支持无密钥 CI，但 auto-testing 不会把全跳过记为通过。
+- 浏览器套件提示词要求复用项目现有 Playwright/Cypress 等配置、真实浏览器和真实应用入口，仅替换外部不确定边界；不要求插件内置浏览器，也不支持把浏览器场景降级为 HTTP-only 测试。浏览器快照的 record/refresh 目前由项目自己的命令负责，本插件没有单独的浏览器录制模式。
+- 基准计划必须声明固定合成输入、预热/采样、指标、单位、预算和比较方式；结果记录真实指标、样本数和环境信息。宿主校验计划/指标/预算并独立复跑命令。宿主不解析任意第三方的基准输出格式；项目命令必须自己在预算失败时非零退出，否则无法证明预算被强制执行。
+- 三个套件的结果、计划和文档都会出现在侧边栏的历史/资产中；API E2E/浏览器 E2E 运行失败时保留命令输出和宿主复跑日志，基准运行还在详情中显示指标和预算判定。
 
 ## 回归测试
 
@@ -267,20 +323,23 @@ $DSH_HOME/state/auto-testing/<profile>/
 <stateDir>/
   state.json                 # 多项目配置、每个项目的 PR 基线、最近运行（不含凭据）
   runs/<run-id>/
-    prompt.md                # unit/integration/regression 生成对话的提示
+    prompt.md                # 生成对话的提示（按套件选择）
     result.json              # 结构化结果（生成对话或验证进程写入）
     integration-plan.json    # 宿主复制的集成计划快照
-    source-before.json       # 集成生成开始前的生产源码哈希
+    api-e2e-plan.json        # API E2E 计划快照
+    browser-e2e-plan.json    # 浏览器 E2E 计划快照
+    benchmark-plan.json      # 性能基准计划快照
+    source-before.json       # 集成/API E2E/浏览器 E2E/基准生成开始前的生产源码哈希
     coverage.json            # 结构化覆盖率结果与门禁（启用覆盖率时）
     report.md                # 统一的可读运行报告
-    stdout.log / stderr.log  # verify 运行或宿主集成复跑
+    stdout.log / stderr.log  # verify 运行或宿主复跑
   code-watch/<project-hash>/
     manifest.json            # 源码路径与内容哈希快照
     objects/                 # 内容寻址的源码快照，用于 diff
   worktrees/<run-id>/        # PR 验证期间的临时 worktree
 ```
 
-`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、单元/集成测试命令、运行类型、覆盖率设置、回归设置与最近验证状态、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。运行记录中的 `testFiles`、`unitDocPath`、`integrationDocPath`、`planPath`、`planArtifactPath`、`harnessFiles`、`reportPath`、`resultPath`、`coveragePath`、`stdoutLogPath` 和 `stderrLogPath` 构成侧边栏可查看的测试资产和日志；查看接口只允许读取该次运行登记过的文件。回归运行还会记录命令类型、全量/选测、选中的测试、影响面原因、fixture 变更和意外写入；集成运行记录计划哈希、场景结果、Host 复跑日志和证据。这些内容在 `result.json` 和 `report.md` 中可追溯。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
+`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、单元/集成/API E2E/浏览器 E2E/基准测试命令、API 必需环境变量名、运行类型、覆盖率设置、回归设置与最近验证状态、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。运行记录中的 `testFiles`、`unitDocPath`、`integrationDocPath`、`suiteDocPath`、`planPath`、`planArtifactPath`、`harnessFiles`、`reportPath`、`resultPath`、`coveragePath`、`stdoutLogPath` 和 `stderrLogPath` 构成侧边栏可查看的测试资产和日志；查看接口只允许读取该次运行登记过的文件。回归运行记录命令类型、全量/选测、选中的测试、影响面原因、fixture 变更和意外写入；集成/API E2E/浏览器 E2E 生成记录计划哈希、场景结果、Host 复跑日志和证据；基准运行记录指标、预算、样本数、环境信息和 Host 复跑日志。这些内容在 `result.json` 和 `report.md` 中可追溯。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
 
 ## 配置项
 
@@ -293,7 +352,7 @@ bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
 | `generateTimeoutMinutes` | `30` | 生成对话的超时，1–240 分钟 |
 | `verifyTimeoutMinutes` | `20` | 直接验证/PR 验证命令的超时，1–240 分钟 |
 
-项目级的 `testCommand`、`integrationCommand`、`coverage`、`regression`、`prWatch` 与 `codeWatch`/`codeIntervalMinutes` 在侧边栏或 `auto_testing` 的 `configure` 动作中设置，不属于上面的 Host 级配置。
+项目级的 `testCommand`、`integrationCommand`、`apiE2eCommand`、`apiE2eRequiredEnv`、`browserE2eCommand`、`benchmarkCommand`、`coverage`、`regression`、`prWatch` 与 `codeWatch`/`codeIntervalMinutes` 在侧边栏或 `auto_testing` 的 `configure` 动作中设置，不属于上面的 Host 级配置。`apiE2eRequiredEnv` 只保存变量名，不保存值。
 
 示例（写入 profile patch）：
 
@@ -307,11 +366,12 @@ bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
 ## 权限与安全边界
 
 - 本插件会执行本地测试命令，测试代码本身是任意代码；请只对可信目录启用。本地项目不需要 GitHub 或 `gh`。
+- API E2E 的 `apiE2eRequiredEnv` 只保存变量名；宿主只检查存在性，不读取或持久化值。测试助手被要求从环境或项目已有测试配置读取凭据，不把凭据写入仓库、日志、fixture 或结果。浏览器 E2E 和性能基准也不应在资源或输出中记录凭据、用户数据或未知网络内容。
 - PR 检查使用本机已登录的 GitHub CLI 读取 GitHub 数据。拉取 PR head 时，插件会用本机 `gh` 的登录态（如果有）为 `https://github.com` 请求加请求头；token 只在子进程内存环境中使用，不写入插件状态或日志。
 - 每个开启监听的 GitHub 项目默认每 60 秒检查一次（允许 15–3600 秒），不是 webhook。DSH 或插件关闭期间发生的 PR 变更会在下一次成功检查时比较 headSha 后补跑。
 - PR 检查只覆盖打开的 PR；合并/关闭后从跟踪集合中移除，所以重开同一个 PR 会重新触发。
 - 生成对话和 PR 检查可能并行排队，但实际运行按队列串行执行。生成对话运行期间，PR 运行会排队等待，反之亦然。
-- 从对话触发的 `unit` 或 `integration` 任务在当前对话的下一轮执行，沿用该对话的权限和工作区规则，不会自动提升为 `danger-full-access`；写测试文件或运行测试命令可能需要当前对话的沙箱升级/工具审批。超时只会让运行标记为 `error`，不会自动取消用户的当前对话。
+- 从对话触发的生成任务（unit、integration、API E2E、浏览器 E2E、benchmark 或 regression）在当前对话的下一轮执行，沿用该对话的权限和工作区规则，不会自动提升为 `danger-full-access`；写测试文件或运行测试命令可能需要当前对话的沙箱升级/工具审批。超时只会让运行标记为 `error`，不会自动取消用户的当前对话。
 - 本地代码变化检查只检查本地源码文件，首次启用/目录变更只建立基线；同一项目同时最多有一个排队/运行中的代码变化对话。它不轮询远程默认分支、不自动拉取或提交；GitHub 仓库变化仍由 PR 监听处理。二进制、大于 512 KiB 的文件和测试/文档/依赖/构建产物不参与变化检测。
 - 代码变化对话中的测试助手可以在判断不需要测试时写 `status:"skipped"` 结果，运行状态显示为“无需测试”；插件本身不调用模型做预筛选。
 - 该版本不会自动安装依赖、自动提交、自动推送，也不会把生成的测试写回 PR；需要人审查后提交。
@@ -325,12 +385,13 @@ bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
 index.js                  Host 入口：工具、HTTP API、配置、服务生命周期
 client.js                 浏览器侧边栏（无 JSX，无 Harness Client 包导入）
 src/core.js               纯函数：项目/本地项目规范化、旧状态迁移、命令识别、结果校验、计数解析、PR 去重
-src/integration.js        集成计划/结果/schema 校验、场景覆盖核对
+src/integration.js        集成/API E2E/浏览器 E2E 的计划/结果/schema 校验、场景覆盖核对
+src/benchmark.js          基准计划/结果/预算比较、指标覆盖与报告合并
 src/coverage.js           覆盖率报告解析（Istanbul/coverage.py/LCOV）、报告发现与阈值门禁
 src/regression.js         回归命令识别、设置校验、影响面清单、PR 选测与安全回退
 src/code-watch.js         本地源码快照、变化分类与 diff 摘要
 src/store.js              JSON 状态持久化、损坏恢复
-src/runner.js             运行队列、生成对话、集成计划和宿主复跑、直接验证子进程、回归审计、PR 轮询、报告
+src/runner.js             运行队列、生成对话、套件计划和宿主复跑、直接验证子进程、回归审计、PR 轮询、报告
 src/gh.js                 gh 定位、gh PR 列表读取、PR 规范化
 src/git.js                PR head 拉取、worktree 创建/移除
 test/                     Node 内置测试运行器下的单元测试
@@ -351,7 +412,8 @@ AutoTesting.createRun ──▶ state.json (queued)
         ├─ 对话 unit ─▶ 当前 DSH 对话的下一轮 ─▶ 提示词/结果/测试文档
         ├─ 侧边栏生成 / 代码变化 ─▶ 新建 DSH 对话 ─▶ 提示词/结果/测试文档
         │                                  └─ 监听 turn/end、校验 result.json
-        ├─ integration 生成 ─▶ 校验 plan/场景 ─▶ 宿主独立复跑集成命令
+        ├─ integration/API E2E/browser E2E 生成 ─▶ 校验 plan/场景 ─▶ 宿主独立复跑
+        ├─ benchmark 生成 ─▶ 校验 plan/预算/指标 ─▶ 宿主独立复跑基准
         │
         └─ mode=verify ──▶ (可选) PR worktree ─▶ 子进程运行测试命令
                                            ─▶ stdout/stderr/result/report
@@ -380,6 +442,8 @@ GitHub Actions 现在包含两个 job：`unit` 运行插件的 Node 单元测试
 - 项目设置校验、路径约束、命令识别；
 - 覆盖率报告解析、自动发现、结构化结果与总/按文件阈值门禁；
 - 集成计划/结果校验、场景覆盖、真实入口/边界/证据约束，以及宿主独立复跑；
+- API E2E/浏览器 E2E 计划与结果校验、browser 入口约束、API 预检和全跳过拒绝；
+- 性能基准计划/指标/预算校验、环境记录和宿主复跑；
 - 回归命令识别、影响面清单、安全回退、录制/刷新写入审计与 PR 回归排队；
 - 多项目状态迁移、本地项目识别/自动登记、项目切换；
 - 对话工具按当前工作目录或显式目录选择本地项目，并排队到当前对话后续轮次；
@@ -402,17 +466,17 @@ GitHub Actions 现在包含两个 job：`unit` 运行插件的 Node 单元测试
 - [x] 对话触发测试在当前对话后续轮次执行，不新开会话
 - [x] 可选本地代码变化检查，并在变化时新开测试对话
 - [x] 按项目显示测试资产、报告与测试日志查看
-- [x] `auto_testing` 工具（单元/集成生成、验证、回归、状态、配置、PR 检查）
+- [x] `auto_testing` 工具（单元/集成/API E2E/浏览器 E2E/基准生成、验证、回归、状态、配置、PR 检查）
 - [x] 从对话触发时在当前对话继续生成测试；侧边栏/代码变化新开对话
-- [x] 直接运行单元/集成测试命令
+- [x] 直接运行单元、集成、API E2E、浏览器 E2E 和基准测试命令
 - [x] PR 每个新 head 触发单元测试验证
 - [x] 回归测试接入（项目回归命令、录制/刷新、PR 影响面选测与安全回退）
 - [x] 自动生成集成测试：场景计划、真实入口、外部边界、生产源码保护与宿主独立复跑
+- [x] API E2E：计划/场景/证据、必需环境变量预检、生产源码保护与宿主独立复跑
+- [x] 浏览器 E2E：真实浏览器入口、场景计划/证据、确定性边界与宿主独立复跑
+- [x] 性能基准：固定合成负载、采样/预算计划、指标记录与宿主独立复跑
 - [ ] 组合测试
-- [ ] 真实 API e2e
 - [ ] 会话快照专用适配器/引擎
-- [ ] 浏览器 e2e
-- [ ] 性能基准
 - [ ] PR 全套测试矩阵与结果汇总
 - [ ] 依赖安装/缓存的标准化
 

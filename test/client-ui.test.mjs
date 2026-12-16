@@ -16,6 +16,10 @@ function makeProject(overrides = {}) {
     repoUrl: '',
     testCommand: 'node --test',
     integrationCommand: '',
+    apiE2eCommand: '',
+    apiE2eRequiredEnv: [],
+    browserE2eCommand: '',
+    benchmarkCommand: '',
     prWatch: { enabled: false, intervalSeconds: 60 },
     codeWatch: { enabled: false, intervalSeconds: 300, initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null },
     coverage: { enabled: false, command: '', report: '', threshold: 0, perFile: false },
@@ -80,7 +84,7 @@ function makeState({ project = makeProject(), projects, runs = [], ...overrides 
     projects: list,
     project: selected,
     watcher: selected?.watcher ?? { ghFound: true, lastCheckAt: null, lastOpenCount: 0, lastError: null, running: false },
-    capabilities: { unit: true, integration: true, regression: true, combination: false, api_e2e: false, session_snapshot: false, browser_e2e: false, performance: false },
+    capabilities: { unit: true, integration: true, regression: true, combination: false, api_e2e: true, session_snapshot: false, browser_e2e: true, performance: true },
     projectRevision: 1,
     runs,
     ...overrides,
@@ -466,7 +470,7 @@ test('overview without a project offers to create one and opens the empty settin
   assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'settings', group: 'project' })
 })
 
-test('suites shows the unit suite and future placeholders and starts generate and verify runs', async t => {
+test('suites shows all implemented suites and starts generate and verify runs', async t => {
   const runRequests = []
   const harness = await createPanelHarness(t, {
     state: makeState({ runs: [makeRun()] }),
@@ -481,22 +485,36 @@ test('suites shows the unit suite and future placeholders and starts generate an
   })
 
   const suites = findAll(harness.getTree(), node => hasClass(node, 'at-suite'))
-  assert.equal(suites.length, 3)
+  assert.equal(suites.length, 6)
   const suite = suites[0]
   assert.ok(suite)
   assert.ok(textOf(suite).includes('suites.unit'))
   assert.equal(textOf(findOne(suite, node => node.type === 'code')), 'node --test')
   assert.ok(textOf(suites[1]).includes('suites.integration'))
   assert.ok(textOf(suites[1]).includes('suites.integrationCommandAuto'))
+  assert.ok(textOf(suites[2]).includes('suites.e2eApi'))
+  assert.ok(textOf(suites[2]).includes('suites.apiE2eNoRequiredEnv'))
+  assert.ok(textOf(suites[3]).includes('suites.e2eBrowser'))
+  assert.ok(textOf(suites[4]).includes('suites.benchmark'))
+  assert.ok(textOf(suites[5]).includes('suites.regression'))
   const future = findAll(harness.getTree(), node => hasClass(node, 'at-future-item'))
-  assert.deepEqual(future.map(node => textOf(findOne(node, child => child.type === 'strong'))), [
-    'suites.e2eApi', 'suites.e2eBrowser', 'suites.benchmark',
-  ])
-  assert.ok(future.every(node => textOf(node).includes('suites.notImplemented')))
+  assert.equal(future.length, 0)
   assert.equal(buttonWithText(harness, 'run.generate').props.disabled, false)
   assert.equal(buttonWithText(harness, 'run.verify').props.disabled, false)
   assert.equal(buttonWithText(harness, 'run.generateIntegration').props.disabled, false)
   assert.equal(buttonWithText(harness, 'run.verifyIntegration').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateApiE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyApiE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateBrowserE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyBrowserE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateBenchmark').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyBenchmark').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateApiE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyApiE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateBrowserE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyBrowserE2e').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateBenchmark').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyBenchmark').props.disabled, false)
 
   const focus = byId(harness, 'at-focus')
   focus.props.onChange({ target: { value: 'cover the parser' } })
@@ -510,8 +528,21 @@ test('suites shows the unit suite and future placeholders and starts generate an
   await harness.settle()
   harness.click(buttonWithText(harness, 'run.verifyIntegration'))
   await harness.settle()
+  assert.equal(byId(harness, 'at-api-e2e-focus').props.value, 'cover the parser')
+  harness.click(buttonWithText(harness, 'run.generateApiE2e'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'run.verifyApiE2e'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'run.generateBrowserE2e'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'run.verifyBrowserE2e'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'run.generateBenchmark'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'run.verifyBenchmark'))
+  await harness.settle()
 
-  assert.equal(runRequests.length, 4)
+  assert.equal(runRequests.length, 10)
   assert.ok(runRequests.every(request => request.url === '/auto-testing/api/run'))
   assert.ok(runRequests.every(request => request.init.method === 'POST'))
   assert.ok(runRequests.every(request => request.init.headers['x-auto-testing-request'] === '1'))
@@ -520,6 +551,12 @@ test('suites shows the unit suite and future placeholders and starts generate an
     { action: 'verify', focus: '', projectId: 'project-1' },
     { action: 'generate', type: 'integration', focus: 'cover the parser', projectId: 'project-1' },
     { action: 'verify', type: 'integration', focus: '', projectId: 'project-1' },
+    { action: 'generate', type: 'api_e2e', focus: 'cover the parser', projectId: 'project-1' },
+    { action: 'verify', type: 'api_e2e', focus: '', projectId: 'project-1' },
+    { action: 'generate', type: 'browser_e2e', focus: 'cover the parser', projectId: 'project-1' },
+    { action: 'verify', type: 'browser_e2e', focus: '', projectId: 'project-1' },
+    { action: 'generate', type: 'benchmark', focus: 'cover the parser', projectId: 'project-1' },
+    { action: 'verify', type: 'benchmark', focus: '', projectId: 'project-1' },
   ])
 })
 
@@ -545,8 +582,17 @@ test('suites reports unsaved settings and disables starting a run while dirty', 
   assert.equal(buttonWithText(harness, 'run.verify').props.disabled, true)
   assert.equal(buttonWithText(harness, 'run.generateIntegration').props.disabled, true)
   assert.equal(buttonWithText(harness, 'run.verifyIntegration').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.generateApiE2e').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.verifyApiE2e').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.generateBrowserE2e').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.verifyBrowserE2e').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.generateBenchmark').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.verifyBenchmark').props.disabled, true)
   assert.equal(byId(harness, 'at-focus').props.disabled, false)
   assert.equal(byId(harness, 'at-integration-focus').props.disabled, false)
+  assert.equal(byId(harness, 'at-api-e2e-focus').props.disabled, false)
+  assert.equal(byId(harness, 'at-browser-e2e-focus').props.disabled, false)
+  assert.equal(byId(harness, 'at-benchmark-focus').props.disabled, false)
 })
 
 test('opening a run report from history switches to assets and loads its content', async t => {
@@ -650,6 +696,10 @@ test('saving settings from the coverage group sends the normalized coverage and 
     directory: 'C:\\demo',
     testCommand: 'node --test',
     integrationCommand: '',
+    apiE2eCommand: '',
+    apiE2eRequiredEnv: [],
+    browserE2eCommand: '',
+    benchmarkCommand: '',
     coverage: {
       enabled: true,
       command: 'npm run coverage',
@@ -673,6 +723,46 @@ test('saving settings from the coverage group sends the normalized coverage and 
   assert.ok(hasText(harness, 'save.saved'))
   assert.equal(byId(harness, 'at-test-command'), null)
   assert.equal(coverageSwitch().props['aria-checked'], true)
+})
+
+test('saving project settings sends the API e2e, browser e2e and benchmark commands', async t => {
+  const projectRequests = []
+  const harness = await createPanelHarness(t, {
+    state: makeState(),
+    storage: route('settings', 'project'),
+    fetchHandler: async (url, init) => {
+      if (String(url).endsWith('/api/project') && init.method === 'PUT') {
+        const body = JSON.parse(init.body)
+        projectRequests.push({ body })
+        return jsonResponse({
+          projectRevision: 2,
+          selectedProjectId: 'project-1',
+          project: makeProject({
+            apiE2eCommand: body.apiE2eCommand,
+            apiE2eRequiredEnv: body.apiE2eRequiredEnv,
+            browserE2eCommand: body.browserE2eCommand,
+            benchmarkCommand: body.benchmarkCommand,
+          }),
+        })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+
+  byId(harness, 'at-api-e2e-command').props.onChange({ target: { value: 'node api-e2e.mjs' } })
+  byId(harness, 'at-api-e2e-required-env').props.onChange({ target: { value: 'KEY_A, KEY_B\nKEY_C' } })
+  byId(harness, 'at-browser-e2e-command').props.onChange({ target: { value: 'playwright test' } })
+  byId(harness, 'at-benchmark-command').props.onChange({ target: { value: 'vitest bench' } })
+  const form = findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-page-content'))
+  form.props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+
+  assert.equal(projectRequests.length, 1)
+  assert.equal(projectRequests[0].body.apiE2eCommand, 'node api-e2e.mjs')
+  assert.deepEqual(projectRequests[0].body.apiE2eRequiredEnv, ['KEY_A', 'KEY_B', 'KEY_C'])
+  assert.equal(projectRequests[0].body.browserE2eCommand, 'playwright test')
+  assert.equal(projectRequests[0].body.benchmarkCommand, 'vitest bench')
+  assert.ok(hasText(harness, 'save.saved'))
 })
 
 test('saving regression settings sends commands, fixture roots and the PR switch', async t => {

@@ -8,10 +8,16 @@ import { dirname, join, resolve } from 'node:path'
 import {
   SESSION_PREFIX,
   DEFAULT_CODE_INTERVAL_SECONDS,
+  buildApiE2ePrompt,
+  buildBenchmarkPrompt,
+  buildBrowserE2ePrompt,
   buildGeneratePrompt,
   buildIntegrationPrompt,
   buildRegressionGeneratePrompt,
   deriveProjectName,
+  detectApiE2eCommand,
+  detectBenchmarkCommand,
+  detectBrowserE2eCommand,
   detectIntegrationTestCommand,
   detectTestCommand,
   directoriesEqual,
@@ -27,11 +33,13 @@ import {
   normalizeDirectory,
   normalizeProject,
   parseTestCounts,
+  parseTestCountsDetailed,
   publicProject,
   resolveInside,
   stepPrTracking,
   validateTestResult,
   withExtraPath,
+  missingRequiredEnv,
 } from './core.js'
 import {
   buildSelectedRegressionCommand,
@@ -47,7 +55,16 @@ import {
   validateIntegrationPlan,
   validateIntegrationPlanCoverage,
   validateIntegrationResult,
+  validateSuitePlan,
+  validateSuitePlanCoverage,
+  validateSuiteResult,
 } from './integration.js'
+import {
+  mergeBenchmarkMetrics,
+  validateBenchmarkPlan,
+  validateBenchmarkPlanCoverage,
+  validateBenchmarkResult,
+} from './benchmark.js'
 
 const nowIso = () => new Date().toISOString()
 const LOG_CAPTURE = 4 * 1024 * 1024
@@ -61,6 +78,77 @@ function errorMessage(error) {
 function tail(text, limit = STATE_TAIL) {
   const value = String(text ?? '')
   return value.length > limit ? `…${value.slice(-limit)}` : value
+}
+
+const SUITE_TYPES = new Set(['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'])
+const PLAN_E2E_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e'])
+const SOURCE_GUARD_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e', 'benchmark'])
+
+const SUITE_META = {
+  unit: { runLabel: 'unit-test', title: '', idGenerate: 'gen', idVerify: 'ver' },
+  integration: {
+    runLabel: 'integration-test', title: 'integration', idGenerate: 'igen', idVerify: 'iver',
+    commandField: 'integrationCommand', docField: 'integrationDoc', planArtifact: 'integration-plan.json',
+    detect: detectIntegrationTestCommand,
+  },
+  api_e2e: {
+    runLabel: 'API e2e test', title: 'api e2e', idGenerate: 'ae2gen', idVerify: 'ae2ver',
+    commandField: 'apiE2eCommand', docField: 'suiteDoc', planArtifact: 'api-e2e-plan.json',
+    detect: detectApiE2eCommand,
+  },
+  browser_e2e: {
+    runLabel: 'browser e2e test', title: 'browser e2e', idGenerate: 'be2gen', idVerify: 'be2ver',
+    commandField: 'browserE2eCommand', docField: 'suiteDoc', planArtifact: 'browser-e2e-plan.json',
+    detect: detectBrowserE2eCommand,
+  },
+  benchmark: {
+    runLabel: 'benchmark', title: 'benchmark', idGenerate: 'bmgen', idVerify: 'bmver',
+    commandField: 'benchmarkCommand', docField: 'suiteDoc', planArtifact: 'benchmark-plan.json',
+    detect: detectBenchmarkCommand,
+  },
+  regression: {
+    runLabel: 'regression-test', title: 'regression', idGenerate: 'rgen', idVerify: 'rver',
+  },
+}
+
+function suiteMeta(type) {
+  return SUITE_META[type] ?? SUITE_META.unit
+}
+
+function suiteRunLabel(type) {
+  return suiteMeta(type).runLabel
+}
+
+function suiteCommand(type, project, directory) {
+  const meta = suiteMeta(type)
+  const configured = configuredSuiteCommand(type, project)
+  if (configured) return { command: configured, source: `project ${meta.commandField}` }
+  return typeof meta.detect === 'function' ? meta.detect(directory) : null
+}
+
+function configuredSuiteCommand(type, project) {
+  const meta = suiteMeta(type)
+  return meta.commandField && typeof project?.[meta.commandField] === 'string'
+    ? project[meta.commandField].trim()
+    : ''
+}
+
+function suiteDocField(type) {
+  return suiteMeta(type).docField ?? 'suiteDoc'
+}
+
+function suiteReportName(type) {
+  if (type === 'integration') return 'integration'
+  if (type === 'api_e2e') return 'API e2e'
+  if (type === 'browser_e2e') return 'browser e2e'
+  if (type === 'benchmark') return 'benchmark'
+  if (type === 'regression') return 'regression'
+  return 'unit'
+}
+
+function suiteReportHeading(type) {
+  const name = suiteReportName(type)
+  return name === 'API e2e' ? name : `${name[0].toUpperCase()}${name.slice(1)}`
 }
 
 function productionSourceSnapshot(directory) {
@@ -428,7 +516,7 @@ export class AutoTesting {
       mode: run.mode,
       trigger: run.trigger,
       status: run.status,
-      type: run.type === 'integration' ? 'integration' : run.type === 'regression' ? 'regression' : 'unit',
+      type: SUITE_TYPES.has(run.type) ? run.type : 'unit',
       title: run.title,
       focus: run.focus ?? '',
       projectId: run.projectId ?? runProject?.id ?? null,
@@ -444,6 +532,10 @@ export class AutoTesting {
         directory: runProject.directory,
         testCommand: runProject.testCommand ?? '',
         integrationCommand: runProject.integrationCommand ?? '',
+        apiE2eCommand: runProject.apiE2eCommand ?? '',
+        apiE2eRequiredEnv: runProject.apiE2eRequiredEnv ?? [],
+        browserE2eCommand: runProject.browserE2eCommand ?? '',
+        benchmarkCommand: runProject.benchmarkCommand ?? '',
         local: runProject.local,
       } : null,
       pr: run.pr ?? null,
@@ -467,6 +559,9 @@ export class AutoTesting {
       planCoverage: run.planCoverage ?? null,
       integrationDoc: run.integrationDoc ?? null,
       integrationDocPath: run.integrationDocPath ?? null,
+      suiteDoc: run.suiteDoc ?? null,
+      suiteDocPath: run.suiteDocPath ?? null,
+      benchmark: run.benchmark ?? null,
       harnessFiles: Array.isArray(run.harnessFiles) ? run.harnessFiles : [],
       hostVerified: run.hostVerified === true,
       scenarios: Array.isArray(run.scenarios) ? run.scenarios : [],
@@ -518,10 +613,10 @@ export class AutoTesting {
         integration: true,
         regression: true,
         combination: false,
-        api_e2e: false,
+        api_e2e: true,
         session_snapshot: false,
-        browser_e2e: false,
-        performance: false,
+        browser_e2e: true,
+        performance: true,
       },
       runtime: findRuntimePaths(),
       projectRevision: Number(this.state.projectRevision ?? 0),
@@ -538,6 +633,7 @@ export class AutoTesting {
     const add = value => { if (typeof value === 'string' && value) allowed.add(resolve(value)) }
     add(run.unitDocPath)
     add(run.integrationDocPath)
+    add(run.suiteDocPath)
     add(run.planPath)
     add(run.planArtifactPath)
     add(run.reportPath)
@@ -588,6 +684,18 @@ export class AutoTesting {
     const integrationCommandInput = input.integrationCommand === undefined
       ? (previous?.integrationCommand ?? '')
       : input.integrationCommand
+    const apiE2eCommandInput = input.apiE2eCommand === undefined
+      ? (previous?.apiE2eCommand ?? '')
+      : input.apiE2eCommand
+    const apiE2eRequiredEnvInput = input.apiE2eRequiredEnv === undefined
+      ? (previous?.apiE2eRequiredEnv ?? [])
+      : input.apiE2eRequiredEnv
+    const browserE2eCommandInput = input.browserE2eCommand === undefined
+      ? (previous?.browserE2eCommand ?? '')
+      : input.browserE2eCommand
+    const benchmarkCommandInput = input.benchmarkCommand === undefined
+      ? (previous?.benchmarkCommand ?? '')
+      : input.benchmarkCommand
     const coverageInput = input.coverage === undefined
       ? previous?.coverage
       : (input.coverage && typeof input.coverage === 'object' && !Array.isArray(input.coverage)
@@ -623,6 +731,10 @@ export class AutoTesting {
       directory: directoryInput,
       testCommand: commandInput,
       integrationCommand: integrationCommandInput,
+      apiE2eCommand: apiE2eCommandInput,
+      apiE2eRequiredEnv: apiE2eRequiredEnvInput,
+      browserE2eCommand: browserE2eCommandInput,
+      benchmarkCommand: benchmarkCommandInput,
       coverage: coverageInput,
       ...(regressionInput === undefined ? {} : { regression: regressionInput }),
       prWatch: watchInput,
@@ -641,6 +753,10 @@ export class AutoTesting {
         directory: normalized.directory,
         testCommand: normalized.testCommand,
         integrationCommand: normalized.integrationCommand,
+        apiE2eCommand: normalized.apiE2eCommand,
+        apiE2eRequiredEnv: normalized.apiE2eRequiredEnv,
+        browserE2eCommand: normalized.browserE2eCommand,
+        benchmarkCommand: normalized.benchmarkCommand,
         coverage: normalized.coverage,
         regression: normalized.regression,
         regressionState: {
@@ -670,6 +786,10 @@ export class AutoTesting {
       project.directory = normalized.directory
       project.testCommand = normalized.testCommand
       project.integrationCommand = normalized.integrationCommand
+      project.apiE2eCommand = normalized.apiE2eCommand
+      project.apiE2eRequiredEnv = normalized.apiE2eRequiredEnv
+      project.browserE2eCommand = normalized.browserE2eCommand
+      project.benchmarkCommand = normalized.benchmarkCommand
       project.coverage = normalized.coverage
       project.regression = normalized.regression
       if (regressionChanged || !project.regressionState || typeof project.regressionState !== 'object') {
@@ -709,11 +829,19 @@ export class AutoTesting {
    * Pick the project for a chat action, or register the local directory
    * currently open in the conversation when it has not been configured yet.
    */
-  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, integrationCommand, coverage, regression, prWatch, codeWatch, codeIntervalMinutes } = {}) {
+  async resolveProjectTarget({
+    projectId, directory, cwd, repo, testCommand, integrationCommand,
+    apiE2eCommand, apiE2eRequiredEnv, browserE2eCommand, benchmarkCommand,
+    coverage, regression, prWatch, codeWatch, codeIntervalMinutes,
+  } = {}) {
     const patch = {}
     if (repo !== undefined) patch.repo = repo
     if (testCommand !== undefined) patch.testCommand = testCommand
     if (integrationCommand !== undefined) patch.integrationCommand = integrationCommand
+    if (apiE2eCommand !== undefined) patch.apiE2eCommand = apiE2eCommand
+    if (apiE2eRequiredEnv !== undefined) patch.apiE2eRequiredEnv = apiE2eRequiredEnv
+    if (browserE2eCommand !== undefined) patch.browserE2eCommand = browserE2eCommand
+    if (benchmarkCommand !== undefined) patch.benchmarkCommand = benchmarkCommand
     if (coverage !== undefined) patch.coverage = coverage
     if (regression !== undefined) patch.regression = regression
     if (prWatch !== undefined) patch.prWatch = prWatch
@@ -758,6 +886,10 @@ export class AutoTesting {
         repo: repo === undefined ? '' : repo,
         ...(testCommand === undefined ? {} : { testCommand }),
         ...(integrationCommand === undefined ? {} : { integrationCommand }),
+        ...(apiE2eCommand === undefined ? {} : { apiE2eCommand }),
+        ...(apiE2eRequiredEnv === undefined ? {} : { apiE2eRequiredEnv }),
+        ...(browserE2eCommand === undefined ? {} : { browserE2eCommand }),
+        ...(benchmarkCommand === undefined ? {} : { benchmarkCommand }),
         ...(coverage === undefined ? {} : { coverage }),
         ...(regression === undefined ? {} : { regression }),
         ...(prWatch === undefined ? {} : { prWatch }),
@@ -782,33 +914,32 @@ export class AutoTesting {
   }) {
     const record = this.findProject(projectId)
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    if (!SUITE_TYPES.has(type)) throw new Error(`Unsupported test suite type: ${type}`)
     const project = publicProject(record)
-    const regression = type === 'regression'
-    const integration = type === 'integration'
+    const meta = suiteMeta(type)
     const id = newRunId(mode === 'generate'
-      ? (regression ? 'rgen' : integration ? 'igen' : 'gen')
-      : (regression ? 'rver' : integration ? 'iver' : 'ver'))
+      ? meta.idGenerate
+      : meta.idVerify)
     const label = pr ? (project.repo || project.name) : project.name
     let title
-    if (pr) title = regression
-      ? `auto-testing · regression · PR #${pr.number} · ${label}`
-      : integration
-        ? `auto-testing · integration · PR #${pr.number} · ${label}`
+    if (pr) title = meta.title
+      ? `auto-testing · ${meta.title} · PR #${pr.number} · ${label}`
       : `auto-testing · PR #${pr.number} · ${label}`
-    else title = regression
-      ? `auto-testing · ${label} · regression · ${id.slice(-6)}`
-      : integration
-        ? `auto-testing · ${label} · integration · ${id.slice(-6)}`
+    else title = meta.title
+      ? `auto-testing · ${label} · ${meta.title} · ${id.slice(-6)}`
       : `auto-testing · ${label} · ${id.slice(-6)}`
     title = title.slice(0, MAX_TITLE)
     const run = {
-      id, mode, trigger, type: regression ? 'regression' : integration ? 'integration' : 'unit', status: 'queued', title,
+      id, mode, trigger, type, status: 'queued', title,
       focus: mode === 'generate' ? (typeof focus === 'string' ? focus.trim().slice(0, 2000) : '') : '',
       inline: inline === true,
       projectId: record.id,
       project: {
         id: project.id, name: project.name, repo: project.repo, repoUrl: project.repoUrl, directory: project.directory,
-        testCommand: project.testCommand, integrationCommand: project.integrationCommand, coverage: project.coverage,
+        testCommand: project.testCommand, integrationCommand: project.integrationCommand,
+        apiE2eCommand: project.apiE2eCommand, apiE2eRequiredEnv: project.apiE2eRequiredEnv,
+        browserE2eCommand: project.browserE2eCommand, benchmarkCommand: project.benchmarkCommand,
+        coverage: project.coverage,
         regression: project.regression, regressionState: project.regressionState,
         prWatch: project.prWatch, local: project.local,
       },
@@ -827,7 +958,8 @@ export class AutoTesting {
       coverage: null, coveragePath: null,
       regression: null,
       plan: null, planPath: null, planArtifactPath: null, planHash: null, planCoverage: null,
-      integrationDoc: null, integrationDocPath: null, hostVerified: false, scenarios: [],
+      integrationDoc: null, integrationDocPath: null, suiteDoc: null, suiteDocPath: null,
+      benchmark: null, hostVerified: false, scenarios: [],
       harnessFiles: [], sourceBeforePath: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
       stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
@@ -855,7 +987,7 @@ export class AutoTesting {
     inline = false, sessionId = null, changeSummary = '', changeFiles = [],
   } = {}) {
     if (inline && !(typeof sessionId === 'string' && sessionId)) {
-      throw new Error(`An inline ${type === 'integration' ? 'integration-test' : 'unit-test'} run needs the current conversation session`)
+      throw new Error(`An inline ${suiteRunLabel(type)} run needs the current conversation session`)
     }
     const run = this.createRun({ mode: 'generate', type, trigger, focus, projectId, inline, sessionId, changeSummary, changeFiles })
     this.persist()
@@ -1231,25 +1363,58 @@ export class AutoTesting {
     return result.agent
   }
 
+  generationPrompt(run, project, runtime, { resultFile = '', inline = false } = {}) {
+    const common = {
+      project: { ...publicProject(project) },
+      run,
+      stateDir: this.config.stateDir,
+      focus: run.focus,
+      runtime,
+      platform: process.platform,
+      inline,
+      ...(resultFile ? { resultFile } : {}),
+    }
+    if (run.type === 'regression') return buildRegressionGeneratePrompt(common)
+    if (run.type === 'integration') return buildIntegrationPrompt(common)
+    if (run.type === 'api_e2e') return buildApiE2ePrompt(common)
+    if (run.type === 'browser_e2e') return buildBrowserE2ePrompt(common)
+    if (run.type === 'benchmark') return buildBenchmarkPrompt(common)
+    return buildGeneratePrompt({
+      ...common, configCommand: project.testCommand,
+      changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
+    })
+  }
+
   async startGenerate(run) {
     const project = run.project
     if (!existsSync(project.directory) || !statSync(project.directory).isDirectory()) {
       throw new Error(`The local directory no longer exists: ${project.directory}`)
     }
+    if (run.type === 'api_e2e') {
+      const missing = missingRequiredEnv(project)
+      if (missing.length) {
+        this.finishRun(run.id, {
+          status: 'error',
+          summary: 'API e2e credentials are not configured.',
+          error: `Missing required environment variable(s): ${missing.join(', ')}. Set them in the environment that launches DSH or remove them from apiE2eRequiredEnv.`,
+        })
+        return
+      }
+    }
     const directory = this.runDir(run.id)
     mkdirSync(directory, { recursive: true })
     const coverageSettings = run.project?.coverage
-    run.coverageBefore = !['regression', 'integration'].includes(run.type) && coverageSettings?.enabled === true
+    run.coverageBefore = run.type === 'unit' && coverageSettings?.enabled === true
       ? snapshotCoverageReports(project.directory, coverageSettings.report)
       : null
-    if (run.type === 'integration') {
+    if (SOURCE_GUARD_TYPES.has(run.type)) {
       try {
         const snapshot = productionSourceSnapshot(project.directory)
         run.sourceBeforePath = join(directory, 'source-before.json')
         writeFileSync(run.sourceBeforePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8')
       } catch (error) {
         run.sourceBeforePath = null
-        this.logger?.warn?.('auto-testing could not snapshot production sources for the integration run: %s', errorMessage(error))
+        this.logger?.warn?.('auto-testing could not snapshot production sources for the %s run: %s', run.type, errorMessage(error))
       }
     }
     const runtime = findRuntimePaths()
@@ -1271,21 +1436,7 @@ export class AutoTesting {
     try { await this.ctx.sessionController.rename({ sessionId: run.sessionId, title: run.title }) } catch { /* The title is cosmetic. */ }
     const startSeq = Number(agent.session.snapshotEvents().at(-1)?.seq ?? 0)
     run.startSeq = startSeq
-    const prompt = run.type === 'regression'
-      ? buildRegressionGeneratePrompt({
-          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-          runtime, platform: process.platform,
-        })
-      : run.type === 'integration'
-        ? buildIntegrationPrompt({
-            project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-            runtime, platform: process.platform,
-          })
-      : buildGeneratePrompt({
-          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-          runtime, platform: process.platform, configCommand: project.testCommand,
-          changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
-        })
+    const prompt = this.generationPrompt(run, project, runtime)
     writeFileSync(join(directory, 'prompt.md'), prompt, 'utf8')
     const resultFile = join(directory, 'result.json')
     rmSync(resultFile, { force: true })
@@ -1299,15 +1450,14 @@ export class AutoTesting {
         content: [{ type: 'text', text: prompt }],
       }, this.lifetime.signal)
     } catch (error) {
-      const label = run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'
-      throw new Error(`Could not submit the prompt to the ${label} conversation: ${errorMessage(error)}`)
+      throw new Error(`Could not submit the prompt to the ${suiteRunLabel(run.type)} conversation: ${errorMessage(error)}`)
     }
     if (this.stopped) return
     this.watchGenerate(run, agent)
   }
 
   async startInlineGenerate(run, project, directory, runtime) {
-    const label = run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'
+    const label = suiteRunLabel(run.type)
     const sessionId = typeof run.sessionId === 'string' && run.sessionId ? run.sessionId : ''
     if (!sessionId) throw new Error(`The current conversation is not available for the inline ${label} task`)
     const live = this.ctx.agents?.get?.(sessionId)
@@ -1326,21 +1476,7 @@ export class AutoTesting {
     run.markerId = run.markerId || followupMessageId(run.id)
     run.resultSourceFile = resultFile
     run.startSeq = Number(agent.session?.snapshotEvents?.()?.at(-1)?.seq ?? 0)
-    const prompt = run.type === 'regression'
-      ? buildRegressionGeneratePrompt({
-          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-          runtime, platform: process.platform, resultFile, inline: true,
-        })
-      : run.type === 'integration'
-        ? buildIntegrationPrompt({
-            project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-            runtime, platform: process.platform, resultFile, inline: true,
-          })
-      : buildGeneratePrompt({
-          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-          runtime, platform: process.platform, configCommand: project.testCommand,
-          resultFile, inline: true, changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
-        })
+    const prompt = this.generationPrompt(run, project, runtime, { resultFile, inline: true })
     writeFileSync(join(directory, 'prompt.md'), prompt, 'utf8')
     this.persist()
     if (this.stopped) return
@@ -1404,7 +1540,7 @@ export class AutoTesting {
     const run = this.findRun(runId)
     if (!watch || !run || isTerminal(run)) { this.unwatchGenerate(runId); return }
     if (this.stopped) { this.unwatchGenerate(runId); return }
-    const label = run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'
+    const label = suiteRunLabel(run.type)
     let events = []
     try { events = watch.agent.session.snapshotEvents() } catch { events = [] }
     if (this.taskFinished(watch, events)) {
@@ -1458,6 +1594,25 @@ export class AutoTesting {
     const directory = this.runDir(runId)
     const resultPath = join(directory, 'result.json')
     const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    if (run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark') {
+      if (this.finalizing.has(runId)) return
+      if (!existsSync(sourceFile)) {
+        if (attempt < 2) { this.scheduleGenerateFinalize(runId, 750, attempt + 1); return }
+        const watch = this.watches.get(runId)
+        const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: `The ${suiteRunLabel(run.type)} conversation ended without a result.`,
+          error: `The session finished without writing ${sourceFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+        })
+        return
+      }
+      if (run.type === 'benchmark') void this.finalizeBenchmarkGenerate(runId)
+      else void this.finalizeE2eGenerate(runId)
+      return
+    }
     if (run.type === 'integration') {
       if (this.finalizing.has(runId)) return
       if (!existsSync(sourceFile)) {
@@ -1484,7 +1639,7 @@ export class AutoTesting {
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
-        summary: `The ${run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'} conversation ended without a result.`,
+        summary: `The ${suiteRunLabel(run.type)} conversation ended without a result.`,
         error: `The session finished without writing ${sourceFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
       return
@@ -1573,9 +1728,388 @@ export class AutoTesting {
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
-        summary: `The ${run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'} conversation returned an invalid result.`,
+        summary: `The ${suiteRunLabel(run.type)} conversation returned an invalid result.`,
         error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
+    }
+  }
+
+  async finalizeE2eGenerate(runId) {
+    const run = this.findRun(runId)
+    if (!run || isTerminal(run) || this.stopped || this.finalizing.has(runId)) return
+    this.finalizing.add(runId)
+    const directory = this.runDir(runId)
+    const resultPath = join(directory, 'result.json')
+    const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    const label = suiteRunLabel(run.type)
+    try {
+      let value
+      let plan
+      let planFile
+      let planArtifactPath
+      let planHash
+      let planCoverage
+      let suiteDocPath
+      let testFiles
+      try {
+        value = validateSuiteResult(readFileSync(sourceFile, 'utf8'), { suite: run.type, docField: 'suiteDoc' })
+        planFile = resolveInside(run.project.directory, value.plan)
+        if (!existsSync(planFile) || !statSync(planFile).isFile()) {
+          throw new Error(`The ${label} plan named in plan does not exist: ${planFile}`)
+        }
+        const planBytes = readFileSync(planFile)
+        plan = validateSuitePlan(planBytes.toString('utf8'), { suite: run.type })
+        if (run.type === 'browser_e2e' && plan.entry.kind !== 'browser') {
+          throw new Error('A browser e2e plan must use entry.kind "browser".')
+        }
+        if (run.type === 'api_e2e' && plan.entry.kind === 'browser') {
+          throw new Error('An API e2e plan must name an API or service entry, not entry.kind "browser".')
+        }
+        planHash = createHash('sha256').update(planBytes).digest('hex')
+        planCoverage = validateSuitePlanCoverage(plan, value, { suite: run.type })
+        suiteDocPath = resolveInside(run.project.directory, value.suiteDoc)
+        if (!existsSync(suiteDocPath) || !statSync(suiteDocPath).isFile()) {
+          throw new Error(`The ${label} document named in suiteDoc does not exist: ${suiteDocPath}`)
+        }
+        testFiles = value.testFiles.map(file => {
+          try { return resolveInside(run.project.directory, file) } catch { return file }
+        })
+        planArtifactPath = join(directory, suiteMeta(run.type).planArtifact)
+        copyFileSync(planFile, planArtifactPath)
+        if (sourceFile !== resultPath) copyFileSync(sourceFile, resultPath)
+        Object.assign(run, {
+          plan: value.plan.replace(/\\/g, '/'),
+          planPath: planFile,
+          planArtifactPath,
+          planHash,
+          planCoverage,
+          suiteDoc: value.suiteDoc.replace(/\\/g, '/'),
+          suiteDocPath,
+          scenarios: value.scenarios,
+          harnessFiles: plan.harness,
+          testFiles,
+          codeFlow: value.codeFlow,
+        })
+      } catch (error) {
+        const watch = this.watches.get(runId)
+        const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+        if (sourceFile !== resultPath) {
+          try { copyFileSync(sourceFile, join(directory, 'invalid-result.json')) } catch { /* Best-effort diagnostic. */ }
+        }
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: `The ${label} conversation returned an invalid result.`,
+          error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+        })
+        return
+      }
+
+      if (run.sourceBeforePath && existsSync(run.sourceBeforePath)) {
+        let changed
+        try {
+          const before = JSON.parse(readFileSync(run.sourceBeforePath, 'utf8'))
+          const current = productionSourceSnapshot(run.project.directory)
+          changed = Object.keys(before).filter(file => current[file] !== before[file])
+        } catch (error) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: 'The production source snapshot could not be verified.',
+            error: errorMessage(error),
+          })
+          return
+        }
+        if (changed.length) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: `Production source files changed during ${label} generation.`,
+            error: `Only tests, test support or test documentation may change. Modified or removed production source files: ${changed.slice(0, 20).join(', ')}${changed.length > 20 ? ` (and ${changed.length - 20} more)` : ''}`,
+          })
+          return
+        }
+      }
+
+      const command = configuredSuiteCommand(run.type, run.project) || plan.command || value.command
+      let hostOutcome
+      try {
+        hostOutcome = await this.runSuiteCommand({
+          run, cwd: run.project.directory, command, requireExecutedTests: true,
+        })
+      } catch (error) {
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: `The ${label} command could not be run by the Host.`,
+          error: errorMessage(error),
+          command: command || run.command || '',
+          resultPath,
+        })
+        return
+      }
+      if (this.stopped) return
+
+      const hostPassed = hostOutcome.status === 'passed'
+      const accepted = hostPassed && value.status === 'passed'
+      const status = accepted ? 'passed' : 'failed'
+      let summary = value.summary
+      let error = value.error
+      if (!hostPassed) {
+        summary = hostOutcome.summary
+        error = [value.error, hostOutcome.error || hostOutcome.summary].filter(Boolean).join(' ')
+      } else if (value.status === 'failed') {
+        error = value.error || `The generated result reported a failed ${label} run although the Host rerun exited successfully.`
+      } else {
+        summary = `${value.summary} Host rerun passed${hostOutcome.tests ? `: ${hostOutcome.tests.passed}/${hostOutcome.tests.total} tests` : ''}.`.trim()
+      }
+      const tests = hostOutcome.tests ?? value.tests
+      const hostVerification = {
+        ran: true,
+        passed: hostPassed,
+        command: hostOutcome.command,
+        exitCode: hostOutcome.exitCode,
+        signal: hostOutcome.signal,
+        timedOut: hostOutcome.timedOut,
+        durationMs: hostOutcome.durationMs,
+        stdoutLog: hostOutcome.stdoutLog,
+        stderrLog: hostOutcome.stderrLog,
+      }
+      const finalResult = {
+        ...value,
+        status,
+        command: hostOutcome.command,
+        tests,
+        summary,
+        error,
+        planHash,
+        planCoverage,
+        hostVerification,
+      }
+      writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8')
+      this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
+      this.finishRun(runId, {
+        status,
+        command: hostOutcome.command,
+        tests,
+        testFiles,
+        plan: run.plan,
+        planPath: run.planPath,
+        planArtifactPath: run.planArtifactPath,
+        planHash,
+        planCoverage,
+        suiteDoc: run.suiteDoc,
+        suiteDocPath,
+        scenarios: value.scenarios,
+        harnessFiles: plan.harness,
+        hostVerified: true,
+        codeFlow: value.codeFlow,
+        summary,
+        error,
+        resultPath,
+        exitCode: hostOutcome.exitCode,
+        timedOut: hostOutcome.timedOut,
+        durationMs: hostOutcome.durationMs,
+        stdoutTail: tail(hostOutcome.stdout),
+        stderrTail: tail(hostOutcome.stderr),
+        stdoutLogPath: hostOutcome.stdoutLog,
+        stderrLogPath: hostOutcome.stderrLog,
+      })
+    } finally {
+      this.finalizing.delete(runId)
+    }
+  }
+
+  async finalizeBenchmarkGenerate(runId) {
+    const run = this.findRun(runId)
+    if (!run || isTerminal(run) || this.stopped || this.finalizing.has(runId)) return
+    this.finalizing.add(runId)
+    const directory = this.runDir(runId)
+    const resultPath = join(directory, 'result.json')
+    const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    const label = suiteRunLabel(run.type)
+    try {
+      let value
+      let plan
+      let planFile
+      let planArtifactPath
+      let planHash
+      let planCoverage
+      let suiteDocPath
+      let testFiles
+      try {
+        value = validateBenchmarkResult(readFileSync(sourceFile, 'utf8'))
+        planFile = resolveInside(run.project.directory, value.plan)
+        if (!existsSync(planFile) || !statSync(planFile).isFile()) {
+          throw new Error(`The benchmark plan named in plan does not exist: ${planFile}`)
+        }
+        const planBytes = readFileSync(planFile)
+        plan = validateBenchmarkPlan(planBytes.toString('utf8'))
+        planHash = createHash('sha256').update(planBytes).digest('hex')
+        planCoverage = validateBenchmarkPlanCoverage(plan, value)
+        suiteDocPath = resolveInside(run.project.directory, value.suiteDoc)
+        if (!existsSync(suiteDocPath) || !statSync(suiteDocPath).isFile()) {
+          throw new Error(`The benchmark document named in suiteDoc does not exist: ${suiteDocPath}`)
+        }
+        testFiles = value.testFiles.map(file => {
+          try { return resolveInside(run.project.directory, file) } catch { return file }
+        })
+        planArtifactPath = join(directory, suiteMeta(run.type).planArtifact)
+        copyFileSync(planFile, planArtifactPath)
+        if (sourceFile !== resultPath) copyFileSync(sourceFile, resultPath)
+        Object.assign(run, {
+          plan: value.plan.replace(/\\/g, '/'),
+          planPath: planFile,
+          planArtifactPath,
+          planHash,
+          planCoverage,
+          suiteDoc: value.suiteDoc.replace(/\\/g, '/'),
+          suiteDocPath,
+          harnessFiles: [],
+          testFiles,
+          codeFlow: value.codeFlow,
+        })
+      } catch (error) {
+        const watch = this.watches.get(runId)
+        const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+        if (sourceFile !== resultPath) {
+          try { copyFileSync(sourceFile, join(directory, 'invalid-result.json')) } catch { /* Best-effort diagnostic. */ }
+        }
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The benchmark conversation returned an invalid result.',
+          error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+        })
+        return
+      }
+
+      if (run.sourceBeforePath && existsSync(run.sourceBeforePath)) {
+        let changed
+        try {
+          const before = JSON.parse(readFileSync(run.sourceBeforePath, 'utf8'))
+          const current = productionSourceSnapshot(run.project.directory)
+          changed = Object.keys(before).filter(file => current[file] !== before[file])
+        } catch (error) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: 'The production source snapshot could not be verified.',
+            error: errorMessage(error),
+          })
+          return
+        }
+        if (changed.length) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: 'Production source files changed during benchmark generation.',
+            error: `Only benchmarks, test support or test documentation may change. Modified or removed production source files: ${changed.slice(0, 20).join(', ')}${changed.length > 20 ? ` (and ${changed.length - 20} more)` : ''}`,
+          })
+          return
+        }
+      }
+
+      const command = configuredSuiteCommand(run.type, run.project) || plan.command || value.command
+      let hostOutcome
+      try {
+        hostOutcome = await this.runSuiteCommand({
+          run, cwd: run.project.directory, command, requireExecutedTests: false, allowZeroTests: true,
+        })
+      } catch (error) {
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The benchmark command could not be run by the Host.',
+          error: errorMessage(error),
+          command: command || run.command || '',
+          resultPath,
+        })
+        return
+      }
+      if (this.stopped) return
+
+      const hostPassed = hostOutcome.status === 'passed'
+      const accepted = hostPassed && value.status === 'passed'
+      const status = accepted ? 'passed' : 'failed'
+      let summary = value.summary
+      let error = value.error
+      if (!hostPassed) {
+        summary = hostOutcome.summary
+        error = [value.error, hostOutcome.error || hostOutcome.summary].filter(Boolean).join(' ')
+      } else if (value.status === 'failed') {
+        error = value.error || 'The generated result reported a failed benchmark although the Host rerun exited successfully.'
+      } else {
+        summary = `${value.summary} Host rerun passed${hostOutcome.tests ? `: ${hostOutcome.tests.passed}/${hostOutcome.tests.total} tests` : ''}.`.trim()
+      }
+      const tests = hostOutcome.tests ?? value.tests
+      const benchmark = {
+        metrics: mergeBenchmarkMetrics(plan, value),
+        environment: value.benchmark.environment,
+      }
+      const hostVerification = {
+        ran: true,
+        passed: hostPassed,
+        command: hostOutcome.command,
+        exitCode: hostOutcome.exitCode,
+        signal: hostOutcome.signal,
+        timedOut: hostOutcome.timedOut,
+        durationMs: hostOutcome.durationMs,
+        stdoutLog: hostOutcome.stdoutLog,
+        stderrLog: hostOutcome.stderrLog,
+      }
+      const finalResult = {
+        ...value,
+        status,
+        command: hostOutcome.command,
+        tests,
+        summary,
+        error,
+        planHash,
+        planCoverage,
+        benchmark,
+        hostVerification,
+      }
+      writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8')
+      this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
+      this.finishRun(runId, {
+        status,
+        command: hostOutcome.command,
+        tests,
+        testFiles,
+        plan: run.plan,
+        planPath: run.planPath,
+        planArtifactPath: run.planArtifactPath,
+        planHash,
+        planCoverage,
+        suiteDoc: run.suiteDoc,
+        suiteDocPath,
+        benchmark,
+        hostVerified: true,
+        codeFlow: value.codeFlow,
+        summary,
+        error,
+        resultPath,
+        exitCode: hostOutcome.exitCode,
+        timedOut: hostOutcome.timedOut,
+        durationMs: hostOutcome.durationMs,
+        stdoutTail: tail(hostOutcome.stdout),
+        stderrTail: tail(hostOutcome.stderr),
+        stdoutLogPath: hostOutcome.stdoutLog,
+        stderrLogPath: hostOutcome.stderrLog,
+      })
+    } finally {
+      this.finalizing.delete(runId)
     }
   }
 
@@ -1797,6 +2331,57 @@ export class AutoTesting {
     }
   }
 
+  async runSuiteCommand({
+    run, cwd, command, type = run.type, requireExecutedTests = false, allowZeroTests = false,
+  }) {
+    const directory = this.runDir(run.id)
+    const nodeModulesBin = join(cwd, 'node_modules', '.bin')
+    const runtime = this.findRuntime()
+    const env = withExtraPath(process.env, [nodeModulesBin, ...runtime.paths])
+    const started = Date.now()
+    const result = await this.runCommand(command, cwd, env, this.config.verifyTimeoutMs)
+    const stdoutLog = join(directory, 'stdout.log')
+    const stderrLog = join(directory, 'stderr.log')
+    writeFileSync(stdoutLog, result.stdout, 'utf8')
+    writeFileSync(stderrLog, result.stderr, 'utf8')
+    const label = suiteRunLabel(type)
+    const labelTitle = label === 'benchmark' ? 'Benchmark' : `${label[0].toUpperCase()}${label.slice(1)}`
+    if (result.spawnError) throw new Error(`The ${label} process could not start: ${result.spawnError}`)
+    const tests = parseTestCounts(`${result.stdout}\n${result.stderr}`)
+    const detailed = parseTestCountsDetailed(`${result.stdout}\n${result.stderr}`)
+    const noTests = !!tests && tests.total === 0
+    const allSkipped = !!detailed && detailed.passed === 0 && detailed.failed === 0 && detailed.skipped > 0
+    const noExecuted = requireExecutedTests && !!detailed && detailed.passed === 0 && detailed.failed === 0
+    const passed = !result.timedOut
+      && result.code === 0
+      && !(tests && tests.failed > 0)
+      && !allSkipped
+      && !noExecuted
+      && (allowZeroTests || !noTests)
+    const status = passed ? 'passed' : 'failed'
+    let error = ''
+    if (result.timedOut) error = `The ${label} command did not finish within ${Math.round(this.config.verifyTimeoutMs / 60_000)} minutes.`
+    else if (allSkipped) error = `The ${label} command skipped every test; no test actually executed.`
+    else if (noExecuted) error = `The ${label} command reported no passed tests.`
+    else if (noTests && !allowZeroTests) error = `The ${label} command reported zero tests.`
+    else if (status === 'failed' && !(tests && tests.failed > 0)) {
+      error = `The ${label} command exited with code ${result.code ?? 'unknown'}${result.signal ? ` (signal ${result.signal})` : ''}.`
+    }
+    const summary = result.timedOut ? `The ${label} command timed out.`
+      : status === 'passed'
+        ? (tests ? `${labelTitle} passed: ${tests.passed}/${tests.total} tests.` : `The ${label} command completed successfully.`)
+        : tests && tests.failed > 0
+          ? `${labelTitle} failed: ${tests.failed} failed, ${tests.passed} passed.`
+          : allSkipped
+            ? `${labelTitle} skipped every test.`
+            : `The ${label} command failed${result.code !== null ? ` with exit code ${result.code}` : ''}.`
+    return {
+      status, command, tests, summary, error,
+      stdout: result.stdout, stderr: result.stderr, exitCode: result.code, signal: result.signal,
+      timedOut: result.timedOut, durationMs: Date.now() - started, stdoutLog, stderrLog,
+    }
+  }
+
   applyGeneratedRegression(run, settings) {
     const project = this.findProject(run.projectId)
     if (!project) return
@@ -1935,6 +2520,83 @@ export class AutoTesting {
     }
   }
 
+  async verifyAdvancedSuiteRun(run) {
+    const directory = this.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    if (run.type === 'api_e2e') {
+      const missing = missingRequiredEnv(run.project)
+      if (missing.length) {
+        this.finishRun(run.id, {
+          status: 'error',
+          summary: 'API e2e credentials are not configured.',
+          error: `Missing required environment variable(s): ${missing.join(', ')}. Set them in the environment that launches DSH or remove them from apiE2eRequiredEnv.`,
+        })
+        return
+      }
+    }
+    const label = suiteRunLabel(run.type)
+    const found = suiteCommand(run.type, run.project, run.project.directory)
+    if (!found?.command) {
+      this.finishRun(run.id, {
+        status: 'error',
+        summary: `No ${label} command was configured or detected.`,
+        error: `Set ${suiteMeta(run.type).commandField} in Auto testing or add a recognized ${label} script to the project.`,
+      })
+      return
+    }
+    const command = found.command
+    run.command = command
+    this.persist()
+    let outcome
+    try {
+      outcome = await this.runSuiteCommand({
+        run, cwd: run.project.directory, command,
+        requireExecutedTests: run.type !== 'benchmark',
+        allowZeroTests: run.type === 'benchmark',
+      })
+    } catch (error) {
+      this.finishRun(run.id, {
+        status: 'error', summary: `The ${label} command could not be run.`,
+        error: errorMessage(error), command,
+      })
+      return
+    }
+    if (this.stopped) return
+    try {
+      const validated = validateTestResult({
+        status: outcome.status, command: outcome.command, tests: outcome.tests,
+        summary: outcome.summary, error: outcome.error,
+      }, { testLabel: label })
+      const resultPath = join(directory, 'result.json')
+      writeFileSync(resultPath, `${JSON.stringify({ ...validated, type: run.type }, null, 2)}\n`, 'utf8')
+      this.finishRun(run.id, {
+        status: validated.status,
+        command: validated.command,
+        tests: validated.tests,
+        testFiles: [],
+        unitDoc: null,
+        unitDocPath: null,
+        summary: validated.summary,
+        error: validated.error,
+        resultPath,
+        coverage: null,
+        coveragePath: null,
+        exitCode: outcome.exitCode,
+        timedOut: outcome.timedOut,
+        durationMs: outcome.durationMs,
+        stdoutTail: tail(outcome.stdout),
+        stderrTail: tail(outcome.stderr),
+        stdoutLogPath: outcome.stdoutLog,
+        stderrLogPath: outcome.stderrLog,
+      })
+    } catch (error) {
+      this.finishRun(run.id, {
+        status: 'error', summary: `The ${label} result could not be recorded.`,
+        error: errorMessage(error),
+      })
+    }
+  }
+
   async verifyRun(run) {
     if (run.type === 'regression') {
       await this.verifyRegressionRun(run)
@@ -1942,6 +2604,10 @@ export class AutoTesting {
     }
     if (run.type === 'integration') {
       await this.verifyIntegrationRun(run)
+      return
+    }
+    if (run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark') {
+      await this.verifyAdvancedSuiteRun(run)
       return
     }
     const directory = this.runDir(run.id)
@@ -2379,7 +3045,16 @@ export class AutoTesting {
   /* ---------------------------------------------------------------- reports */
 
   reportMarkdown(run) {
-    const mode = run.type === 'integration'
+    const reportName = suiteReportName(run.type)
+    const mode = run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark'
+      ? run.mode === 'generate'
+        ? (run.inline
+            ? `generate ${reportName} tests in the current conversation`
+            : run.trigger === 'change'
+              ? `generate ${reportName} tests in a new conversation after local code changes`
+              : `generate ${reportName} tests in a new conversation`)
+        : `run the ${reportName} command`
+      : run.type === 'integration'
       ? run.mode === 'generate'
         ? (run.inline
             ? 'generate integration tests in the current conversation'
@@ -2420,10 +3095,9 @@ export class AutoTesting {
     }
     if (run.sessionId) lines.push(`- Conversation: \`${run.sessionId}\``)
     if (run.command) lines.push(`- Command: \`${run.command}\``)
-    if (run.type === 'regression') lines.push(`- Suite type: regression`)
-    if (run.type === 'integration') lines.push(`- Suite type: integration`)
-    if (run.type === 'integration' && run.mode === 'generate') {
-      lines.push(`- Host reran the integration command: ${run.hostVerified ? 'yes' : 'no'}`)
+    if (run.type !== 'unit') lines.push(`- Suite type: ${run.type}`)
+    if (run.mode === 'generate' && (run.type === 'integration' || run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark')) {
+      lines.push(`- Host reran the ${run.type === 'integration' ? 'integration' : reportName} command: ${run.hostVerified ? 'yes' : 'no'}`)
     }
     if (run.tests) lines.push(`- Tests: ${run.tests.passed} passed, ${run.tests.failed} failed, ${run.tests.total} total`)
     if (run.durationMs !== undefined) lines.push(`- Duration: ${Math.round(Number(run.durationMs) / 1000)}s`)
@@ -2431,21 +3105,30 @@ export class AutoTesting {
     lines.push('', '## Summary', '', run.summary || run.error || '(none)', '')
     if (run.error) lines.push('## Error', '', '```text', run.error, '```', '')
     if (run.plan) {
-      lines.push('## Integration plan', '')
+      lines.push(`## ${suiteReportHeading(run.type)} plan`, '')
       lines.push(`- Plan: \`${run.plan}\`${run.planPath ? ` (${run.planPath})` : ''}`)
       if (run.planHash) lines.push(`- Plan hash: \`${run.planHash}\``)
       if (run.planCoverage) {
-        lines.push(`- Scenarios: ${run.planCoverage.reported}/${run.planCoverage.planned} reported`)
-        if (run.planCoverage.missing?.length) lines.push(`- Missing scenarios: ${run.planCoverage.missing.join(', ')}`)
-        if (run.planCoverage.failed?.length) lines.push(`- Failed scenarios: ${run.planCoverage.failed.join(', ')}`)
-        if (run.planCoverage.skipped?.length) lines.push(`- Skipped scenarios: ${run.planCoverage.skipped.join(', ')}`)
+        const unit = run.type === 'benchmark' ? 'metrics' : 'scenarios'
+        lines.push(`- ${unit[0].toUpperCase()}${unit.slice(1)}: ${run.planCoverage.reported}/${run.planCoverage.planned} reported`)
+        if (run.planCoverage.missing?.length) lines.push(`- Missing ${unit}: ${run.planCoverage.missing.join(', ')}`)
+        if (run.planCoverage.failed?.length) lines.push(`- Failed ${unit}: ${run.planCoverage.failed.join(', ')}`)
+        if (run.planCoverage.skipped?.length) lines.push(`- Skipped ${unit}: ${run.planCoverage.skipped.join(', ')}`)
       }
       lines.push('')
     }
     if (run.scenarios?.length) {
-      lines.push('## Integration scenarios', '', '| Scenario | Status | Evidence |', '|---|---|---|')
+      lines.push(`## ${suiteReportHeading(run.type)} scenarios`, '', '| Scenario | Status | Evidence |', '|---|---|---|')
       for (const scenario of run.scenarios) {
         lines.push(`| \`${scenario.id}\` | ${scenario.status} | ${(scenario.evidence ?? []).join('; ').replace(/\|/g, '\\|')} |`)
+      }
+      lines.push('')
+    }
+    if (run.benchmark?.metrics?.length) {
+      lines.push('## Benchmark metrics', '', '| Metric | Value | Budget | Result |', '|---|---|---|---|')
+      for (const metric of run.benchmark.metrics) {
+        const budget = metric.budget === undefined ? '—' : `${metric.comparison ?? ''} ${metric.budget} ${metric.unit ?? ''}`.trim()
+        lines.push(`| \`${metric.id}\` | ${metric.value} ${metric.unit ?? ''} | ${budget} | ${metric.passed === true ? 'passed' : metric.passed === false ? 'failed' : 'reported'} |`)
       }
       lines.push('')
     }
@@ -2523,12 +3206,13 @@ export class AutoTesting {
       lines.push('')
     }
     if (run.harnessFiles?.length) {
-      lines.push('## Integration harness', '')
+      lines.push(`## ${suiteReportHeading(run.type)} harness`, '')
       for (const file of run.harnessFiles) lines.push(`- \`${file}\``)
       lines.push('')
     }
     if (run.unitDoc) lines.push('## Unit test document', '', `- \`${run.unitDoc}\`${run.unitDocPath ? ` (${run.unitDocPath})` : ''}`, '')
     if (run.integrationDoc) lines.push('## Integration test document', '', `- \`${run.integrationDoc}\`${run.integrationDocPath ? ` (${run.integrationDocPath})` : ''}`, '')
+    if (run.suiteDoc) lines.push(`## ${suiteReportHeading(run.type)} test document`, '', `- \`${run.suiteDoc}\`${run.suiteDocPath ? ` (${run.suiteDocPath})` : ''}`, '')
     if (run.stdoutTail) lines.push('## Standard output (tail)', '', '```text', run.stdoutTail, '```', '')
     if (run.stderrTail) lines.push('## Standard error (tail)', '', '```text', run.stderrTail, '```', '')
     return `${lines.join('\n')}\n`

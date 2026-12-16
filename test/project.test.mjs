@@ -198,6 +198,64 @@ test('the integration tool queues integration work in the current conversation',
   }
 })
 
+test('the advanced suite tools queue API e2e, browser e2e and benchmark work in the current conversation', async () => {
+  const root = tempDirectory('auto-testing-advanced-tool-')
+  try {
+    for (const type of ['api_e2e', 'browser_e2e', 'benchmark']) {
+      const directory = join(root, type)
+      const project = {
+        id: `project-${type}`,
+        name: `${type}-feature`,
+        repo: '', repoUrl: '', directory, local: true,
+        apiE2eCommand: 'node api-e2e.mjs',
+        apiE2eRequiredEnv: ['PROVIDER_API_KEY'],
+        browserE2eCommand: 'playwright test',
+        benchmarkCommand: 'vitest bench',
+        prWatch: { enabled: false, intervalSeconds: 60 },
+      }
+      const calls = []
+      const fakeService = {
+        async resolveProjectTarget(options) {
+          calls.push({ kind: 'resolve', options })
+          return project
+        },
+        queueGenerate(options) {
+          calls.push({ kind: 'queue', options })
+          return {
+            id: `gen-${type}`, mode: 'generate', type, trigger: 'chat', status: 'queued',
+            inline: true, sessionId: options.sessionId,
+            title: `auto-testing · ${project.name} · ${type} · ${type}`,
+            projectId: project.id, project, focus: options.focus,
+          }
+        },
+      }
+      const tool = toolDefinition(fakeService)
+      const result = await tool.execute({
+        action: type,
+        focus: 'the new user path',
+        directory,
+        apiE2eCommand: 'node api-e2e.mjs',
+        apiE2eRequiredEnv: ['PROVIDER_API_KEY'],
+        browserE2eCommand: 'playwright test',
+        benchmarkCommand: 'vitest bench',
+      }, { agent: { id: 'main-agent', session: { header: { cwd: directory } } } })
+      assert.equal(calls[0].kind, 'resolve')
+      assert.equal(calls[0].options.apiE2eRequiredEnv[0], 'PROVIDER_API_KEY')
+      assert.equal(calls[0].options.browserE2eCommand, 'playwright test')
+      assert.equal(calls[0].options.benchmarkCommand, 'vitest bench')
+      assert.equal(calls[1].kind, 'queue')
+      assert.equal(calls[1].options.type, type)
+      assert.equal(calls[1].options.inline, true)
+      assert.equal(calls[1].options.sessionId, 'main-agent')
+      assert.equal(result.action, type)
+      assert.equal(result.type, type)
+      assert.equal(result.runId, `gen-${type}`)
+    }
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('runs and recorded test assets stay grouped by project', () => {
   const root = tempDirectory('auto-testing-local-assets-')
   try {

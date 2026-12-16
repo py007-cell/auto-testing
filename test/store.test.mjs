@@ -20,6 +20,10 @@ test('StateStore keeps the same state reference while saving and reloads it', ()
       directory: projectDir,
       testCommand: '',
       integrationCommand: 'node integration-runner.mjs',
+      apiE2eCommand: 'node api-e2e.mjs',
+      apiE2eRequiredEnv: ['PROVIDER_API_KEY'],
+      browserE2eCommand: 'playwright test',
+      benchmarkCommand: 'vitest bench',
       prWatch: { enabled: false, intervalSeconds: 60 },
       pr: { repo: 'owner/name', initialized: false, seen: {}, lastCheckAt: null, lastError: null, lastOpenCount: 0 },
       codeWatch: {
@@ -43,6 +47,10 @@ test('StateStore keeps the same state reference while saving and reloads it', ()
     assert.equal(reloaded.projects[0].repo, 'owner/name')
     assert.equal(reloaded.projects[0].directory, otherDir)
     assert.equal(reloaded.projects[0].integrationCommand, 'node integration-runner.mjs')
+    assert.equal(reloaded.projects[0].apiE2eCommand, 'node api-e2e.mjs')
+    assert.deepEqual(reloaded.projects[0].apiE2eRequiredEnv, ['PROVIDER_API_KEY'])
+    assert.equal(reloaded.projects[0].browserE2eCommand, 'playwright test')
+    assert.equal(reloaded.projects[0].benchmarkCommand, 'vitest bench')
     assert.equal(reloaded.projects[0].codeWatch.enabled, true)
     assert.equal(reloaded.projects[0].codeWatch.initialized, true)
     assert.equal(reloaded.projects[0].codeWatch.intervalSeconds, 120)

@@ -542,6 +542,63 @@ test('parseCoverageReport rejects malformed coverage entries and counters', () =
   }
 })
 
+test('parseCoverageReport validates paired LCOV LF/LH summaries alongside DA records', () => {
+  const root = tempDirectory('auto-testing-coverage-lcov-lf-lh-')
+  try {
+    const write = (name, lines) => writeReport(root, name, lines.join('\n'))
+    const assertBad = (name, lines, pattern) => {
+      assert.throws(() => parseCoverageReport(write(name, lines), { root }), pattern)
+    }
+
+    assertBad('lh-without-lf.info', [
+      'SF:src/a.js',
+      'DA:1,1',
+      'LH:1',
+      'end_of_record',
+    ], /The LCOV file "src\/a\.js" must include both LF and LH/i)
+
+    assertBad('lh-over-lf-with-da.info', [
+      'SF:src/a.js',
+      'DA:1,1',
+      'DA:2,0',
+      'LF:1',
+      'LH:2',
+      'end_of_record',
+    ], /The LCOV file "src\/a\.js" has LH greater than LF/i)
+
+    const withoutSummary = parseCoverageReport(write('da-only.info', [
+      'SF:src/a.js',
+      'DA:1,1',
+      'DA:2,0',
+      'end_of_record',
+    ]), { root })
+    assert.deepEqual(withoutSummary.lines, { covered: 1, total: 2, percent: 50 })
+
+    const equalSummary = parseCoverageReport(write('lf-equals-lh.info', [
+      'SF:src/a.js',
+      'DA:1,1',
+      'DA:2,0',
+      'LF:2',
+      'LH:2',
+      'end_of_record',
+    ]), { root })
+    assert.deepEqual(equalSummary.lines, { covered: 1, total: 2, percent: 50 })
+
+    const validSummary = parseCoverageReport(write('lf-lh-pair.info', [
+      'SF:src/a.js',
+      'DA:1,1',
+      'DA:2,0',
+      'LF:9',
+      'LH:9',
+      'end_of_record',
+    ]), { root })
+    // DA records determine the line metrics when present; LF/LH are consistency checks only.
+    assert.deepEqual(validSummary.lines, { covered: 1, total: 2, percent: 50 })
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('parseCoverageReport validates Istanbul coverage-final locations and branch counters', () => {
   const root = tempDirectory('auto-testing-coverage-final-validation-')
   try {

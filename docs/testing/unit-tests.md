@@ -19,6 +19,7 @@
 | 本地代码变化检查 | 每项目可选 `codeWatch`、间隔、首次基线、源码过滤、文件快照/哈希、新增/修改/删除分类、diff 摘要、忙时合并、非 git 项目、目录/开关变更；检测到变化新开对话，由测试助手判断并在不需要时 `skipped` | `src/core.js` 的 `normalizeProject`/`sanitizeProjectRecord`/`publicProject`；`src/runner.js` 的 `saveProject`、`watchedCodeProjects`、`ensureCodeTimer`、`checkDueCodeChanges`、`checkCodeChanges`；`src/code-watch.js`；`client.js` 的代码检查设置与状态 | `test/code-watch.test.mjs`、`test/code-watch-runner.test.mjs`、`test/core.test.mjs`、`test/plugin.test.mjs`、`test/api.test.mjs` |
 | 覆盖率统计与门禁 | 每项目可选 `coverage`（`enabled`、`command`、`report`、`threshold`、`perFile`）；验证运行优先使用覆盖率命令，解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 和 LCOV；阈值未达标时把测试通过改为 `failed` 并记录结构化覆盖率与 `coverage.json`；生成运行按助手产出的报告执行同一门禁；缺失/损坏报告给出可操作错误；报告路径限制在项目内；运行前快照报告并拒绝未在本次运行新建/更新的旧报告（LCOV `FN` 兼容旧式与 2.x 结束行格式）；配置采用部分合并 | `src/coverage.js` 的 `findCoverageReport`、`snapshotCoverageReports`、`reportWasUpdated`、`parseCoverageReport`、`applyCoverageGate`、`collectCoverage`、`coverageGateMessage`；`src/core.js` 的 `normalizeCoverageSettings`、`normalizeProject`、`publicProject`、`sanitizeProjectRecord`、`buildGeneratePrompt`；`src/runner.js` 的 `saveProject`、`startGenerate`、`verifyRun`、`finalizeGenerate`、`finishRun`、`getRunAsset`；`index.js` 的 `parseToolArgs`、`projectSummary`、`runResult` | `test/coverage.test.mjs`、`test/coverage-runner.test.mjs`、`test/core.test.mjs`、`test/verify.test.mjs`、`test/generate.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs` |
 | 回归测试 | 显式回归脚本识别、只读回放、写入审计、录制/刷新确认与全量执行、影响面清单、PR 首次全量后选测、安全回退、回归生成对话与配置安装 | `src/regression.js`；`src/runner.js` 的 `queueRegression*`、`verifyRegressionRun`、`startGenerate`、`finalizeGenerate`、`applyGeneratedRegression`；`src/core.js` 的 `validateTestResult`、`buildRegressionGeneratePrompt`；`src/gh.js` 的 `listPrFiles` | `test/regression.test.mjs`、`test/regression-runner.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs`、`test/pr.test.mjs`、`test/client-ui.test.mjs` |
+| 集成测试 | 独立 `integrationCommand`、计划/结果 schema、真实入口/外部边界/场景 oracle 与证据、场景覆盖、宿主独立复跑、失败覆盖声称通过、生产源码保护、集成命令自动识别、单元覆盖率门禁不作用于集成运行 | `src/integration.js`；`src/core.js` 的 `buildIntegrationPrompt`/`detectIntegrationTestCommand`；`src/runner.js` 的 `finalizeIntegrationGenerate`/`runIntegrationCommand`/`verifyIntegrationRun`；`index.js` 的 `integration` 动作与 `/run` 的 `type` | `test/integration.test.mjs`、`test/plugin.test.mjs`、`test/api.test.mjs`、`test/project.test.mjs`、`test/store.test.mjs`、`test/code-watch.test.mjs` |
 | `skipped` 结果 | 仅 `trigger=change` 的生成运行允许 `skipped`；可省略 command/tests/unitDoc；其他运行仍要求 passed/failed 的完整结果；侧边栏显示“无需测试” | `src/core.js` 的 `validateTestResult`、`TERMINAL_STATUSES`；`src/runner.js` 的 `finalizeGenerate`；`client.js` 的 status/trigger 文案 | `test/core.test.mjs`、`test/generate.test.mjs`、`test/client.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；本地项目无需仓库；`codeWatch` 配置；递归/内联运行中的调用守卫与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs`、`test/project.test.mjs` |
 | 本地项目与多项目 | 仓库可选、项目记录独立、从对话 `cwd`/显式目录自动登记并选中、项目切换、旧版单项目状态迁移、按项目运行记录 | `src/core.js` 的 `migrateState`、`directoriesEqual`、`directoryContains`、`looksLikeProjectDirectory`；`src/runner.js` 的 `saveProject`、`selectProject`、`resolveProjectTarget`、`createRun`、`getState`；`src/store.js` | `test/project.test.mjs`、`test/store.test.mjs`、`test/plugin.test.mjs` |
@@ -259,6 +260,8 @@
 | `test/generate.test.mjs` | `finalizeGenerate attaches host-parsed coverage and writes it to result.json and the report`、`finalizeGenerate turns a passing result into a failed coverage gate`、`finalizeGenerate fails a passing result when an enabled coverage report is missing`、`a skipped code-change result does not require coverage` | 生成路径的覆盖率附带、门禁失败、缺失报告失败与 skipped 运行豁免 |
 | `test/api.test.mjs` | `the management API saves coverage settings and rejects invalid thresholds` | Web API 保存并规范化覆盖率配置、部分更新保留字段、非法阈值返回 400 |
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments`（扩展） | 工具参数接受 `coverage` 对象并原样传给服务；`coverage: 'yes'` 被拒绝 |
+| `test/integration.test.mjs` | 12 个集成套件用例 | 计划/结果 schema、真实入口与边界、场景 oracle/证据、计划覆盖、提示词要求；生成运行在宿主复跑通过、失败和缺场景时的状态；内联生成回收；生产源码改动拦截；集成命令自动识别；集成运行忽略单元覆盖率门禁 |
+| `test/plugin.test.mjs`、`test/api.test.mjs`、`test/project.test.mjs`、`test/store.test.mjs`、`test/code-watch.test.mjs` | 集成动作与验证扩展用例 | 工具 `integration`/`verify type=integration`、API `type` 参数、`integrationCommand` 保存/迁移、集成运行的测试资产、生产源码保护路径识别 |
 
 ### 3.2 既有用例（保留）
 
@@ -298,9 +301,9 @@ node --test
 最近一次真实运行（2026-12-16，Node.js v24.22.3，win32，`node --test`，退出码 0）：
 
 ```text
-ℹ tests 166
+ℹ tests 182
 ℹ suites 0
-ℹ pass 166
+ℹ pass 182
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
@@ -308,7 +311,7 @@ node --test
 ℹ duration_ms 15204.3398
 ```
 
-即：166 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 20 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
+即：182 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 20 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
 
 ```text
 test/core.test.mjs
@@ -329,6 +332,7 @@ test/coverage.test.mjs
 test/coverage-runner.test.mjs
 test/regression.test.mjs
 test/regression-runner.test.mjs
+test/integration.test.mjs
 ```
 
 共享测试辅助代码在 `test-support/helpers.mjs`、`test-support/client-renderer.mjs` 和 `test-support/client-harness.mjs`（放在 `test/` 外，避免被 `node --test` 当作测试文件执行）。`client-renderer.mjs` 只实现客户端用到的 `useState`/`useEffect`/`useRef`/`useCallback` 与 `createElement`，把宿主节点渲染成普通对象；`client-harness.mjs` 注入临时 `document`/`sessionStorage`/`fetch`/缺失的定时器，加载 `client.js` 并挂载 `main` 槽位组件。

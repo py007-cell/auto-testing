@@ -141,6 +141,63 @@ test('the unit tool targets the current conversation workspace and queues the ta
   }
 })
 
+test('the integration tool queues integration work in the current conversation', async () => {
+  const root = tempDirectory('auto-testing-integration-tool-')
+  try {
+    const directory = join(root, 'integration-feature')
+    const project = {
+      id: 'project-integration',
+      name: 'integration-feature',
+      repo: '',
+      repoUrl: '',
+      directory,
+      testCommand: '',
+      integrationCommand: 'node integration-runner.mjs',
+      local: true,
+      prWatch: { enabled: false, intervalSeconds: 60 },
+    }
+    const calls = []
+    const fakeService = {
+      async resolveProjectTarget(options) {
+        calls.push({ kind: 'resolve', options })
+        return project
+      },
+      queueGenerate(options) {
+        calls.push({ kind: 'queue', options })
+        return {
+          id: 'gen-integration',
+          mode: 'generate',
+          type: 'integration',
+          trigger: 'chat',
+          status: 'queued',
+          inline: true,
+          sessionId: options.sessionId,
+          title: 'auto-testing · integration-feature · integration · gen-integration',
+          projectId: project.id,
+          project,
+          focus: options.focus,
+        }
+      },
+    }
+    const tool = toolDefinition(fakeService)
+    const result = await tool.execute({
+      action: 'integration',
+      focus: 'checkout wiring',
+      directory,
+    }, { agent: { id: 'main-agent', session: { header: { cwd: directory } } } })
+    assert.equal(calls[0].kind, 'resolve')
+    assert.equal(calls[1].kind, 'queue')
+    assert.equal(calls[1].options.type, 'integration')
+    assert.equal(calls[1].options.inline, true)
+    assert.equal(calls[1].options.sessionId, 'main-agent')
+    assert.equal(result.action, 'integration')
+    assert.equal(result.type, 'integration')
+    assert.equal(result.runId, 'gen-integration')
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('runs and recorded test assets stay grouped by project', () => {
   const root = tempDirectory('auto-testing-local-assets-')
   try {

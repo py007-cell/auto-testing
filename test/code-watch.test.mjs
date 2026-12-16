@@ -7,6 +7,7 @@ import {
   checkProjectCode,
   clearCodeSnapshot,
   codeSnapshotDirectory,
+  isProductionSource,
   isWatchableSource,
 } from '../src/code-watch.js'
 
@@ -26,6 +27,16 @@ test('isWatchableSource keeps code and manifests and ignores tests, docs, locks 
     'dist/app.js', '.auto-testing/result.json', 'package-lock.json', '.env', 'src/__pycache__/app.pyc',
     'examples/demo.py', 'src/conftest.py',
   ]) assert.equal(isWatchableSource(path), false, path)
+})
+
+test('isProductionSource excludes tests, manifests and test configuration', () => {
+  for (const path of ['src/app.ts', 'src/service/handler.py', 'app/main.go']) {
+    assert.equal(isProductionSource(path), true, path)
+  }
+  for (const path of [
+    'tests/app.test.ts', 'vitest.config.ts', 'playwright.config.ts', 'package.json',
+    'pyproject.toml', 'setup.py', 'src/app.test.js', 'docs/testing/integration-tests.md',
+  ]) assert.equal(isProductionSource(path), false, path)
 })
 
 test('the first check is a baseline and later checks report only source additions, edits and deletions', () => {

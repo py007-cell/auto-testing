@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
       loadFailed: '无法加载 Auto testing 状态。',
       apiOffline: '无法连接 Auto testing。请刷新页面或确认插件已启用。',
       'settings.title': '项目设置',
-      'settings.description': '维护项目目录、GitHub 仓库、单元测试、覆盖率与回归测试设置。',
+      'settings.description': '维护项目目录、GitHub 仓库、单元/集成测试、覆盖率与回归测试设置。',
       'settings.newDescription': '填写本地目录即可创建项目，GitHub 仓库可以留空。',
       'repo.label': 'GitHub 仓库（可选）',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -32,7 +32,10 @@ window.__ModuleLoader__.load({
       'directory.choose': '选择文件夹',
       'testCommand.label': '单元测试命令（可选）',
       'testCommand.placeholder': '留空时从 package.json、pytest、Go 或 Cargo 自动识别',
-      'testCommand.hint': '用于直接验证和 PR 检查；生成对话也会优先使用。留空则尝试自动识别。',
+      'testCommand.hint': '用于单元测试生成、直接验证和 PR 检查；留空则尝试自动识别。',
+      'integrationCommand.label': '集成测试命令（可选）',
+      'integrationCommand.placeholder': '例如：pytest -q tests/integration',
+      'integrationCommand.hint': '用于集成测试验证和生成对话；留空时尝试识别 test:integration 脚本或 pytest/vitest 集成目录。',
       'prWatch.label': '每个新 PR 提交都运行测试',
       'prWatch.description': '仅 GitHub 项目可用：轮询打开的 PR，并在独立工作树中运行已启用的单元测试和回归回放。开启时已打开的 PR 只记录为基线；之后的新 PR 和新推送会运行。',
       'prWatch.note': 'PR 检查运行已启用的单元测试和回归测试。回归只回放，按影响面选测，无法安全选择时回退全量。',
@@ -47,7 +50,7 @@ window.__ModuleLoader__.load({
       'codeWatch.error': '代码检查失败：{message}',
       'codeWatch.invalidInterval': '检查间隔必须是 1 到 1440 之间的整数分钟。',
       'coverage.enabledLabel': '测量覆盖率',
-      'coverage.enabledDescription': '运行覆盖率命令并解析机器可读报告（Istanbul JSON、coverage.py JSON 或 LCOV）；设置阈值后作为门禁。',
+      'coverage.enabledDescription': '运行覆盖率命令并解析机器可读报告（Istanbul JSON、coverage.py JSON 或 LCOV）；设置阈值后作为单元测试运行的门禁。',
       'coverage.commandLabel': '覆盖率命令（可选）',
       'coverage.commandPlaceholder': '留空时使用上面的单元测试命令',
       'coverage.commandHint': '应生成机器可读覆盖率报告；留空则使用单元测试命令。',
@@ -154,11 +157,13 @@ window.__ModuleLoader__.load({
       'run.generating': '正在启动…',
       'run.verify': '运行现有单元测试',
       'run.verifying': '正在启动…',
+      'run.generateIntegration': '生成集成测试',
+      'run.verifyIntegration': '运行现有集成测试',
       'run.failed': '无法启动运行。',
       'run.noProject': '请先选择或新建一个项目目录。',
       'run.dirty': '请先保存项目设置。',
       'run.active': '当前运行',
-      'run.progress': '单元测试运行中',
+      'run.progress': '测试运行中',
       'run.queuedCount': '另有 {count} 个排队的运行',
       'run.chatHint': '在对话里让助手测试当前项目时，测试任务会在当前对话继续执行，不新开对话；侧边栏的生成按钮会新开对话。',
       'run.viewReport': '查看报告',
@@ -166,16 +171,17 @@ window.__ModuleLoader__.load({
       'run.viewStderr': '查看完整错误',
       'history.title': '测试日志与运行记录',
       'history.description': '仅显示当前项目的运行；展开运行可查看错误、完整测试输出和报告。',
-      'history.empty': '当前项目还没有运行记录。生成单元测试、运行现有单元测试、检查 PR 或检测到本地代码变化来开始。',
+      'history.empty': '当前项目还没有运行记录。生成测试、运行现有测试、检查 PR 或检测到本地代码变化来开始。',
       'history.open': '打开对话',
       'history.opening': '正在打开…',
       'history.sessionNotListed': '对话尚未出现在会话列表中，请稍后再试。',
       'history.openFor': '打开对话：{title}',
       'mode.generate': '生成测试',
-      'mode.verify': '单元测试验证',
+      'mode.verify': '测试验证',
       'mode.record': '录制回归基线',
       'mode.refresh': '刷新回归期望',
       'type.unit': '单元测试',
+      'type.integration': '集成测试',
       'type.regression': '回归测试',
       'trigger.chat': '对话',
       'trigger.chatInline': '当前对话',
@@ -193,6 +199,9 @@ window.__ModuleLoader__.load({
       noTests: '无测试计数',
       'run.error': '错误',
       'run.unitDoc': '测试文档',
+      'run.integrationDoc': '集成测试文档',
+      'run.plan': '集成计划',
+      'run.hostVerified': '宿主已独立复跑集成命令',
       'run.command': '命令',
       'run.details': '详情与日志',
       'run.focusLine': '关注点：{focus}',
@@ -200,12 +209,13 @@ window.__ModuleLoader__.load({
       'run.stderr': '错误输出',
       'run.reportPath': '运行报告',
       'assets.title': '测试资产',
-      'assets.description': '当前项目的测试文件、测试文档、运行报告和覆盖率数据。点击查看文件内容。',
-      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档、报告和覆盖率数据。',
+      'assets.description': '当前项目的测试文件、测试文档、集成计划、运行报告和覆盖率数据。点击查看文件内容。',
+      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档、集成计划、报告和覆盖率数据。',
       'assets.testFiles': '测试文件',
       'assets.testDocs': '测试文档',
       'assets.reports': '运行报告',
       'assets.coverage': '覆盖率数据',
+      'assets.plan': '集成计划',
       'assets.view': '查看',
       'assets.viewFor': '查看 {name}',
       'assets.viewerTitle': '测试资产查看',
@@ -219,7 +229,7 @@ window.__ModuleLoader__.load({
       'api.requestFailed': 'Auto testing 请求失败（HTTP {status}）。',
       dismiss: '关闭提示',
       stateDir: '状态目录',
-      capability: '目前实现了单元测试、覆盖率门禁和回归测试（回放/录制/刷新）。组合测试、真实 API e2e、浏览器 e2e 和性能基准尚未实现。',
+      capability: '目前实现了单元测试、集成测试、覆盖率门禁和回归测试（回放/录制/刷新）。组合测试、真实 API e2e、浏览器 e2e 和性能基准尚未实现。',
       tabsLabel: 'Auto testing 分区',
       'tab.overview': '概览',
       'tab.suites': '套件',
@@ -252,7 +262,10 @@ window.__ModuleLoader__.load({
       'suites.futureTitle': '后续测试类型',
       'suites.futureDescription': '以下类型尚未实现，先保留入口，暂不可用。',
       'suites.integration': '集成测试',
-      'suites.integrationDescription': '验证模块、服务和依赖之间的协作。',
+      'suites.integrationDescription': '通过真实入口验证模块、服务和依赖之间的协作。',
+      'suites.integrationCommandAuto': '自动识别或由计划提供',
+      'suites.integrationHint': '生成时先写入集成计划、真实入口和外部边界；宿主会独立复跑集成命令。',
+      'suites.integrationNoCoverage': '不套用单元测试覆盖率门禁',
       'suites.e2eApi': 'E2E · API',
       'suites.e2eApiDescription': '通过 API 驱动 agent 或服务进行端到端验证。',
       'suites.e2eBrowser': 'E2E · 浏览器',
@@ -300,7 +313,7 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not load Auto testing state.',
       apiOffline: 'Auto testing could not be reached. Refresh the page or check that the plugin is active.',
       'settings.title': 'Project settings',
-      'settings.description': 'Maintain the project directory, GitHub repository, unit tests, coverage and regression settings.',
+      'settings.description': 'Maintain the project directory, GitHub repository, unit/integration tests, coverage and regression settings.',
       'settings.newDescription': 'Enter a local directory to create a project. The GitHub repository can be left empty.',
       'repo.label': 'GitHub repository (optional)',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -311,7 +324,10 @@ window.__ModuleLoader__.load({
       'directory.choose': 'Choose folder',
       'testCommand.label': 'Unit test command (optional)',
       'testCommand.placeholder': 'Detected from package.json, pytest, Go or Cargo when empty',
-      'testCommand.hint': 'Used by direct verification and PR checks; generation prefers it too. Leave empty to detect the project\'s test command.',
+      'testCommand.hint': 'Used by unit-test generation, direct verification and PR checks. Leave empty to detect the project\'s test command.',
+      'integrationCommand.label': 'Integration test command (optional)',
+      'integrationCommand.placeholder': 'For example: pytest -q tests/integration',
+      'integrationCommand.hint': 'Used by integration verification and generation. Leave empty to detect a test:integration script or a pytest/vitest integration directory.',
       'prWatch.label': 'Test every new PR head',
       'prWatch.description': 'GitHub projects only: polls open pull requests and runs enabled unit tests and regression replay in a detached worktree. Already-open PRs are recorded as a baseline when watching starts; new PRs and new pushes run.',
       'prWatch.note': 'PR checks run enabled unit and regression suites. Regression is replay-only, selects affected core tests when possible, and falls back to full.',
@@ -326,7 +342,7 @@ window.__ModuleLoader__.load({
       'codeWatch.error': 'Code check failed: {message}',
       'codeWatch.invalidInterval': 'The check interval must be a whole number of minutes from 1 to 1440.',
       'coverage.enabledLabel': 'Measure coverage',
-      'coverage.enabledDescription': 'Runs the coverage command and parses a machine-readable report (Istanbul JSON, coverage.py JSON or LCOV). A threshold turns it into a gate.',
+      'coverage.enabledDescription': 'Runs the coverage command and parses a machine-readable report (Istanbul JSON, coverage.py JSON or LCOV). A threshold turns it into a gate for unit runs.',
       'coverage.commandLabel': 'Coverage command (optional)',
       'coverage.commandPlaceholder': 'Uses the unit test command above when empty',
       'coverage.commandHint': 'Must produce a machine-readable coverage report. Leave empty to use the unit test command.',
@@ -433,11 +449,13 @@ window.__ModuleLoader__.load({
       'run.generating': 'Starting…',
       'run.verify': 'Run existing unit tests',
       'run.verifying': 'Starting…',
+      'run.generateIntegration': 'Generate integration tests',
+      'run.verifyIntegration': 'Run existing integration tests',
       'run.failed': 'Could not start the run.',
       'run.noProject': 'Select or create a project directory first.',
       'run.dirty': 'Save the project settings first.',
       'run.active': 'Active run',
-      'run.progress': 'Unit-test run',
+      'run.progress': 'Test run',
       'run.queuedCount': '{count} more queued',
       'run.chatHint': 'When you ask the assistant in chat to test the current project, the task continues in that conversation without opening a new one. The sidebar Generate button still opens a new conversation.',
       'run.viewReport': 'View report',
@@ -445,16 +463,17 @@ window.__ModuleLoader__.load({
       'run.viewStderr': 'View full error',
       'history.title': 'Test logs and runs',
       'history.description': 'Only the current project\'s runs are shown. Expand a run to see errors, full test output and the report.',
-      'history.empty': 'This project has no runs yet. Generate unit tests, run existing tests, check a pull request or detect local code changes to start one.',
+      'history.empty': 'This project has no runs yet. Generate tests, run existing tests, check a pull request or detect local code changes to start one.',
       'history.open': 'Open conversation',
       'history.opening': 'Opening…',
       'history.sessionNotListed': 'The conversation is not in the session list yet. Try again in a moment.',
       'history.openFor': 'Open conversation: {title}',
       'mode.generate': 'Generated tests',
-      'mode.verify': 'Unit verification',
+      'mode.verify': 'Verification',
       'mode.record': 'Record regression baseline',
       'mode.refresh': 'Refresh regression expectations',
       'type.unit': 'Unit tests',
+      'type.integration': 'Integration tests',
       'type.regression': 'Regression tests',
       'trigger.chat': 'Conversation',
       'trigger.chatInline': 'This conversation',
@@ -472,6 +491,9 @@ window.__ModuleLoader__.load({
       noTests: 'No test count',
       'run.error': 'Error',
       'run.unitDoc': 'Test document',
+      'run.integrationDoc': 'Integration test document',
+      'run.plan': 'Integration plan',
+      'run.hostVerified': 'Host independently reran the integration command',
       'run.command': 'Command',
       'run.details': 'Details and logs',
       'run.focusLine': 'Focus: {focus}',
@@ -479,12 +501,13 @@ window.__ModuleLoader__.load({
       'run.stderr': 'Error output',
       'run.reportPath': 'Run report',
       'assets.title': 'Test assets',
-      'assets.description': 'Test files, test documents, run reports and coverage data for this project. Select one to read it.',
-      'assets.empty': 'This project has no generated test assets yet. Test files, documents, reports and coverage data will appear here after generation or verification.',
+      'assets.description': 'Test files, test documents, integration plans, run reports and coverage data for this project. Select one to read it.',
+      'assets.empty': 'This project has no generated test assets yet. Test files, documents, integration plans, reports and coverage data will appear here after generation or verification.',
       'assets.testFiles': 'Test files',
       'assets.testDocs': 'Test documents',
       'assets.reports': 'Run reports',
       'assets.coverage': 'Coverage data',
+      'assets.plan': 'Integration plans',
       'assets.view': 'View',
       'assets.viewFor': 'View {name}',
       'assets.viewerTitle': 'Test asset viewer',
@@ -498,7 +521,7 @@ window.__ModuleLoader__.load({
       'api.requestFailed': 'Auto testing request failed (HTTP {status}).',
       dismiss: 'Dismiss',
       stateDir: 'State directory',
-      capability: 'Unit tests, coverage gating and regression testing (replay, record, refresh) are implemented. Combination, API e2e, browser e2e and performance suites are not implemented yet.',
+      capability: 'Unit tests, integration tests, coverage gating and regression testing (replay, record, refresh) are implemented. Combination, API e2e, browser e2e and performance suites are not implemented yet.',
       tabsLabel: 'Auto testing sections',
       'tab.overview': 'Overview',
       'tab.suites': 'Suites',
@@ -531,7 +554,10 @@ window.__ModuleLoader__.load({
       'suites.futureTitle': 'Later test types',
       'suites.futureDescription': 'These types are not implemented yet; the entries are reserved and disabled.',
       'suites.integration': 'Integration tests',
-      'suites.integrationDescription': 'Verify collaboration between modules, services and dependencies.',
+      'suites.integrationDescription': 'Verify collaboration between modules, services and dependencies through their real entry points.',
+      'suites.integrationCommandAuto': 'Detected or supplied by the plan',
+      'suites.integrationHint': 'Generation writes an integration plan with the real entry and external boundaries; the Host reruns the integration command independently.',
+      'suites.integrationNoCoverage': 'Unit coverage gate not applied',
       'suites.e2eApi': 'E2E · API',
       'suites.e2eApiDescription': 'Drive an agent or service through its API for end-to-end verification.',
       'suites.e2eBrowser': 'E2E · Browser',
@@ -867,6 +893,7 @@ window.__ModuleLoader__.load({
         repo: project?.repoUrl ?? '',
         directory: project?.directory ?? '',
         testCommand: project?.testCommand ?? '',
+        integrationCommand: project?.integrationCommand ?? '',
         prWatch: project?.prWatch?.enabled ?? false,
         codeWatch: project?.codeWatch?.enabled ?? false,
         codeIntervalMinutes: String(Math.round((project?.codeWatch?.intervalSeconds ?? 300) / 60)),
@@ -1139,6 +1166,7 @@ window.__ModuleLoader__.load({
             : (currentSaved?.codeWatch?.intervalSeconds ?? 300)
           const payload = {
             repo: form.repo, directory: form.directory, testCommand: form.testCommand,
+            integrationCommand: form.integrationCommand,
             coverage: {
               enabled: form.coverageEnabled,
               command: form.coverageCommand,
@@ -1226,7 +1254,7 @@ window.__ModuleLoader__.load({
       const startRun = async (action, options = {}) => {
         if (busy) return
         const type = options.type ?? 'unit'
-        const busyKey = type === 'regression' ? `regression-${action}` : action
+        const busyKey = type === 'unit' ? action : `${type}-${action}`
         setBusy(busyKey)
         setActionError('')
         setNotice('')
@@ -1236,7 +1264,7 @@ window.__ModuleLoader__.load({
             focus: action === 'generate' ? focus : '',
             projectId: form.id,
           }
-          if (type === 'regression') payload.type = 'regression'
+          if (type !== 'unit') payload.type = type
           if (options.confirm === true) payload.confirm = true
           await api('run', 'POST', payload)
           setPendingRegression('')
@@ -1373,7 +1401,7 @@ window.__ModuleLoader__.load({
         ? (data.projects?.find(item => item.id === data.selectedProjectId) ?? null)
         : null
 
-      const summaryFor = run => (run && (run.mode !== 'verify' || run.type === 'regression') ? (run.summary ?? '') : '')
+      const summaryFor = run => (run && (run.mode !== 'verify' || run.type === 'regression' || run.type === 'integration') ? (run.summary ?? '') : '')
 
       const detailsFor = run => {
         if (!run) return null
@@ -1546,7 +1574,15 @@ window.__ModuleLoader__.load({
           disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
         }))
 
+      const integrationFocusField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-integration-focus' }, t('run.focusLabel')),
+        h('textarea', {
+          id: 'at-integration-focus', className: 'at-textarea', placeholder: t('run.focusPlaceholder'), value: focus,
+          disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
+        }))
+
       const latestRun = active ?? lastFinished ?? null
+      const latestIntegrationRun = runs.find(run => run.type === 'integration')
       const latestRegressionRun = runs.find(run => run.type === 'regression')
 
       const trigger = run => {
@@ -1598,18 +1634,40 @@ window.__ModuleLoader__.load({
             run.command ? h('div', { className: 'at-run-meta' },
               h('span', null, t('run.command')),
               h('code', { className: 'at-mono at-code' }, run.command)) : null,
+            run.plan ? h('div', { className: 'at-run-meta' },
+              h('span', null, t('run.plan')),
+              h('code', { className: 'at-mono at-code' }, run.plan)) : null,
+            run.integrationDoc ? h('div', { className: 'at-run-meta' },
+              h('span', null, t('run.integrationDoc')),
+              h('code', { className: 'at-mono at-code' }, run.integrationDoc)) : null,
             run.unitDoc ? h('div', { className: 'at-run-meta' },
               h('span', null, t('run.unitDoc')),
               h('code', { className: 'at-mono at-code' }, run.unitDoc)) : null,
+            run.hostVerified ? h('p', { className: 'at-footnote' }, t('run.hostVerified')) : null,
             detailsFor(run),
             session ? h('div', { className: 'at-actions' }, session) : null) : null)
       }
 
-      const testAssets = collectAssets(runs, run => run.testFiles ?? [], (_run, path) => baseName(path))
+      const testAssets = collectAssets(
+        runs,
+        run => [...(run.testFiles ?? []), ...(run.harnessFiles ?? [])],
+        (_run, path) => baseName(path),
+      )
       const docAssets = collectAssets(
         runs,
-        run => (run.unitDocPath ? [run.unitDocPath] : []),
-        (run, path) => run.unitDoc || baseName(path),
+        run => [
+          ...(run.unitDocPath ? [run.unitDocPath] : []),
+          ...(run.integrationDocPath ? [run.integrationDocPath] : []),
+        ],
+        (run, path) => run.unitDoc || run.integrationDoc || baseName(path),
+      )
+      const planAssets = collectAssets(
+        runs,
+        run => {
+          const plan = run.planArtifactPath || run.planPath
+          return plan ? [plan] : []
+        },
+        (run, path) => run.plan || run.title || baseName(path),
       )
       const reportAssets = collectAssets(
         runs,
@@ -1624,6 +1682,7 @@ window.__ModuleLoader__.load({
       const assetGroups = [
         { key: 'tests', title: t('assets.testFiles'), items: testAssets },
         { key: 'docs', title: t('assets.testDocs'), items: docAssets },
+        { key: 'plans', title: t('assets.plan'), items: planAssets },
         { key: 'reports', title: t('assets.reports'), items: reportAssets },
         { key: 'coverage', title: t('assets.coverage'), items: coverageAssets },
       ]
@@ -1689,11 +1748,21 @@ window.__ModuleLoader__.load({
         }),
         h('small', null, t('testCommand.hint')))
 
+      const integrationCommandField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-integration-command' }, t('integrationCommand.label')),
+        h('input', {
+          id: 'at-integration-command', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+          placeholder: t('integrationCommand.placeholder'), value: form.integrationCommand, disabled: !!busy,
+          onChange: event => update({ integrationCommand: event.target.value }),
+        }),
+        h('small', null, t('integrationCommand.hint')))
+
       const projectGroup = h('div', { className: 'at-settings-body' },
         h('h2', null, t('settings.group.project')),
         directoryField,
         repoField,
         testCommandField,
+        integrationCommandField,
         h('p', { className: 'at-footnote' }, t('stateDir'), ' ',
           h('code', { className: 'at-mono at-code' }, data?.stateDir ?? '—')))
 
@@ -1818,7 +1887,6 @@ window.__ModuleLoader__.load({
       saveBar)
 
       const futureSuites = [
-        { key: 'integration', titleKey: 'suites.integration', descKey: 'suites.integrationDescription' },
         { key: 'e2eApi', titleKey: 'suites.e2eApi', descKey: 'suites.e2eApiDescription' },
         { key: 'e2eBrowser', titleKey: 'suites.e2eBrowser', descKey: 'suites.e2eBrowserDescription' },
         { key: 'benchmark', titleKey: 'suites.benchmark', descKey: 'suites.benchmarkDescription' },
@@ -1856,6 +1924,33 @@ window.__ModuleLoader__.load({
             type: 'button', className: 'at-button at-outline', disabled: !canRun || !!busy,
             onClick: () => { void startRun('verify') },
           }, busy === 'verify' ? h(Spin) : null, busy === 'verify' ? t('run.verifying') : t('run.verify'))),
+        h('p', { className: 'at-footnote' }, t('run.chatHint')),
+        !project ? h('p', { className: 'at-status' }, t('run.noProject'))
+          : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null)
+
+      const integrationSuite = h('section', { className: 'at-card at-suite' },
+        h('div', { className: 'at-suite-head' },
+          h('div', { className: 'at-suite-info' },
+            h('h2', null, t('suites.integration')),
+            h('p', null, t('suites.integrationDescription'))),
+          h('span', { className: 'at-tag' }, t('suites.available'))),
+        h('div', { className: 'at-suite-meta' },
+          h('span', null, h('span', { className: 'at-details-label' }, t('run.command')), ' ',
+            h('code', { className: 'at-mono at-code' }, form.integrationCommand.trim() || t('suites.integrationCommandAuto'))),
+          h('span', null, t('suites.integrationNoCoverage'))),
+        h('p', { className: 'at-footnote' }, t('suites.integrationHint')),
+        integrationFocusField,
+        h('div', { className: 'at-actions' },
+          h('button', {
+            type: 'button', className: 'at-button at-primary', disabled: !canRun || !!busy,
+            onClick: () => { void startRun('generate', { type: 'integration' }) },
+          }, busy === 'integration-generate' ? h(Spin) : null,
+          busy === 'integration-generate' ? t('run.generating') : t('run.generateIntegration')),
+          h('button', {
+            type: 'button', className: 'at-button at-outline', disabled: !canRun || !!busy,
+            onClick: () => { void startRun('verify', { type: 'integration' }) },
+          }, busy === 'integration-verify' ? h(Spin) : null,
+          busy === 'integration-verify' ? t('run.verifying') : t('run.verifyIntegration'))),
         h('p', { className: 'at-footnote' }, t('run.chatHint')),
         !project ? h('p', { className: 'at-status' }, t('run.noProject'))
           : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null)
@@ -1946,6 +2041,13 @@ window.__ModuleLoader__.load({
         h('span', { className: 'at-status' },
           latestRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestRun.status, 'aria-hidden': 'true' }),
             t(`status.${latestRun.status}`)] : t('overview.noRun'))),
+      h('div', { className: 'at-suite-line' },
+        h('div', { className: 'at-suite-info' },
+          h('strong', null, t('suites.integration')),
+          h('p', null, t('suites.integrationDescription'))),
+        h('span', { className: 'at-status' },
+          latestIntegrationRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestIntegrationRun.status, 'aria-hidden': 'true' }),
+            t(`status.${latestIntegrationRun.status}`)] : t('overview.noRun'))),
       h('div', { className: 'at-suite-line' },
         h('div', { className: 'at-suite-info' },
           h('strong', null, t('suites.regression')),
@@ -2071,6 +2173,7 @@ window.__ModuleLoader__.load({
       const suitesPage = h('div', { className: 'at-page-content' },
         h(PageHeader, { title: t('suites.title'), description: t('suites.description') }),
         unitSuite,
+        integrationSuite,
         regressionSuite,
         active ? h(Section, { title: t('run.active') }, activeCard) : null,
         h(Section, { title: t('suites.futureTitle') },

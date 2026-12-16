@@ -2,7 +2,7 @@
   "name": "auto-testing",
   "version": "0.1.0",
   "private": true,
-  "description": "Automated unit and regression testing for local and GitHub projects: a multi-project sidebar, same-conversation chat follow-ups, recorded replay/record/refresh fixtures, PR impact selection, optional local code-change checks, and per-project test assets and logs.",
+  "description": "Automated unit, integration and regression testing for local and GitHub projects: a multi-project sidebar, same-conversation chat follow-ups, integration plans and host verification, recorded replay/record/refresh fixtures, PR impact selection, optional local code-change checks, and per-project test assets and logs.",
   "license": "MIT",
   "type": "module",
   "exports": {

@@ -82,6 +82,23 @@ export function isWatchableSource(relativePath) {
   return CODE_EXTENSIONS.has(name.slice(dot).toLowerCase())
 }
 
+/**
+ * Whether a relative path is production source code that a test-generation
+ * conversation must not modify. Test files, test configuration, manifests and
+ * ignored trees are outside this set.
+ */
+export function isProductionSource(relativePath) {
+  const normalized = normalizePath(String(relativePath ?? '')).replace(/^\/+/, '')
+  if (!normalized) return false
+  const name = normalized.split('/').at(-1) ?? ''
+  if (SPECIAL_CODE_FILES.has(name)) return false
+  if (/\.config\.[cm]?[jt]sx?$/i.test(name)) return false
+  if (/^(?:tsconfig|jsconfig|eslint|prettier|babel|jest|vitest|playwright|webpack|vite|rollup|tsup|nodemon|nyc)\./i.test(name)) return false
+  const dot = name.lastIndexOf('.')
+  if (dot < 0) return false
+  return isWatchableSource(normalized) && CODE_EXTENSIONS.has(name.slice(dot).toLowerCase())
+}
+
 /** Scan watched source files, optionally storing new content-addressed objects. */
 export function scanCodeFiles(directory, { objectsDir = null } = {}) {
   const root = resolve(directory)

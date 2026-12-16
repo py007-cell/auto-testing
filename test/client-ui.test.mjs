@@ -15,6 +15,7 @@ function makeProject(overrides = {}) {
     repo: '',
     repoUrl: '',
     testCommand: 'node --test',
+    integrationCommand: '',
     prWatch: { enabled: false, intervalSeconds: 60 },
     codeWatch: { enabled: false, intervalSeconds: 300, initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null },
     coverage: { enabled: false, command: '', report: '', threshold: 0, perFile: false },
@@ -79,7 +80,7 @@ function makeState({ project = makeProject(), projects, runs = [], ...overrides 
     projects: list,
     project: selected,
     watcher: selected?.watcher ?? { ghFound: true, lastCheckAt: null, lastOpenCount: 0, lastError: null, running: false },
-    capabilities: { unit: true, combination: false, api_e2e: false, session_snapshot: false, browser_e2e: false, performance: false },
+    capabilities: { unit: true, integration: true, regression: true, combination: false, api_e2e: false, session_snapshot: false, browser_e2e: false, performance: false },
     projectRevision: 1,
     runs,
     ...overrides,
@@ -316,6 +317,7 @@ test('assets separate tests, docs, reports and coverage data and dedupe shared p
   assert.deepEqual(segments().map(textOf), [
     'assets.testFiles 2',
     'assets.testDocs 1',
+    'assets.plan 0',
     'assets.reports 0',
     'assets.coverage 1',
   ])
@@ -478,17 +480,23 @@ test('suites shows the unit suite and future placeholders and starts generate an
     },
   })
 
-  const suite = findOne(harness.getTree(), node => hasClass(node, 'at-suite'))
+  const suites = findAll(harness.getTree(), node => hasClass(node, 'at-suite'))
+  assert.equal(suites.length, 3)
+  const suite = suites[0]
   assert.ok(suite)
   assert.ok(textOf(suite).includes('suites.unit'))
   assert.equal(textOf(findOne(suite, node => node.type === 'code')), 'node --test')
+  assert.ok(textOf(suites[1]).includes('suites.integration'))
+  assert.ok(textOf(suites[1]).includes('suites.integrationCommandAuto'))
   const future = findAll(harness.getTree(), node => hasClass(node, 'at-future-item'))
   assert.deepEqual(future.map(node => textOf(findOne(node, child => child.type === 'strong'))), [
-    'suites.integration', 'suites.e2eApi', 'suites.e2eBrowser', 'suites.benchmark',
+    'suites.e2eApi', 'suites.e2eBrowser', 'suites.benchmark',
   ])
   assert.ok(future.every(node => textOf(node).includes('suites.notImplemented')))
   assert.equal(buttonWithText(harness, 'run.generate').props.disabled, false)
   assert.equal(buttonWithText(harness, 'run.verify').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateIntegration').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyIntegration').props.disabled, false)
 
   const focus = byId(harness, 'at-focus')
   focus.props.onChange({ target: { value: 'cover the parser' } })
@@ -497,14 +505,21 @@ test('suites shows the unit suite and future placeholders and starts generate an
   await harness.settle()
   harness.click(buttonWithText(harness, 'run.verify'))
   await harness.settle()
+  assert.equal(byId(harness, 'at-integration-focus').props.value, 'cover the parser')
+  harness.click(buttonWithText(harness, 'run.generateIntegration'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'run.verifyIntegration'))
+  await harness.settle()
 
-  assert.equal(runRequests.length, 2)
+  assert.equal(runRequests.length, 4)
   assert.ok(runRequests.every(request => request.url === '/auto-testing/api/run'))
   assert.ok(runRequests.every(request => request.init.method === 'POST'))
   assert.ok(runRequests.every(request => request.init.headers['x-auto-testing-request'] === '1'))
   assert.deepEqual(runRequests.map(request => request.body), [
     { action: 'generate', focus: 'cover the parser', projectId: 'project-1' },
     { action: 'verify', focus: '', projectId: 'project-1' },
+    { action: 'generate', type: 'integration', focus: 'cover the parser', projectId: 'project-1' },
+    { action: 'verify', type: 'integration', focus: '', projectId: 'project-1' },
   ])
 })
 
@@ -518,6 +533,8 @@ test('suites reports unsaved settings and disables starting a run while dirty', 
   assert.deepEqual(selectedTabIds(harness), ['at-tab-suites'])
   assert.equal(buttonWithText(harness, 'run.generate').props.disabled, false)
   assert.equal(buttonWithText(harness, 'run.verify').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.generateIntegration').props.disabled, false)
+  assert.equal(buttonWithText(harness, 'run.verifyIntegration').props.disabled, false)
 
   harness.click(byId(harness, 'at-tab-settings'))
   byId(harness, 'at-test-command').props.onChange({ target: { value: 'npm test' } })
@@ -526,7 +543,10 @@ test('suites reports unsaved settings and disables starting a run while dirty', 
   assert.ok(hasText(harness, 'run.dirty'))
   assert.equal(buttonWithText(harness, 'run.generate').props.disabled, true)
   assert.equal(buttonWithText(harness, 'run.verify').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.generateIntegration').props.disabled, true)
+  assert.equal(buttonWithText(harness, 'run.verifyIntegration').props.disabled, true)
   assert.equal(byId(harness, 'at-focus').props.disabled, false)
+  assert.equal(byId(harness, 'at-integration-focus').props.disabled, false)
 })
 
 test('opening a run report from history switches to assets and loads its content', async t => {
@@ -629,6 +649,7 @@ test('saving settings from the coverage group sends the normalized coverage and 
     repo: '',
     directory: 'C:\\demo',
     testCommand: 'node --test',
+    integrationCommand: '',
     coverage: {
       enabled: true,
       command: 'npm run coverage',

@@ -218,3 +218,41 @@ test('the tool configures and replays a regression suite, and requires confirmat
     removeDirectory(root)
   }
 })
+
+test('the tool configures and verifies the integration suite separately from unit tests', async () => {
+  const root = tempDirectory('auto-testing-plugin-integration-')
+  const projectDir = join(root, 'integration-project')
+  mkdirSync(projectDir, { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const tool = host.tools.get('auto_testing')
+    const unitCommand = nodeCommand("console.log('# tests 9'); console.log('# pass 9')", 0)
+    const integrationCommand = nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0)
+    const configured = await tool.execute({
+      action: 'configure',
+      directory: projectDir,
+      testCommand: unitCommand,
+      integrationCommand,
+      prWatch: false,
+    }, {})
+    assert.equal(configured.project.testCommand, unitCommand)
+    assert.equal(configured.project.integrationCommand, integrationCommand)
+
+    const verified = await tool.execute({
+      action: 'verify', type: 'integration', wait: true, maxWaitSeconds: 10,
+    }, {})
+    assert.equal(verified.action, 'verify')
+    assert.equal(verified.type, 'integration')
+    assert.equal(verified.status, 'passed')
+    assert.equal(verified.command, integrationCommand)
+    assert.deepEqual(verified.tests, { passed: 2, failed: 0, total: 2 })
+
+    await assert.rejects(tool.execute({ action: 'verify', type: 'browser' }, {}), /type must be/i)
+    assert.equal(parseToolArgs({ action: 'integration' }).wait, false)
+    assert.equal(parseToolArgs({ action: 'verify', type: 'integration' }).wait, true)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

@@ -167,6 +167,51 @@ test('the management API saves a project, starts verification and exposes its re
   }
 })
 
+test('the management API starts the integration suite separately from unit verification', async () => {
+  const root = tempDirectory('auto-testing-api-integration-')
+  const projectDir = join(root, 'project')
+  mkdirSync(projectDir, { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const unitCommand = nodeCommand("console.log('# tests 9'); console.log('# pass 9')", 0)
+    const integrationCommand = nodeCommand("console.log('# tests 2'); console.log('# pass 2')", 0)
+    const saved = await call(route, 'PUT', '/auto-testing/api/project', {
+      directory: projectDir,
+      testCommand: unitCommand,
+      integrationCommand,
+    })
+    assert.equal(saved.json.project.integrationCommand, integrationCommand)
+
+    const started = await call(route, 'POST', '/auto-testing/api/run', {
+      action: 'verify', type: 'integration',
+    })
+    assert.equal(started.status, 200)
+    assert.equal(started.json.run.type, 'integration')
+
+    let final
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await call(route, 'GET', '/auto-testing/api/state')
+      final = state.json.runs[0]
+      if (final.status === 'passed' && state.json.activeRunId === null) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(final.type, 'integration')
+    assert.equal(final.status, 'passed')
+    assert.equal(final.command, integrationCommand)
+    assert.deepEqual(final.tests, { passed: 2, failed: 0, total: 2 })
+
+    const invalid = await call(route, 'POST', '/auto-testing/api/run', {
+      action: 'verify', type: 'browser',
+    })
+    assert.equal(invalid.status, 400)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})
+
 test('the management API registers local projects, switches projects and serves run assets', async () => {
   const root = tempDirectory('auto-testing-api-local-')
   const firstDir = join(root, 'first')

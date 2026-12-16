@@ -9,8 +9,10 @@ import {
   SESSION_PREFIX,
   DEFAULT_CODE_INTERVAL_SECONDS,
   buildGeneratePrompt,
+  buildIntegrationPrompt,
   buildRegressionGeneratePrompt,
   deriveProjectName,
+  detectIntegrationTestCommand,
   detectTestCommand,
   directoriesEqual,
   directoryContains,
@@ -37,10 +39,15 @@ import {
   readRegressionManifest,
   selectRegressionPlan,
 } from './regression.js'
-import { checkProjectCode, clearCodeSnapshot } from './code-watch.js'
+import { checkProjectCode, clearCodeSnapshot, isProductionSource, scanCodeFiles } from './code-watch.js'
 import { collectCoverage, coverageGateMessage, snapshotCoverageReports } from './coverage.js'
 import { findGh, listOpenPrs, listPrFiles } from './gh.js'
 import { createPrWorktree, removeWorktree, runGit } from './git.js'
+import {
+  validateIntegrationPlan,
+  validateIntegrationPlanCoverage,
+  validateIntegrationResult,
+} from './integration.js'
 
 const nowIso = () => new Date().toISOString()
 const LOG_CAPTURE = 4 * 1024 * 1024
@@ -54,6 +61,12 @@ function errorMessage(error) {
 function tail(text, limit = STATE_TAIL) {
   const value = String(text ?? '')
   return value.length > limit ? `…${value.slice(-limit)}` : value
+}
+
+function productionSourceSnapshot(directory) {
+  return Object.fromEntries(scanCodeFiles(directory)
+    .filter(file => isProductionSource(file.path))
+    .map(file => [file.path, file.hash]))
 }
 
 function killTree(child) {
@@ -216,6 +229,7 @@ export class AutoTesting {
     this.watches = new Map()
     this.finalizeTimers = new Set()
     this.pendingFinalize = new Set()
+    this.finalizing = new Set()
     this.activeChild = null
     this.prChecks = new Map()
     this.prTimer = null
@@ -286,7 +300,7 @@ export class AutoTesting {
     }
     this.finishRun(active.id, {
       status: 'error',
-      summary: 'The unit test command was interrupted when auto testing stopped.',
+      summary: `The ${active.type === 'integration' ? 'integration' : active.type === 'regression' ? 'regression' : 'unit'} test command was interrupted when auto testing stopped.`,
       error: 'DSH or the auto-testing plugin stopped while this test command was running. Trigger the run again.',
     })
   }
@@ -414,7 +428,7 @@ export class AutoTesting {
       mode: run.mode,
       trigger: run.trigger,
       status: run.status,
-      type: run.type === 'regression' ? 'regression' : 'unit',
+      type: run.type === 'integration' ? 'integration' : run.type === 'regression' ? 'regression' : 'unit',
       title: run.title,
       focus: run.focus ?? '',
       projectId: run.projectId ?? runProject?.id ?? null,
@@ -429,6 +443,7 @@ export class AutoTesting {
         repoUrl: runProject.repoUrl,
         directory: runProject.directory,
         testCommand: runProject.testCommand ?? '',
+        integrationCommand: runProject.integrationCommand ?? '',
         local: runProject.local,
       } : null,
       pr: run.pr ?? null,
@@ -445,6 +460,16 @@ export class AutoTesting {
       coverage: run.coverage ?? null,
       coveragePath: run.coveragePath ?? null,
       regression: run.regression ?? null,
+      plan: run.plan ?? null,
+      planPath: run.planPath ?? null,
+      planArtifactPath: run.planArtifactPath ?? null,
+      planHash: run.planHash ?? null,
+      planCoverage: run.planCoverage ?? null,
+      integrationDoc: run.integrationDoc ?? null,
+      integrationDocPath: run.integrationDocPath ?? null,
+      harnessFiles: Array.isArray(run.harnessFiles) ? run.harnessFiles : [],
+      hostVerified: run.hostVerified === true,
+      scenarios: Array.isArray(run.scenarios) ? run.scenarios : [],
       testFiles: run.testFiles ?? [],
       unitDoc: run.unitDoc ?? null,
       unitDocPath: run.unitDocPath ?? null,
@@ -490,6 +515,7 @@ export class AutoTesting {
       watcher: project?.watcher ?? this.emptyWatcher(),
       capabilities: {
         unit: true,
+        integration: true,
         regression: true,
         combination: false,
         api_e2e: false,
@@ -511,6 +537,9 @@ export class AutoTesting {
     const allowed = new Set()
     const add = value => { if (typeof value === 'string' && value) allowed.add(resolve(value)) }
     add(run.unitDocPath)
+    add(run.integrationDocPath)
+    add(run.planPath)
+    add(run.planArtifactPath)
     add(run.reportPath)
     add(run.resultPath)
     add(run.stdoutLogPath)
@@ -518,6 +547,9 @@ export class AutoTesting {
     add(run.coveragePath)
     for (const file of run.testFiles ?? []) {
       try { allowed.add(resolveInside(run.project.directory, file)) } catch { /* The assistant may have returned an escaped path. */ }
+    }
+    for (const file of run.harnessFiles ?? []) {
+      try { allowed.add(resolveInside(run.project.directory, file)) } catch { /* Best-effort harness asset. */ }
     }
     if (!allowed.has(target)) throw new Error('The requested file is not a test asset recorded for this run')
     let info
@@ -553,6 +585,9 @@ export class AutoTesting {
     const directoryInput = input.directory === undefined ? previous?.directory : input.directory
     const repoInput = input.repo === undefined ? (previous?.repo ?? '') : input.repo
     const commandInput = input.testCommand === undefined ? (previous?.testCommand ?? '') : input.testCommand
+    const integrationCommandInput = input.integrationCommand === undefined
+      ? (previous?.integrationCommand ?? '')
+      : input.integrationCommand
     const coverageInput = input.coverage === undefined
       ? previous?.coverage
       : (input.coverage && typeof input.coverage === 'object' && !Array.isArray(input.coverage)
@@ -587,6 +622,7 @@ export class AutoTesting {
       repo: repoInput,
       directory: directoryInput,
       testCommand: commandInput,
+      integrationCommand: integrationCommandInput,
       coverage: coverageInput,
       ...(regressionInput === undefined ? {} : { regression: regressionInput }),
       prWatch: watchInput,
@@ -604,6 +640,7 @@ export class AutoTesting {
         repoUrl: normalized.repoUrl,
         directory: normalized.directory,
         testCommand: normalized.testCommand,
+        integrationCommand: normalized.integrationCommand,
         coverage: normalized.coverage,
         regression: normalized.regression,
         regressionState: {
@@ -632,6 +669,7 @@ export class AutoTesting {
       project.repoUrl = normalized.repoUrl
       project.directory = normalized.directory
       project.testCommand = normalized.testCommand
+      project.integrationCommand = normalized.integrationCommand
       project.coverage = normalized.coverage
       project.regression = normalized.regression
       if (regressionChanged || !project.regressionState || typeof project.regressionState !== 'object') {
@@ -671,10 +709,11 @@ export class AutoTesting {
    * Pick the project for a chat action, or register the local directory
    * currently open in the conversation when it has not been configured yet.
    */
-  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, coverage, regression, prWatch, codeWatch, codeIntervalMinutes } = {}) {
+  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, integrationCommand, coverage, regression, prWatch, codeWatch, codeIntervalMinutes } = {}) {
     const patch = {}
     if (repo !== undefined) patch.repo = repo
     if (testCommand !== undefined) patch.testCommand = testCommand
+    if (integrationCommand !== undefined) patch.integrationCommand = integrationCommand
     if (coverage !== undefined) patch.coverage = coverage
     if (regression !== undefined) patch.regression = regression
     if (prWatch !== undefined) patch.prWatch = prWatch
@@ -718,6 +757,7 @@ export class AutoTesting {
         directory: newDirectory,
         repo: repo === undefined ? '' : repo,
         ...(testCommand === undefined ? {} : { testCommand }),
+        ...(integrationCommand === undefined ? {} : { integrationCommand }),
         ...(coverage === undefined ? {} : { coverage }),
         ...(regression === undefined ? {} : { regression }),
         ...(prWatch === undefined ? {} : { prWatch }),
@@ -744,24 +784,31 @@ export class AutoTesting {
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
     const project = publicProject(record)
     const regression = type === 'regression'
-    const id = newRunId(mode === 'generate' ? (regression ? 'rgen' : 'gen') : (regression ? 'rver' : 'ver'))
+    const integration = type === 'integration'
+    const id = newRunId(mode === 'generate'
+      ? (regression ? 'rgen' : integration ? 'igen' : 'gen')
+      : (regression ? 'rver' : integration ? 'iver' : 'ver'))
     const label = pr ? (project.repo || project.name) : project.name
     let title
     if (pr) title = regression
       ? `auto-testing · regression · PR #${pr.number} · ${label}`
+      : integration
+        ? `auto-testing · integration · PR #${pr.number} · ${label}`
       : `auto-testing · PR #${pr.number} · ${label}`
     else title = regression
       ? `auto-testing · ${label} · regression · ${id.slice(-6)}`
+      : integration
+        ? `auto-testing · ${label} · integration · ${id.slice(-6)}`
       : `auto-testing · ${label} · ${id.slice(-6)}`
     title = title.slice(0, MAX_TITLE)
     const run = {
-      id, mode, trigger, type: regression ? 'regression' : 'unit', status: 'queued', title,
+      id, mode, trigger, type: regression ? 'regression' : integration ? 'integration' : 'unit', status: 'queued', title,
       focus: mode === 'generate' ? (typeof focus === 'string' ? focus.trim().slice(0, 2000) : '') : '',
       inline: inline === true,
       projectId: record.id,
       project: {
         id: project.id, name: project.name, repo: project.repo, repoUrl: project.repoUrl, directory: project.directory,
-        testCommand: project.testCommand, coverage: project.coverage,
+        testCommand: project.testCommand, integrationCommand: project.integrationCommand, coverage: project.coverage,
         regression: project.regression, regressionState: project.regressionState,
         prWatch: project.prWatch, local: project.local,
       },
@@ -779,6 +826,9 @@ export class AutoTesting {
       summary: '', error: '', tests: null, command: '', testFiles: [], unitDoc: null, unitDocPath: null,
       coverage: null, coveragePath: null,
       regression: null,
+      plan: null, planPath: null, planArtifactPath: null, planHash: null, planCoverage: null,
+      integrationDoc: null, integrationDocPath: null, hostVerified: false, scenarios: [],
+      harnessFiles: [], sourceBeforePath: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
       stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
     }
@@ -801,20 +851,20 @@ export class AutoTesting {
   }
 
   queueGenerate({
-    trigger = 'sidebar', focus = '', projectId = this.state.selectedProjectId,
+    trigger = 'sidebar', type = 'unit', focus = '', projectId = this.state.selectedProjectId,
     inline = false, sessionId = null, changeSummary = '', changeFiles = [],
   } = {}) {
     if (inline && !(typeof sessionId === 'string' && sessionId)) {
-      throw new Error('An inline unit-test run needs the current conversation session')
+      throw new Error(`An inline ${type === 'integration' ? 'integration-test' : 'unit-test'} run needs the current conversation session`)
     }
-    const run = this.createRun({ mode: 'generate', trigger, focus, projectId, inline, sessionId, changeSummary, changeFiles })
+    const run = this.createRun({ mode: 'generate', type, trigger, focus, projectId, inline, sessionId, changeSummary, changeFiles })
     this.persist()
     this.pump()
     return this.getRun(run.id)
   }
 
-  queueVerify({ trigger = 'sidebar', projectId = this.state.selectedProjectId } = {}) {
-    const run = this.createRun({ mode: 'verify', trigger, projectId })
+  queueVerify({ trigger = 'sidebar', type = 'unit', projectId = this.state.selectedProjectId } = {}) {
+    const run = this.createRun({ mode: 'verify', type, trigger, projectId })
     this.persist()
     this.pump()
     return this.getRun(run.id)
@@ -1189,9 +1239,19 @@ export class AutoTesting {
     const directory = this.runDir(run.id)
     mkdirSync(directory, { recursive: true })
     const coverageSettings = run.project?.coverage
-    run.coverageBefore = run.type !== 'regression' && coverageSettings?.enabled === true
+    run.coverageBefore = !['regression', 'integration'].includes(run.type) && coverageSettings?.enabled === true
       ? snapshotCoverageReports(project.directory, coverageSettings.report)
       : null
+    if (run.type === 'integration') {
+      try {
+        const snapshot = productionSourceSnapshot(project.directory)
+        run.sourceBeforePath = join(directory, 'source-before.json')
+        writeFileSync(run.sourceBeforePath, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8')
+      } catch (error) {
+        run.sourceBeforePath = null
+        this.logger?.warn?.('auto-testing could not snapshot production sources for the integration run: %s', errorMessage(error))
+      }
+    }
     const runtime = findRuntimePaths()
     if (run.inline) {
       await this.startInlineGenerate(run, project, directory, runtime)
@@ -1216,6 +1276,11 @@ export class AutoTesting {
           project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
           runtime, platform: process.platform,
         })
+      : run.type === 'integration'
+        ? buildIntegrationPrompt({
+            project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
+            runtime, platform: process.platform,
+          })
       : buildGeneratePrompt({
           project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
           runtime, platform: process.platform, configCommand: project.testCommand,
@@ -1234,7 +1299,7 @@ export class AutoTesting {
         content: [{ type: 'text', text: prompt }],
       }, this.lifetime.signal)
     } catch (error) {
-      const label = run.type === 'regression' ? 'regression-test' : 'unit-test'
+      const label = run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'
       throw new Error(`Could not submit the prompt to the ${label} conversation: ${errorMessage(error)}`)
     }
     if (this.stopped) return
@@ -1242,12 +1307,13 @@ export class AutoTesting {
   }
 
   async startInlineGenerate(run, project, directory, runtime) {
+    const label = run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'
     const sessionId = typeof run.sessionId === 'string' && run.sessionId ? run.sessionId : ''
-    if (!sessionId) throw new Error('The current conversation is not available for the inline unit-test task')
+    if (!sessionId) throw new Error(`The current conversation is not available for the inline ${label} task`)
     const live = this.ctx.agents?.get?.(sessionId)
     const agent = live ?? await this.resolveAgent(run)
     if (!agent || typeof agent.followup !== 'function') {
-      throw new Error('The current conversation cannot accept a queued unit-test task')
+      throw new Error(`The current conversation cannot accept a queued ${label} task`)
     }
     run.sessionId = agent.id ?? sessionId
     const sessionCwd = typeof agent.session?.header?.cwd === 'string' && agent.session.header.cwd.trim()
@@ -1265,6 +1331,11 @@ export class AutoTesting {
           project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
           runtime, platform: process.platform, resultFile, inline: true,
         })
+      : run.type === 'integration'
+        ? buildIntegrationPrompt({
+            project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
+            runtime, platform: process.platform, resultFile, inline: true,
+          })
       : buildGeneratePrompt({
           project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
           runtime, platform: process.platform, configCommand: project.testCommand,
@@ -1276,7 +1347,6 @@ export class AutoTesting {
     try {
       await agent.followup(inlineFollowupMessage(run.id, prompt))
     } catch (error) {
-      const label = run.type === 'regression' ? 'regression-test' : 'unit-test'
       throw new Error(`Could not queue the ${label} task in the current conversation: ${errorMessage(error)}`)
     }
     if (this.stopped) return
@@ -1334,6 +1404,7 @@ export class AutoTesting {
     const run = this.findRun(runId)
     if (!watch || !run || isTerminal(run)) { this.unwatchGenerate(runId); return }
     if (this.stopped) { this.unwatchGenerate(runId); return }
+    const label = run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'
     let events = []
     try { events = watch.agent.session.snapshotEvents() } catch { events = [] }
     if (this.taskFinished(watch, events)) {
@@ -1349,7 +1420,7 @@ export class AutoTesting {
     if (taskStarted && watch.lastAgentError && Date.now() - watch.lastAgentErrorAt > 5000 && watch.agent.status === 'idle') {
       this.unwatchGenerate(runId)
       this.finishRun(runId, {
-        status: 'error', summary: 'The unit-test conversation failed.',
+        status: 'error', summary: `The ${label} conversation failed.`,
         error: `The agent reported an error: ${watch.lastAgentError}`,
       })
       return
@@ -1360,9 +1431,9 @@ export class AutoTesting {
         try { watch.agent.cancel({ kind: 'user' }, { keepInbox: false }) } catch { /* Ignore a stale agent. */ }
       }
       this.finishRun(runId, {
-        status: 'error', summary: 'The unit-test conversation timed out.',
+        status: 'error', summary: `The ${label} conversation timed out.`,
         error: watch.inline
-          ? `The unit-test task did not finish within ${Math.round(this.config.generateTimeoutMs / 60_000)} minutes. The plugin stopped tracking it and did not cancel the user's conversation.`
+          ? `The ${label} task did not finish within ${Math.round(this.config.generateTimeoutMs / 60_000)} minutes. The plugin stopped tracking it and did not cancel the user's conversation.`
           : `The conversation did not finish within ${Math.round(this.config.generateTimeoutMs / 60_000)} minutes and was cancelled.`,
       })
     }
@@ -1387,6 +1458,24 @@ export class AutoTesting {
     const directory = this.runDir(runId)
     const resultPath = join(directory, 'result.json')
     const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    if (run.type === 'integration') {
+      if (this.finalizing.has(runId)) return
+      if (!existsSync(sourceFile)) {
+        if (attempt < 2) { this.scheduleGenerateFinalize(runId, 750, attempt + 1); return }
+        const watch = this.watches.get(runId)
+        const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The integration-test conversation ended without a result.',
+          error: `The session finished without writing ${sourceFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+        })
+        return
+      }
+      void this.finalizeIntegrationGenerate(runId)
+      return
+    }
     if (!existsSync(sourceFile)) {
       if (attempt < 2) { this.scheduleGenerateFinalize(runId, 750, attempt + 1); return }
       const watch = this.watches.get(runId)
@@ -1395,7 +1484,7 @@ export class AutoTesting {
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
-        summary: `The ${run.type === 'regression' ? 'regression-test' : 'unit-test'} conversation ended without a result.`,
+        summary: `The ${run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'} conversation ended without a result.`,
         error: `The session finished without writing ${sourceFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
       return
@@ -1484,9 +1573,227 @@ export class AutoTesting {
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
-        summary: `The ${run.type === 'regression' ? 'regression-test' : 'unit-test'} conversation returned an invalid result.`,
+        summary: `The ${run.type === 'regression' ? 'regression-test' : run.type === 'integration' ? 'integration-test' : 'unit-test'} conversation returned an invalid result.`,
         error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
+    }
+  }
+
+  async finalizeIntegrationGenerate(runId) {
+    const run = this.findRun(runId)
+    if (!run || isTerminal(run) || this.stopped || this.finalizing.has(runId)) return
+    this.finalizing.add(runId)
+    const directory = this.runDir(runId)
+    const resultPath = join(directory, 'result.json')
+    const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    try {
+      let value
+      let plan
+      let planFile
+      let planArtifactPath
+      let planHash
+      let planCoverage
+      let integrationDocPath
+      let testFiles
+      try {
+        value = validateIntegrationResult(readFileSync(sourceFile, 'utf8'))
+        planFile = resolveInside(run.project.directory, value.plan)
+        if (!existsSync(planFile) || !statSync(planFile).isFile()) {
+          throw new Error(`The integration plan named in plan does not exist: ${planFile}`)
+        }
+        const planBytes = readFileSync(planFile)
+        plan = validateIntegrationPlan(planBytes.toString('utf8'))
+        planHash = createHash('sha256').update(planBytes).digest('hex')
+        planCoverage = validateIntegrationPlanCoverage(plan, value)
+        integrationDocPath = resolveInside(run.project.directory, value.integrationDoc)
+        if (!existsSync(integrationDocPath) || !statSync(integrationDocPath).isFile()) {
+          throw new Error(`The integration document named in integrationDoc does not exist: ${integrationDocPath}`)
+        }
+        testFiles = value.testFiles.map(file => {
+          try { return resolveInside(run.project.directory, file) } catch { return file }
+        })
+        planArtifactPath = join(directory, 'integration-plan.json')
+        copyFileSync(planFile, planArtifactPath)
+        if (sourceFile !== resultPath) copyFileSync(sourceFile, resultPath)
+        Object.assign(run, {
+          plan: value.plan.replace(/\\/g, '/'),
+          planPath: planFile,
+          planArtifactPath,
+          planHash,
+          planCoverage,
+          integrationDoc: value.integrationDoc.replace(/\\/g, '/'),
+          integrationDocPath,
+          scenarios: value.scenarios,
+          harnessFiles: plan.harness,
+          testFiles,
+          codeFlow: value.codeFlow,
+        })
+      } catch (error) {
+        const watch = this.watches.get(runId)
+        const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+        if (sourceFile !== resultPath) {
+          try { copyFileSync(sourceFile, join(directory, 'invalid-result.json')) } catch { /* Best-effort diagnostic. */ }
+        }
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The integration-test conversation returned an invalid result.',
+          error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+        })
+        return
+      }
+
+      if (run.sourceBeforePath && existsSync(run.sourceBeforePath)) {
+        let changed
+        try {
+          const before = JSON.parse(readFileSync(run.sourceBeforePath, 'utf8'))
+          const current = productionSourceSnapshot(run.project.directory)
+          changed = Object.keys(before).filter(file => current[file] !== before[file])
+        } catch (error) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: 'The production source snapshot could not be verified.',
+            error: errorMessage(error),
+          })
+          return
+        }
+        if (changed.length) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: 'Production source files changed during integration-test generation.',
+            error: `Only tests, test support or test documentation may change. Modified or removed production source files: ${changed.slice(0, 20).join(', ')}${changed.length > 20 ? ` (and ${changed.length - 20} more)` : ''}`,
+          })
+          return
+        }
+      }
+
+      const command = run.project.integrationCommand || plan.command || value.command
+      let hostOutcome
+      try {
+        hostOutcome = await this.runIntegrationCommand({
+          run, cwd: run.project.directory, command,
+        })
+      } catch (error) {
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The integration test command could not be run by the Host.',
+          error: errorMessage(error),
+          command: command || run.command || '',
+          resultPath,
+        })
+        return
+      }
+      if (this.stopped) return
+
+      const hostPassed = hostOutcome.status === 'passed'
+      const accepted = hostPassed && value.status === 'passed'
+      const status = accepted ? 'passed' : 'failed'
+      let summary = value.summary
+      let error = value.error
+      if (!hostPassed) {
+        summary = hostOutcome.summary
+        error = [value.error, hostOutcome.error || hostOutcome.summary].filter(Boolean).join(' ')
+      } else if (value.status === 'failed') {
+        error = value.error || 'The generated result reported a failed scenario although the Host rerun exited successfully.'
+      } else {
+        summary = `${value.summary} Host rerun passed${hostOutcome.tests ? `: ${hostOutcome.tests.passed}/${hostOutcome.tests.total} tests` : ''}.`.trim()
+      }
+      const tests = hostOutcome.tests ?? value.tests
+      const hostVerification = {
+        ran: true,
+        passed: hostPassed,
+        command: hostOutcome.command,
+        exitCode: hostOutcome.exitCode,
+        signal: hostOutcome.signal,
+        timedOut: hostOutcome.timedOut,
+        durationMs: hostOutcome.durationMs,
+        stdoutLog: hostOutcome.stdoutLog,
+        stderrLog: hostOutcome.stderrLog,
+      }
+      const finalResult = {
+        ...value,
+        status,
+        command: hostOutcome.command,
+        tests,
+        summary,
+        error,
+        planHash,
+        planCoverage,
+        hostVerification,
+      }
+      writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8')
+      this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
+      this.finishRun(runId, {
+        status,
+        command: hostOutcome.command,
+        tests,
+        testFiles,
+        plan: run.plan,
+        planPath: run.planPath,
+        planArtifactPath: run.planArtifactPath,
+        planHash,
+        planCoverage,
+        integrationDoc: run.integrationDoc,
+        integrationDocPath,
+        scenarios: value.scenarios,
+        harnessFiles: plan.harness,
+        hostVerified: true,
+        codeFlow: value.codeFlow,
+        summary,
+        error,
+        resultPath,
+        exitCode: hostOutcome.exitCode,
+        timedOut: hostOutcome.timedOut,
+        durationMs: hostOutcome.durationMs,
+        stdoutTail: tail(hostOutcome.stdout),
+        stderrTail: tail(hostOutcome.stderr),
+        stdoutLogPath: hostOutcome.stdoutLog,
+        stderrLogPath: hostOutcome.stderrLog,
+      })
+    } finally {
+      this.finalizing.delete(runId)
+    }
+  }
+
+  async runIntegrationCommand({ run, cwd, command }) {
+    const directory = this.runDir(run.id)
+    const nodeModulesBin = join(cwd, 'node_modules', '.bin')
+    const runtime = this.findRuntime()
+    const env = withExtraPath(process.env, [nodeModulesBin, ...runtime.paths])
+    const started = Date.now()
+    const result = await this.runCommand(command, cwd, env, this.config.verifyTimeoutMs)
+    const stdoutLog = join(directory, 'stdout.log')
+    const stderrLog = join(directory, 'stderr.log')
+    writeFileSync(stdoutLog, result.stdout, 'utf8')
+    writeFileSync(stderrLog, result.stderr, 'utf8')
+    if (result.spawnError) throw new Error(`The integration test process could not start: ${result.spawnError}`)
+    const tests = parseTestCounts(`${result.stdout}\n${result.stderr}`)
+    const noTests = !!tests && tests.total === 0
+    const status = !result.timedOut && result.code === 0 && !(tests && tests.failed > 0) && !noTests ? 'passed' : 'failed'
+    let error = ''
+    if (result.timedOut) error = `The integration test command did not finish within ${Math.round(this.config.verifyTimeoutMs / 60_000)} minutes.`
+    else if (noTests) error = 'The integration test command reported zero tests.'
+    else if (status === 'failed' && !(tests && tests.failed > 0)) {
+      error = `The integration test command exited with code ${result.code ?? 'unknown'}${result.signal ? ` (signal ${result.signal})` : ''}.`
+    }
+    const summary = result.timedOut ? 'The integration test command timed out.'
+      : status === 'passed'
+        ? (tests ? `Integration tests passed: ${tests.passed}/${tests.total} tests.` : 'The integration test command completed successfully.')
+        : tests && tests.failed > 0
+          ? `Integration tests failed: ${tests.failed} failed, ${tests.passed} passed.`
+          : `The integration test command failed${result.code !== null ? ` with exit code ${result.code}` : ''}.`
+    return {
+      status, command, tests, summary, error,
+      stdout: result.stdout, stderr: result.stderr, exitCode: result.code, signal: result.signal,
+      timedOut: result.timedOut, durationMs: Date.now() - started, stdoutLog, stderrLog,
     }
   }
 
@@ -1547,9 +1854,94 @@ export class AutoTesting {
     return listPrFiles(this.ghPath, run.project.repo, run.pr.number)
   }
 
+  async verifyIntegrationRun(run) {
+    const directory = this.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    let worktree = null
+    let command = ''
+    let outcome = null
+    let failure = null
+    try {
+      let cwd = run.project.directory
+      if (run.pr) {
+        worktree = await this.checkoutPullRequest(run)
+        cwd = worktree.cwd
+        run.worktreePath = worktree.worktreePath
+        run.worktreeRoot = worktree.root
+        run.worktreeRemoved = false
+        run.pr = { ...run.pr, headSha: worktree.headSha }
+        this.persist()
+      }
+      const detected = detectIntegrationTestCommand(cwd)
+      command = run.project.integrationCommand || detected?.command || ''
+      if (!command) {
+        throw new Error('No integration test command was configured or detected. Add an integrationCommand in Auto testing, a package.json test:integration script, or a tests/integration and pytest/vitest setup.')
+      }
+      run.command = command
+      this.persist()
+      outcome = await this.runIntegrationCommand({ run, cwd, command })
+    } catch (error) {
+      failure = error
+    } finally {
+      if (worktree) {
+        try {
+          run.worktreeRemoved = await removeWorktree(worktree)
+        } catch (error) {
+          this.logger?.warn?.('auto-testing could not remove its PR worktree: %s', errorMessage(error))
+        }
+      }
+    }
+    if (this.stopped) return
+    if (failure) {
+      this.finishRun(run.id, {
+        status: 'error', summary: 'The integration test command could not run.',
+        error: errorMessage(failure), command: command || run.command || '',
+      })
+      return
+    }
+    try {
+      const validated = validateTestResult({
+        status: outcome.status, command: outcome.command, tests: outcome.tests,
+        summary: outcome.summary, error: outcome.error,
+      }, { testLabel: 'integration' })
+      const resultPath = join(directory, 'result.json')
+      writeFileSync(resultPath, `${JSON.stringify({ ...validated, type: 'integration' }, null, 2)}\n`, 'utf8')
+      this.finishRun(run.id, {
+        status: validated.status,
+        command: validated.command,
+        tests: validated.tests,
+        testFiles: [],
+        unitDoc: null,
+        unitDocPath: null,
+        summary: validated.summary,
+        error: validated.error,
+        resultPath,
+        coverage: null,
+        coveragePath: null,
+        exitCode: outcome.exitCode,
+        timedOut: outcome.timedOut,
+        durationMs: outcome.durationMs,
+        stdoutTail: tail(outcome.stdout),
+        stderrTail: tail(outcome.stderr),
+        stdoutLogPath: outcome.stdoutLog,
+        stderrLogPath: outcome.stderrLog,
+        worktreeRemoved: worktree ? run.worktreeRemoved : false,
+      })
+    } catch (error) {
+      this.finishRun(run.id, {
+        status: 'error', summary: 'The integration test result could not be recorded.',
+        error: errorMessage(error),
+      })
+    }
+  }
+
   async verifyRun(run) {
     if (run.type === 'regression') {
       await this.verifyRegressionRun(run)
+      return
+    }
+    if (run.type === 'integration') {
+      await this.verifyIntegrationRun(run)
       return
     }
     const directory = this.runDir(run.id)
@@ -1987,7 +2379,15 @@ export class AutoTesting {
   /* ---------------------------------------------------------------- reports */
 
   reportMarkdown(run) {
-    const mode = run.type === 'regression'
+    const mode = run.type === 'integration'
+      ? run.mode === 'generate'
+        ? (run.inline
+            ? 'generate integration tests in the current conversation'
+            : run.trigger === 'change'
+              ? 'generate integration tests in a new conversation after local code changes'
+              : 'generate integration tests in a new conversation')
+        : 'run the integration-test command'
+      : run.type === 'regression'
       ? run.mode === 'generate'
         ? (run.inline ? 'generate regression tests in the current conversation' : 'generate regression tests in a new conversation')
         : run.mode === 'record'
@@ -2021,11 +2421,34 @@ export class AutoTesting {
     if (run.sessionId) lines.push(`- Conversation: \`${run.sessionId}\``)
     if (run.command) lines.push(`- Command: \`${run.command}\``)
     if (run.type === 'regression') lines.push(`- Suite type: regression`)
+    if (run.type === 'integration') lines.push(`- Suite type: integration`)
+    if (run.type === 'integration' && run.mode === 'generate') {
+      lines.push(`- Host reran the integration command: ${run.hostVerified ? 'yes' : 'no'}`)
+    }
     if (run.tests) lines.push(`- Tests: ${run.tests.passed} passed, ${run.tests.failed} failed, ${run.tests.total} total`)
     if (run.durationMs !== undefined) lines.push(`- Duration: ${Math.round(Number(run.durationMs) / 1000)}s`)
     if (run.exitCode !== null && run.exitCode !== undefined) lines.push(`- Exit code: ${run.exitCode}${run.timedOut ? ' (timed out)' : ''}`)
     lines.push('', '## Summary', '', run.summary || run.error || '(none)', '')
     if (run.error) lines.push('## Error', '', '```text', run.error, '```', '')
+    if (run.plan) {
+      lines.push('## Integration plan', '')
+      lines.push(`- Plan: \`${run.plan}\`${run.planPath ? ` (${run.planPath})` : ''}`)
+      if (run.planHash) lines.push(`- Plan hash: \`${run.planHash}\``)
+      if (run.planCoverage) {
+        lines.push(`- Scenarios: ${run.planCoverage.reported}/${run.planCoverage.planned} reported`)
+        if (run.planCoverage.missing?.length) lines.push(`- Missing scenarios: ${run.planCoverage.missing.join(', ')}`)
+        if (run.planCoverage.failed?.length) lines.push(`- Failed scenarios: ${run.planCoverage.failed.join(', ')}`)
+        if (run.planCoverage.skipped?.length) lines.push(`- Skipped scenarios: ${run.planCoverage.skipped.join(', ')}`)
+      }
+      lines.push('')
+    }
+    if (run.scenarios?.length) {
+      lines.push('## Integration scenarios', '', '| Scenario | Status | Evidence |', '|---|---|---|')
+      for (const scenario of run.scenarios) {
+        lines.push(`| \`${scenario.id}\` | ${scenario.status} | ${(scenario.evidence ?? []).join('; ').replace(/\|/g, '\\|')} |`)
+      }
+      lines.push('')
+    }
     if (run.type === 'regression' && run.regression) {
       const regression = run.regression
       lines.push('## Regression scope', '')
@@ -2099,7 +2522,13 @@ export class AutoTesting {
       for (const file of run.testFiles) lines.push(`- \`${file}\``)
       lines.push('')
     }
+    if (run.harnessFiles?.length) {
+      lines.push('## Integration harness', '')
+      for (const file of run.harnessFiles) lines.push(`- \`${file}\``)
+      lines.push('')
+    }
     if (run.unitDoc) lines.push('## Unit test document', '', `- \`${run.unitDoc}\`${run.unitDocPath ? ` (${run.unitDocPath})` : ''}`, '')
+    if (run.integrationDoc) lines.push('## Integration test document', '', `- \`${run.integrationDoc}\`${run.integrationDocPath ? ` (${run.integrationDocPath})` : ''}`, '')
     if (run.stdoutTail) lines.push('## Standard output (tail)', '', '```text', run.stdoutTail, '```', '')
     if (run.stderrTail) lines.push('## Standard error (tail)', '', '```text', run.stderrTail, '```', '')
     return `${lines.join('\n')}\n`

@@ -169,3 +169,52 @@ test('the tool configures and verifies a local project without a GitHub reposito
     removeDirectory(root)
   }
 })
+
+test('the tool configures and replays a regression suite, and requires confirmation for recording', async () => {
+  const root = tempDirectory('auto-testing-plugin-regression-')
+  const projectDir = join(root, 'regression-project')
+  mkdirSync(join(projectDir, 'fixtures'), { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const tool = host.tools.get('auto_testing')
+    const replay = nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0)
+    const record = nodeCommand("require('node:fs').writeFileSync('fixtures/recorded.txt','hello')", 0)
+    const configured = await tool.execute({
+      action: 'configure',
+      directory: projectDir,
+      testCommand: '',
+      prWatch: false,
+      regression: {
+        enabled: true,
+        replayCommand: replay,
+        recordCommand: record,
+        fixtureDirs: ['fixtures'],
+        runOnPr: false,
+      },
+    }, {})
+    assert.equal(configured.project.regression.enabled, true)
+    assert.equal(configured.project.regression.replayCommand, replay)
+
+    const verified = await tool.execute({
+      action: 'regression', mode: 'verify', wait: true, maxWaitSeconds: 10,
+    }, {})
+    assert.equal(verified.action, 'regression')
+    assert.equal(verified.type, 'regression')
+    assert.equal(verified.mode, 'verify')
+    assert.equal(verified.status, 'passed')
+    assert.deepEqual(verified.tests, { passed: 2, failed: 0, total: 2 })
+    assert.equal(verified.regression.full, true)
+
+    await assert.rejects(
+      tool.execute({ action: 'regression', mode: 'record' }, {}),
+      /confirm: true/i,
+    )
+    assert.equal(parseToolArgs({ action: 'regression' }).wait, undefined)
+    assert.equal(parseToolArgs({ action: 'regression', mode: 'generate' }).wait, undefined)
+    assert.throws(() => parseToolArgs({ action: 'regression', mode: 'nope' }), /mode must be one of/i)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

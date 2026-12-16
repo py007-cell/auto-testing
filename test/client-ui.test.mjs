@@ -18,6 +18,13 @@ function makeProject(overrides = {}) {
     prWatch: { enabled: false, intervalSeconds: 60 },
     codeWatch: { enabled: false, intervalSeconds: 300, initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null },
     coverage: { enabled: false, command: '', report: '', threshold: 0, perFile: false },
+    regression: {
+      enabled: false, replayCommand: '', recordCommand: '', refreshCommand: '', selectCommand: '',
+      fixtureDirs: [], manifest: 'regression.manifest.json', runOnPr: true,
+    },
+    regressionState: {
+      verifiedAt: null, verifiedCommand: '', lastRunId: null, lastStatus: null, lastRunAt: null, lastMode: null,
+    },
     watcher: { ghFound: true, lastCheckAt: null, lastOpenCount: 0, lastError: null, running: false },
     codeWatchState: { initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null },
     createdAt: null,
@@ -146,7 +153,7 @@ test('a stored settings route is restored and its groups can be switched and rem
 
   assert.deepEqual(selectedTabIds(harness), ['at-tab-settings'])
   const links = settingsLinks(harness)
-  assert.deepEqual(links.map(textOf), ['settings.group.project', 'settings.group.coverage'])
+  assert.deepEqual(links.map(textOf), ['settings.group.project', 'settings.group.coverage', 'settings.group.regression'])
   assert.deepEqual(links.filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.coverage'])
   assert.equal(byId(harness, 'at-directory'), null)
   const coverageSwitch = () => findOne(harness.getTree(), node => node.props?.role === 'switch' && node.props['aria-labelledby'] === 'at-coverage-label')
@@ -167,10 +174,18 @@ test('a stored settings route is restored and its groups can be switched and rem
   assert.ok(byId(harness, 'at-coverage-report'))
   assert.ok(byId(harness, 'at-coverage-threshold'))
 
+  harness.click(buttonWithText(harness, 'settings.group.regression'))
+  assert.deepEqual(JSON.parse(harness.storage.getItem(ROUTE_KEY)), { page: 'settings', group: 'regression' })
+  assert.ok(byId(harness, 'at-regression-replay'))
+  assert.ok(byId(harness, 'at-regression-record'))
+  assert.ok(byId(harness, 'at-regression-select'))
+  assert.ok(byId(harness, 'at-regression-fixtures'))
+  assert.equal(coverageSwitch(), null)
+
   harness.click(byId(harness, 'at-tab-history'))
   harness.click(byId(harness, 'at-tab-settings'))
-  assert.deepEqual(settingsLinks(harness).filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.coverage'])
-  assert.ok(coverageSwitch())
+  assert.deepEqual(settingsLinks(harness).filter(node => node.props['aria-current'] === 'page').map(textOf), ['settings.group.regression'])
+  assert.ok(byId(harness, 'at-regression-replay'))
 })
 
 test('invalid or corrupt stored routes fall back to overview and the project group', async t => {
@@ -621,10 +636,125 @@ test('saving settings from the coverage group sends the normalized coverage and 
       threshold: 75,
       perFile: false,
     },
+    regression: {
+      enabled: false,
+      replayCommand: '',
+      recordCommand: '',
+      refreshCommand: '',
+      selectCommand: '',
+      fixtureDirs: [],
+      manifest: 'regression.manifest.json',
+      runOnPr: true,
+    },
     prWatch: { enabled: false, intervalSeconds: 60 },
     codeWatch: { enabled: false, intervalSeconds: 300 },
   })
   assert.ok(hasText(harness, 'save.saved'))
   assert.equal(byId(harness, 'at-test-command'), null)
   assert.equal(coverageSwitch().props['aria-checked'], true)
+})
+
+test('saving regression settings sends commands, fixture roots and the PR switch', async t => {
+  const projectRequests = []
+  const harness = await createPanelHarness(t, {
+    state: makeState(),
+    storage: route('settings', 'regression'),
+    fetchHandler: async (url, init) => {
+      if (String(url).endsWith('/api/project') && init.method === 'PUT') {
+        const body = JSON.parse(init.body)
+        projectRequests.push({ body })
+        return jsonResponse({
+          projectRevision: 2,
+          selectedProjectId: 'project-1',
+          project: makeProject({ regression: body.regression }),
+        })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+
+  const regressionSwitch = () => findOne(harness.getTree(),
+    node => node.props?.role === 'switch' && node.props['aria-labelledby'] === 'at-regression-label')
+  assert.ok(byId(harness, 'at-regression-replay'))
+  harness.click(regressionSwitch())
+  byId(harness, 'at-regression-replay').props.onChange({ target: { value: 'pnpm test:regression' } })
+  byId(harness, 'at-regression-record').props.onChange({ target: { value: 'pnpm test:regression:record' } })
+  byId(harness, 'at-regression-refresh').props.onChange({ target: { value: 'pnpm test:regression:refresh' } })
+  byId(harness, 'at-regression-select').props.onChange({ target: { value: 'vitest run {tests}' } })
+  byId(harness, 'at-regression-fixtures').props.onChange({ target: { value: 'snapshots, tests/fixtures' } })
+  harness.click(findOne(harness.getTree(),
+    node => node.props?.role === 'switch' && node.props['aria-labelledby'] === 'at-regression-pr-label'))
+
+  const form = findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-page-content'))
+  form.props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+
+  assert.equal(projectRequests.length, 1)
+  assert.deepEqual(projectRequests[0].body.regression, {
+    enabled: true,
+    replayCommand: 'pnpm test:regression',
+    recordCommand: 'pnpm test:regression:record',
+    refreshCommand: 'pnpm test:regression:refresh',
+    selectCommand: 'vitest run {tests}',
+    fixtureDirs: ['snapshots', 'tests/fixtures'],
+    manifest: 'regression.manifest.json',
+    runOnPr: false,
+  })
+})
+
+test('the regression suite starts replay, generation and confirmed recording runs', async t => {
+  const runRequests = []
+  const project = makeProject({
+    regression: {
+      enabled: true,
+      replayCommand: 'pnpm test:regression',
+      recordCommand: 'pnpm test:regression:record',
+      refreshCommand: 'pnpm test:regression:refresh',
+      selectCommand: 'vitest run {tests}',
+      fixtureDirs: ['snapshots'],
+      manifest: 'regression.manifest.json',
+      runOnPr: true,
+    },
+    regressionState: {
+      verifiedAt: '2026-01-01T00:00:00.000Z', verifiedCommand: 'pnpm test:regression',
+      lastRunId: 'run-1', lastStatus: 'passed', lastRunAt: '2026-01-01T00:00:00.000Z', lastMode: 'verify',
+    },
+  })
+  const harness = await createPanelHarness(t, {
+    state: makeState({ project, projects: [project], runs: [makeRun()] }),
+    storage: route('suites'),
+    fetchHandler: async (url, init) => {
+      if (String(url).endsWith('/api/run')) {
+        runRequests.push(JSON.parse(init.body))
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+
+  const regressionSuite = () => findAll(harness.getTree(), node => hasClass(node, 'at-suite'))
+    .find(node => textOf(node).includes('suites.regression'))
+  assert.ok(regressionSuite())
+  assert.ok(textOf(regressionSuite()).includes('regression.verified'))
+
+  harness.click(buttonWithText(harness, 'regression.run'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'regression.generate'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'regression.record'))
+  assert.equal(hasText(harness, 'regression.recordConfirm'), true)
+  assert.equal(runRequests.length, 2)
+  harness.click(buttonWithText(harness, 'regression.confirm'))
+  await harness.settle()
+
+  assert.equal(runRequests.length, 3)
+  assert.deepEqual(runRequests[0], {
+    action: 'verify', focus: '', projectId: 'project-1', type: 'regression',
+  })
+  assert.deepEqual(runRequests[1], {
+    action: 'generate', focus: '', projectId: 'project-1', type: 'regression',
+  })
+  assert.deepEqual(runRequests[2], {
+    action: 'record', focus: '', projectId: 'project-1', type: 'regression', confirm: true,
+  })
 })

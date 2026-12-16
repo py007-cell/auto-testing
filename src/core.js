@@ -3,6 +3,11 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, posix, relative, resolve, win32 } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import {
+  DEFAULT_REGRESSION,
+  detectRegressionSettings,
+  normalizeRegressionSettings,
+} from './regression.js'
 
 export const PLUGIN_NAME = 'auto-testing'
 export const TOOL_NAME = 'auto_testing'
@@ -16,7 +21,7 @@ export const MAX_PR_INTERVAL_SECONDS = 3600
 export const DEFAULT_CODE_INTERVAL_SECONDS = 300
 export const MIN_CODE_INTERVAL_SECONDS = 60
 export const MAX_CODE_INTERVAL_SECONDS = 24 * 60 * 60
-export const STATE_VERSION = 2
+export const STATE_VERSION = 3
 export const DEFAULT_COVERAGE = Object.freeze({
   enabled: false,
   command: '',
@@ -195,6 +200,36 @@ function sanitizeCoverageSettings(input) {
   try { return normalizeCoverageSettings(input) } catch { return coverageDefaults() }
 }
 
+function regressionDefaults() {
+  return { ...DEFAULT_REGRESSION, fixtureDirs: [] }
+}
+
+function sanitizeRegressionSettings(input, directory = '') {
+  try {
+    if (input === undefined) {
+      if (!directory) return regressionDefaults()
+      return normalizeRegressionSettings(detectRegressionSettings(directory))
+    }
+    return normalizeRegressionSettings(input)
+  } catch {
+    return regressionDefaults()
+  }
+}
+
+function sanitizeRegressionState(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { verifiedAt: null, verifiedCommand: '', lastRunId: null, lastStatus: null, lastRunAt: null, lastMode: null }
+  }
+  return {
+    verifiedAt: typeof value.verifiedAt === 'string' && value.verifiedAt ? value.verifiedAt : null,
+    verifiedCommand: typeof value.verifiedCommand === 'string' ? value.verifiedCommand : '',
+    lastRunId: typeof value.lastRunId === 'string' && value.lastRunId ? value.lastRunId : null,
+    lastStatus: typeof value.lastStatus === 'string' && RUN_STATUSES.includes(value.lastStatus) ? value.lastStatus : null,
+    lastRunAt: typeof value.lastRunAt === 'string' && value.lastRunAt ? value.lastRunAt : null,
+    lastMode: ['generate', 'verify', 'record', 'refresh'].includes(value.lastMode) ? value.lastMode : null,
+  }
+}
+
 /** Accept project settings from the sidebar or the Host API. */
 export function normalizeProject(input, { checkFs = true } = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Project settings must be an object')
@@ -226,6 +261,9 @@ export function normalizeProject(input, { checkFs = true } = {}) {
     || input.codeIntervalMinutes < 1 || input.codeIntervalMinutes > 1440)) {
     throw new Error('codeIntervalMinutes must be an integer from 1 to 1440')
   }
+  const regression = normalizeRegressionSettings(
+    input.regression === undefined ? detectRegressionSettings(directory) : input.regression,
+  )
   return {
     repo: repoInfo.repo,
     repoUrl: repoInfo.url,
@@ -242,6 +280,7 @@ export function normalizeProject(input, { checkFs = true } = {}) {
         : (codeWatch.intervalSeconds ?? DEFAULT_CODE_INTERVAL_SECONDS),
     },
     coverage: normalizeCoverageSettings(input.coverage),
+    regression,
   }
 }
 
@@ -271,6 +310,8 @@ export function publicProject(project) {
         : DEFAULT_CODE_INTERVAL_SECONDS,
     },
     coverage: sanitizeCoverageSettings(project.coverage),
+    regression: sanitizeRegressionSettings(project.regression, project.directory),
+    regressionState: sanitizeRegressionState(project.regressionState),
   }
 }
 
@@ -354,6 +395,8 @@ function sanitizeProjectRecord(value, pr, now) {
     directory,
     testCommand: typeof value.testCommand === 'string' ? value.testCommand.slice(0, 4000) : '',
     coverage: sanitizeCoverageSettings(value.coverage),
+    regression: sanitizeRegressionSettings(value.regression, directory),
+    regressionState: sanitizeRegressionState(value.regressionState),
     prWatch: {
       enabled: !!repo && rawWatch.enabled !== false,
       intervalSeconds,
@@ -554,7 +597,10 @@ function nonNegativeInteger(value) {
  * Validate the structured result a session or the Host writes for a run.
  * `requireCounts` and `requireUnitDoc` are set for agent-authored generate runs.
  */
-export function validateTestResult(value, { requireCounts = false, requireUnitDoc = false, allowSkipped = false } = {}) {
+export function validateTestResult(value, {
+  requireCounts = false, requireUnitDoc = false, allowSkipped = false,
+  allowRegression = false, testLabel = 'unit',
+} = {}) {
   let data = value
   if (typeof data === 'string') {
     try { data = JSON.parse(data) } catch { throw new Error('The result is not valid JSON') }
@@ -581,20 +627,31 @@ export function validateTestResult(value, { requireCounts = false, requireUnitDo
   } else if (requireCounts && !skipped) {
     throw new Error('The result must include tests.passed, tests.failed and tests.total')
   }
-  if (requireCounts && !skipped && tests && tests.total === 0 && data.status === 'passed') throw new Error('A passing run must include at least one unit test')
+  if (requireCounts && !skipped && tests && tests.total === 0 && data.status === 'passed') {
+    throw new Error(`A passing run must include at least one ${testLabel} test`)
+  }
   if (tests && data.status === 'passed' && tests.failed > 0) throw new Error('A passing result cannot include failed tests')
   if (requireCounts && data.status === 'passed' && tests.total !== tests.passed) throw new Error('A passing result must report tests.total equal to tests.passed')
   const unitDoc = typeof data.unitDoc === 'string' ? data.unitDoc.trim() : ''
-  if (requireUnitDoc && !skipped && !unitDoc) throw new Error('The result must name the unit test document in unitDoc')
+  if (requireUnitDoc && !skipped && !unitDoc) throw new Error(`The result must name the ${testLabel} test document in unitDoc`)
   const testFiles = data.testFiles === undefined ? [] : data.testFiles
   if (!Array.isArray(testFiles) || testFiles.some(item => typeof item !== 'string' || !item.trim())) throw new Error('testFiles must be an array of paths')
   const error = typeof data.error === 'string' ? data.error.trim() : ''
   if (data.status === 'failed' && !(tests && tests.failed > 0) && !error) throw new Error('A failed result must report failed tests or an error')
   const summary = typeof data.summary === 'string' && data.summary.trim()
     ? data.summary.trim().slice(0, 4000)
-    : data.status === 'passed' ? 'Unit tests passed' : data.status === 'skipped' ? 'No feature change needs unit tests' : 'Unit tests failed'
+    : data.status === 'passed'
+      ? `${testLabel[0].toUpperCase()}${testLabel.slice(1)} tests passed`
+      : data.status === 'skipped'
+        ? `No feature change needs ${testLabel} tests`
+        : `${testLabel[0].toUpperCase()}${testLabel.slice(1)} tests failed`
   const codeFlow = data.codeFlow === undefined ? [] : data.codeFlow
   if (!Array.isArray(codeFlow) || codeFlow.some(item => typeof item !== 'string')) throw new Error('codeFlow must be an array of strings')
+  let regression
+  if (data.regression !== undefined) {
+    if (!allowRegression) throw new Error('regression settings are only accepted for regression runs')
+    regression = normalizeRegressionSettings(data.regression)
+  }
   return {
     status: data.status,
     command,
@@ -604,6 +661,7 @@ export function validateTestResult(value, { requireCounts = false, requireUnitDo
     summary,
     error: error.slice(0, 4000),
     codeFlow: codeFlow.slice(0, 100).map(item => item.trim()).filter(Boolean),
+    ...(regression === undefined ? {} : { regression }),
   }
 }
 
@@ -790,6 +848,80 @@ export function buildGeneratePrompt({
   lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
   lines.push('')
   lines.push('When you are done, reply in the test document\'s language with a short summary naming the test files, the test command and result, and the test document path. If you wrote a skipped result, reply with the reason instead. Do not present assumptions as verified facts.')
+  return lines.join('\n')
+}
+
+/**
+ * Prompt for an agent that builds or extends a deterministic regression suite.
+ * The agent may author fixtures, but must not record live model/network output.
+ */
+export function buildRegressionGeneratePrompt({
+  project, run, stateDir, focus = '', runtime = {}, platform = process.platform,
+  resultFile = '', inline = false,
+}) {
+  const artifactsDir = join(stateDir, 'runs', run.id)
+  const resultPath = resultFile || join(artifactsDir, 'result.json')
+  const regression = project.regression && typeof project.regression === 'object' ? project.regression : {}
+  const lines = []
+  lines.push('You are the Auto testing regression-test agent. Work only on deterministic regression tests for the project described below.')
+  if (inline) {
+    lines.push('')
+    lines.push('This task is a follow-up in the user\'s existing conversation, queued by the auto_testing tool. Continue in this conversation; do not create, fork, or open another conversation. Proceed directly with the work below.')
+  }
+  lines.push('')
+  lines.push('## Project')
+  lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
+  if (project.repoUrl) lines.push(`- Repository: ${project.repoUrl}`)
+  else lines.push('- Repository: none (local project). Do not attempt any GitHub, remote fetch, push, or pull-request operation.')
+  lines.push(`- Local working directory: ${project.directory}`)
+  lines.push(`- Working tree: the local directory itself, including uncommitted changes. Do not switch branches or create a worktree.`)
+  lines.push(`- Operating system: ${platform}`)
+  lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(core user-visible flows and the behaviour most recently developed)'}`)
+  if (regression.replayCommand) lines.push(`- Existing regression replay command: ${regression.replayCommand}`)
+  if (regression.recordCommand) lines.push(`- Existing regression record command: ${regression.recordCommand}`)
+  if (regression.refreshCommand) lines.push(`- Existing regression refresh command: ${regression.refreshCommand}`)
+  if (regression.selectCommand) lines.push(`- Existing selected-test command template: ${regression.selectCommand}`)
+  if (Array.isArray(regression.fixtureDirs) && regression.fixtureDirs.length) {
+    lines.push(`- Existing fixture directories: ${regression.fixtureDirs.join(', ')}`)
+  }
+  lines.push('')
+  lines.push('## Your job')
+  lines.push('1. Read the project README, architecture/design documents, manifests, existing tests, CI configuration, and the code for the requested focus. Identify the highest-value user-visible or public flows and their failure, cancellation, resume, and persistence edges.')
+  lines.push('2. Prefer the project\'s existing deterministic regression suite and test framework. If a replay command exists, preserve it and extend the suite. If none exists, build the smallest usable harness in the project\'s test framework; do not introduce a new test dependency unless the project already uses it.')
+  lines.push('3. The suite must have a clear separation of modes: a deterministic replay command that never calls a live API and never updates fixtures by default; an optional record command that may capture real output; and an optional refresh command that rebuilds derived expectations without a live model. Add or update only test-related scripts in package.json as needed, using the conventional names test:regression, test:regression:record, test:regression:refresh, and test:regression:selected. Do not run a record or refresh command during this task and do not commit, push, or create a PR.')
+  lines.push('4. Follow the boundary discipline proven by recorded-session and HTTP-cassette tests: fix only the expensive or nondeterministic boundary (the model stream, HTTP transport, clock, or random source); keep the real entry path, validation, business logic, persistence, and tools running. A fixture should be both replay input and expected-output evidence where the framework allows it. Compare user-visible output, exit status, complete persisted state/events, and real workspace effects, not the assistant\'s self-report. A mutating scenario needs an independent expected-workspace oracle.')
+  lines.push('5. Normalize only known volatile values (generated ids, timestamps, temporary paths, generated tokens), preserving relationships and unexpected fields. Never redact arbitrary user or tool text. Fixtures must be committed under the project, contain no credentials, and fail loudly when missing, invalid, orphaned, not fully consumed, or unexpectedly updated. Do not use auto-updating snapshots in the replay command. Error, cancellation, and hang cases that a live model cannot reproduce must be authored explicitly.')
+  lines.push('6. Create or update the impact manifest `regression.manifest.json` at the project root. It must use version 1 and contain: a list of always-run core selectors; global triggers such as package.json, lockfiles, shared configuration, schema, or test harness files; optional ignored documentation paths; and capabilities with a stable id, project-relative source path globs, and test selectors (test file paths or runner filters). Every test selector must actually run under the configured selected-test command. Use test paths when the runner supports file filtering; otherwise use stable runner selectors and make the selected-test command accept them.')
+  lines.push('7. Validate the suite by running the replay command and recording the exact command, counts, and result. Prove the failure path without leaving changes: temporarily alter one expected value or fixture, confirm the replay command exits non-zero, then restore it. Report that check in the test document and result summary. Do not leave any temporary fixture change behind.')
+  lines.push('8. Write or update `docs/testing/regression-tests.md` in the project\'s documentation language. Include the covered capabilities and critical paths, the replay/record/refresh commands, fixture layout and update policy, the impact-manifest mapping, the boundary that is fixed, the failure path check, the latest real run result, and remaining gaps.')
+  lines.push('9. Write the structured result to the absolute path below after the final replay run. Use UTF-8 JSON with this shape:')
+  lines.push('```json')
+  lines.push('{ "status": "passed", "command": "the exact replay command you ran", "tests": { "passed": 0, "failed": 0, "total": 0 }, "testFiles": ["tests/regression/example.test.ts"], "unitDoc": "docs/testing/regression-tests.md", "summary": "one short paragraph", "codeFlow": ["entry -> ..."], "regression": { "enabled": true, "replayCommand": "deterministic replay command", "recordCommand": "", "refreshCommand": "", "selectCommand": "command with {tests}", "fixtureDirs": ["tests/regression/fixtures"], "manifest": "regression.manifest.json", "runOnPr": true } }')
+  lines.push('```')
+  lines.push('`status` is "passed" only when the replay command exited successfully with at least one test and no failed tests. Use "failed" when a test fails and include `"error"` when a production bug, missing tool, or other blocker prevents a passing result. The `unitDoc` path must stay inside the project; it carries the regression test document path. `regression` describes the commands the host may configure for future runs if the project had no regression suite yet. Omit fields the project does not support, for example recordCommand when no live recording is needed. Do not claim a count you did not observe.')
+  lines.push('Write `summary` in the same language as the test document (and the final reply). Keep test file paths and the command literal.')
+  lines.push('')
+  lines.push('## Rules')
+  lines.push('- Only add or change tests, test support, fixtures, test documentation, the impact manifest, and test-script entries in package.json. Do not change production code merely to make a test pass. If you find a production bug, keep the failing test, report it in the result and test document, and set status to "failed".')
+  lines.push('- Do not call real model or external paid APIs. Do not use credentials in fixtures. Do not run or automate a record/refresh command in this task.')
+  lines.push('- Do not install packages from the network. Do not change lockfiles, CI, or unrelated files. Do not commit, push, create a PR, reset, rebase, or change git configuration.')
+  if (inline) lines.push('- This task runs in the user\'s current conversation. Do not create, fork, or open another conversation, and do not switch workspaces.')
+  lines.push('- Do not call the auto_testing tool from this conversation.')
+  lines.push('- If the requested focus cannot be found, report that clearly rather than writing unrelated tests.')
+  lines.push('')
+  lines.push('## Host facts')
+  lines.push(`- Run id: ${run.id}`)
+  lines.push(`- Run artifacts directory: ${artifactsDir}`)
+  lines.push(`- Result file to write last: ${resultPath}`)
+  if (inline) lines.push('- The result file above is inside the current conversation workspace. Do not write it under the host run artifacts directory.')
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host: ${runtime.node}. If \`node\` is not on PATH, prepend its directory to PATH for the command, for example the PowerShell phrase: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path"; then run the tests.`)
+  }
+  if (runtime.python) lines.push(`- Python executable on this host: ${runtime.python}.`)
+  lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
+  lines.push('')
+  lines.push('When you are done, reply in the test document\'s language with a short summary naming the critical paths, the test files, the replay command and result, and the test document path. Do not present assumptions as verified facts.')
   return lines.join('\n')
 }
 

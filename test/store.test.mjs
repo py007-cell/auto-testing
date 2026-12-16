@@ -90,7 +90,7 @@ test('StateStore migrates legacy single-project state and keeps one project per 
     }), 'utf8')
 
     const loaded = new StateStore(directory).get()
-    assert.equal(loaded.version, 2)
+    assert.equal(loaded.version, 3)
     assert.equal(loaded.projects.length, 2)
     assert.equal(loaded.projects.length === new Set(loaded.projects.map(project => project.id)).size, true)
     assert.equal(loaded.selectedProjectId, loaded.projects.find(project => project.directory === first).id)
@@ -99,6 +99,7 @@ test('StateStore migrates legacy single-project state and keeps one project per 
     assert.deepEqual(selected.pr.seen, { 1: 'a' })
     assert.equal(loaded.projects.find(project => project.directory === second).repo, '')
     assert.equal(loaded.projects.find(project => project.directory === first).codeWatch.enabled, false)
+    assert.equal(loaded.projects.find(project => project.directory === first).regression.enabled, false)
     assert.equal(loaded.runs.find(run => run.id === 'run-a').projectId, selected.id)
     assert.equal(loaded.runs.find(run => run.id === 'run-b').projectId, loaded.projects.find(project => project.directory === second).id)
   } finally { rmSync(directory, { recursive: true, force: true }) }

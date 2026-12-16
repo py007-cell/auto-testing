@@ -67,8 +67,10 @@ test('the client module registers both slots and every static locale key exists 
   const used = [...source.matchAll(/\bt\('([^']+)'/g)].map(match => match[1])
   const dynamic = ['status.queued', 'status.running', 'status.passed', 'status.failed', 'status.error', 'status.cancelled', 'status.skipped',
     'mode.generate', 'mode.verify',
+    'mode.record', 'mode.refresh',
+    'type.unit', 'type.regression',
     'tab.overview', 'tab.suites', 'tab.timing', 'tab.history', 'tab.assets', 'tab.settings',
-    'settings.group.project', 'settings.group.coverage',
+    'settings.group.project', 'settings.group.coverage', 'settings.group.regression',
     'history.filter.all', 'history.filter.passed', 'history.filter.failed', 'history.filter.active',
     'suites.integration', 'suites.integrationDescription',
     'suites.e2eApi', 'suites.e2eApiDescription',

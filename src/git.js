@@ -20,7 +20,7 @@ function gitEnvironment(source = process.env) {
  * superagent helper; these commands intentionally use the repository's own setup and an
  * explicit GitHub token instead.
  */
-export function runGit(args, { cwd, env = process.env, timeoutMs = 180_000 } = {}) {
+export function runGit(args, { cwd, env = process.env, timeoutMs = 180_000, trim = true } = {}) {
   return new Promise((resolvePromise, reject) => {
     execFile('git', args, {
       cwd, env: gitEnvironment(env), timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024,
@@ -30,7 +30,8 @@ export function runGit(args, { cwd, env = process.env, timeoutMs = 180_000 } = {
         reject(new Error(`git ${gitCommandName(args)} failed: ${detail || String(error.message || error)}`))
         return
       }
-      resolvePromise(String(stdout ?? '').trim())
+      const value = String(stdout ?? '')
+      resolvePromise(trim ? value.trim() : value)
     })
   })
 }

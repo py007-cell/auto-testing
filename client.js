@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const NS = 'autoTesting'
     const PANEL_ID = 'auto-testing'
     const PAGES = ['overview', 'suites', 'timing', 'history', 'assets', 'settings']
-    const SETTINGS_GROUPS = ['project', 'coverage']
+    const SETTINGS_GROUPS = ['project', 'coverage', 'regression']
     const HISTORY_FILTERS = ['all', 'passed', 'failed', 'active']
     const ROUTE_KEY = 'auto-testing/route'
     const DEFAULT_ROUTE = { page: 'overview', group: 'project' }
@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
       loadFailed: '无法加载 Auto testing 状态。',
       apiOffline: '无法连接 Auto testing。请刷新页面或确认插件已启用。',
       'settings.title': '项目设置',
-      'settings.description': '维护项目目录、GitHub 仓库和单元测试命令。',
+      'settings.description': '维护项目目录、GitHub 仓库、单元测试、覆盖率与回归测试设置。',
       'settings.newDescription': '填写本地目录即可创建项目，GitHub 仓库可以留空。',
       'repo.label': 'GitHub 仓库（可选）',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -34,8 +34,8 @@ window.__ModuleLoader__.load({
       'testCommand.placeholder': '留空时从 package.json、pytest、Go 或 Cargo 自动识别',
       'testCommand.hint': '用于直接验证和 PR 检查；生成对话也会优先使用。留空则尝试自动识别。',
       'prWatch.label': '每个新 PR 提交都运行测试',
-      'prWatch.description': '仅 GitHub 项目可用：轮询打开的 PR，并在独立工作树中运行单元测试命令。开启时已打开的 PR 只记录为基线；之后的新 PR 和新推送会运行。',
-      'prWatch.note': '目前 PR 检查只运行单元测试套件。',
+      'prWatch.description': '仅 GitHub 项目可用：轮询打开的 PR，并在独立工作树中运行已启用的单元测试和回归回放。开启时已打开的 PR 只记录为基线；之后的新 PR 和新推送会运行。',
+      'prWatch.note': 'PR 检查运行已启用的单元测试和回归测试。回归只回放，按影响面选测，无法安全选择时回退全量。',
       'prWatch.local': '本地项目没有 PR 检查；填写 GitHub 仓库后可开启。',
       'codeWatch.label': '定期检查本地代码变化',
       'codeWatch.description': '按间隔检查本地源码文件；首次启用只建立基线，之后检测到源码新增、修改或删除时会新开对话，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化仍由 PR 监听处理。',
@@ -71,6 +71,50 @@ window.__ModuleLoader__.load({
       'coverage.uncovered': '未覆盖位置（共 {count} 个）',
       'coverage.showing': '仅显示前 {shown} 个',
       'coverage.viewData': '查看覆盖率数据',
+      'regression.enabledLabel': '启用回归测试',
+      'regression.enabledDescription': '优先使用项目已有的确定性回归套件；没有套件时可通过对话生成。回放必须无真实 API 且不更新 fixture。',
+      'regression.replayLabel': '回归回放命令',
+      'regression.replayHint': '必需；确定性、只读，比较失败时以非零状态退出。',
+      'regression.recordLabel': '录制命令（可选）',
+      'regression.recordHint': '允许访问真实模型或网络并修改 fixture；仅本地手动触发。',
+      'regression.refreshLabel': '刷新期望命令（可选）',
+      'regression.refreshHint': '不调用真实模型，只重写派生期望输出。',
+      'regression.selectLabel': '受影响测试命令模板（可选）',
+      'regression.selectPlaceholder': '例如：vitest run {tests}',
+      'regression.selectHint': '必须包含 {tests}；PR 选测时替换为受影响测试列表。',
+      'regression.fixtureDirsLabel': 'fixture 目录（逗号分隔）',
+      'regression.fixtureDirsHint': '录制和刷新只允许修改这些项目内路径。',
+      'regression.manifestLabel': '影响面清单',
+      'regression.manifestHint': '项目内相对路径；默认 regression.manifest.json。',
+      'regression.runOnPrLabel': 'PR 触发回归回放',
+      'regression.runOnPrDescription': '每个新 PR 提交先跑全量验证；通过后按影响面清单选择核心用例，无法判断时回退全量。',
+      'regression.generate': '生成回归测试',
+      'regression.run': '运行回归',
+      'regression.record': '录制基线',
+      'regression.refresh': '刷新期望',
+      'regression.generating': '正在启动…',
+      'regression.verifying': '正在启动…',
+      'regression.recording': '正在启动…',
+      'regression.refreshing': '正在启动…',
+      'regression.recordConfirm': '录制会访问真实模型或网络并修改 fixture。确认继续？',
+      'regression.refreshConfirm': '刷新会重写期望输出。确认继续？',
+      'regression.confirm': '确认',
+      'regression.cancel': '取消',
+      'regression.notConfigured': '尚未检测到确定性回归命令。可运行“生成回归测试”建立套件。',
+      'regression.unavailable': '未配置',
+      'regression.available': '可用',
+      'regression.verified': '全量基线已验证',
+      'regression.needsVerify': '需要全量回放验证',
+      'regression.audit': '写入审计：{mode}',
+      'regression.full': '全量回放',
+      'regression.selected': '受影响回放',
+      'regression.reason': '选择原因：{reason}',
+      'regression.selectedTests': '选中的测试',
+      'regression.fixtureChanges': 'fixture 变更',
+      'regression.unexpectedChanges': '意外文件变更',
+      'regression.unknownChanges': '未映射的变更',
+      'regression.details': '回归范围',
+      'regression.recordRequiresFixtures': '录制或刷新需要先配置 fixture 目录。',
       'projects.title': '项目',
       'projects.description': '每个项目独立保存设置、运行记录、测试资产和测试日志。切换项目即可查看对应内容。',
       'projects.label': '选择项目',
@@ -129,6 +173,10 @@ window.__ModuleLoader__.load({
       'history.openFor': '打开对话：{title}',
       'mode.generate': '生成测试',
       'mode.verify': '单元测试验证',
+      'mode.record': '录制回归基线',
+      'mode.refresh': '刷新回归期望',
+      'type.unit': '单元测试',
+      'type.regression': '回归测试',
       'trigger.chat': '对话',
       'trigger.chatInline': '当前对话',
       'trigger.change': '代码变化',
@@ -171,7 +219,7 @@ window.__ModuleLoader__.load({
       'api.requestFailed': 'Auto testing 请求失败（HTTP {status}）。',
       dismiss: '关闭提示',
       stateDir: '状态目录',
-      capability: '目前只实现了单元测试。组合测试、真实 API e2e、会话快照、浏览器 e2e 和性能基准尚未实现。',
+      capability: '目前实现了单元测试、覆盖率门禁和回归测试（回放/录制/刷新）。组合测试、真实 API e2e、浏览器 e2e 和性能基准尚未实现。',
       tabsLabel: 'Auto testing 分区',
       'tab.overview': '概览',
       'tab.suites': '套件',
@@ -195,6 +243,9 @@ window.__ModuleLoader__.load({
       'suites.description': '当前项目可运行的测试类型。已实现的套件可以直接生成或运行；后续类型暂未开放。',
       'suites.unit': '单元测试',
       'suites.unitDescription': '在当前本地工作树中生成或运行单元测试。',
+      'suites.regression': '回归测试',
+      'suites.regressionDescription': '优先复用项目现有确定性回归套件；没有套件时可生成测试和影响面清单。PR 可只运行受影响的核心用例。',
+      'suites.regressionConfigureHint': '回归命令、录制/刷新、fixture 目录和影响面清单在「设置 · 回归测试」中维护。',
       'suites.available': '可用',
       'suites.configureHint': '测试命令和覆盖率在「设置」中维护。',
       'suites.commandAuto': '自动识别',
@@ -217,11 +268,11 @@ window.__ModuleLoader__.load({
       'timing.localSwitch': '定期检查本地代码变化',
       'timing.prTitle': 'PR 检查',
       'timing.prSwitch': '每个新 PR 提交都运行测试',
-      'timing.scope': '适用套件：单元测试',
+      'timing.scope': '适用套件：单元测试、回归测试',
       'timing.enabled': '已开启',
       'timing.disabled': '已关闭',
       'timing.futureTitle': '后续触发方式',
-      'timing.futureDescription': '定时触发和回归计划尚未实现，先保留入口。',
+      'timing.futureDescription': '定时触发尚未实现，先保留入口。',
       'timing.schedule': '定时触发',
       'timing.scheduleDescription': '按固定间隔或 cron 运行指定套件。',
       'timing.regression': '回归计划',
@@ -238,6 +289,7 @@ window.__ModuleLoader__.load({
       'settings.groupLabel': '设置分组',
       'settings.group.project': '项目',
       'settings.group.coverage': '覆盖率',
+      'settings.group.regression': '回归测试',
     }
 
     const en = {
@@ -248,7 +300,7 @@ window.__ModuleLoader__.load({
       loadFailed: 'Could not load Auto testing state.',
       apiOffline: 'Auto testing could not be reached. Refresh the page or check that the plugin is active.',
       'settings.title': 'Project settings',
-      'settings.description': 'Maintain the project directory, GitHub repository and unit-test command.',
+      'settings.description': 'Maintain the project directory, GitHub repository, unit tests, coverage and regression settings.',
       'settings.newDescription': 'Enter a local directory to create a project. The GitHub repository can be left empty.',
       'repo.label': 'GitHub repository (optional)',
       'repo.placeholder': 'https://github.com/owner/name',
@@ -261,8 +313,8 @@ window.__ModuleLoader__.load({
       'testCommand.placeholder': 'Detected from package.json, pytest, Go or Cargo when empty',
       'testCommand.hint': 'Used by direct verification and PR checks; generation prefers it too. Leave empty to detect the project\'s test command.',
       'prWatch.label': 'Test every new PR head',
-      'prWatch.description': 'GitHub projects only: polls open pull requests and runs the unit-test command in a detached worktree. Already-open PRs are recorded as a baseline when watching starts; new PRs and new pushes run.',
-      'prWatch.note': 'PR checks currently run the unit-test suite only.',
+      'prWatch.description': 'GitHub projects only: polls open pull requests and runs enabled unit tests and regression replay in a detached worktree. Already-open PRs are recorded as a baseline when watching starts; new PRs and new pushes run.',
+      'prWatch.note': 'PR checks run enabled unit and regression suites. Regression is replay-only, selects affected core tests when possible, and falls back to full.',
       'prWatch.local': 'Local projects do not have PR checks. Add a GitHub repository to enable them.',
       'codeWatch.label': 'Periodically check local code changes',
       'codeWatch.description': 'Checks local source files on an interval. The first check only records a baseline; later changes to added, modified or deleted source open a new conversation so the test assistant can decide whether tests are needed. GitHub PR changes continue through PR watch.',
@@ -298,6 +350,50 @@ window.__ModuleLoader__.load({
       'coverage.uncovered': 'Uncovered locations ({count} total)',
       'coverage.showing': 'Showing the first {shown}',
       'coverage.viewData': 'View coverage data',
+      'regression.enabledLabel': 'Enable regression testing',
+      'regression.enabledDescription': 'Prefer the project\'s existing deterministic regression suite; when none exists, generate one in a conversation. Replay must use no live API and must not update fixtures.',
+      'regression.replayLabel': 'Regression replay command',
+      'regression.replayHint': 'Required; deterministic and read-only, exiting non-zero on a mismatch.',
+      'regression.recordLabel': 'Record command (optional)',
+      'regression.recordHint': 'May call a live model or network and change fixtures; local manual use only.',
+      'regression.refreshLabel': 'Refresh command (optional)',
+      'regression.refreshHint': 'Rebuilds derived expectations without a live model.',
+      'regression.selectLabel': 'Selected-test command template (optional)',
+      'regression.selectPlaceholder': 'For example: vitest run {tests}',
+      'regression.selectHint': 'Must contain {tests}; PR selection replaces it with the affected test list.',
+      'regression.fixtureDirsLabel': 'Fixture directories (comma separated)',
+      'regression.fixtureDirsHint': 'Record and refresh may change only these project-relative paths.',
+      'regression.manifestLabel': 'Impact manifest',
+      'regression.manifestHint': 'Project-relative path; defaults to regression.manifest.json.',
+      'regression.runOnPrLabel': 'Run regression replay on PRs',
+      'regression.runOnPrDescription': 'Each new PR head first runs full verification; after that the impact manifest selects core tests, and uncertain changes fall back to full.',
+      'regression.generate': 'Generate regression tests',
+      'regression.run': 'Run regression',
+      'regression.record': 'Record baseline',
+      'regression.refresh': 'Refresh expectations',
+      'regression.generating': 'Starting…',
+      'regression.verifying': 'Starting…',
+      'regression.recording': 'Starting…',
+      'regression.refreshing': 'Starting…',
+      'regression.recordConfirm': 'Recording may use a live model or network and change fixtures. Continue?',
+      'regression.refreshConfirm': 'Refreshing rewrites expected output. Continue?',
+      'regression.confirm': 'Confirm',
+      'regression.cancel': 'Cancel',
+      'regression.notConfigured': 'No deterministic regression command has been detected. Generate a regression suite to add one.',
+      'regression.unavailable': 'Not configured',
+      'regression.available': 'Available',
+      'regression.verified': 'Full baseline verified',
+      'regression.needsVerify': 'Full replay verification needed',
+      'regression.audit': 'Write audit: {mode}',
+      'regression.full': 'Full replay',
+      'regression.selected': 'Affected replay',
+      'regression.reason': 'Selection reason: {reason}',
+      'regression.selectedTests': 'Selected tests',
+      'regression.fixtureChanges': 'Fixture changes',
+      'regression.unexpectedChanges': 'Unexpected file changes',
+      'regression.unknownChanges': 'Unmapped changes',
+      'regression.details': 'Regression scope',
+      'regression.recordRequiresFixtures': 'Recording or refreshing requires fixture directories.',
       'projects.title': 'Projects',
       'projects.description': 'Each project keeps its own settings, runs, test assets and test logs. Switch projects to view the matching content.',
       'projects.label': 'Project',
@@ -356,6 +452,10 @@ window.__ModuleLoader__.load({
       'history.openFor': 'Open conversation: {title}',
       'mode.generate': 'Generated tests',
       'mode.verify': 'Unit verification',
+      'mode.record': 'Record regression baseline',
+      'mode.refresh': 'Refresh regression expectations',
+      'type.unit': 'Unit tests',
+      'type.regression': 'Regression tests',
       'trigger.chat': 'Conversation',
       'trigger.chatInline': 'This conversation',
       'trigger.change': 'Code change',
@@ -398,7 +498,7 @@ window.__ModuleLoader__.load({
       'api.requestFailed': 'Auto testing request failed (HTTP {status}).',
       dismiss: 'Dismiss',
       stateDir: 'State directory',
-      capability: 'Unit tests are implemented now. Combination, API e2e, session snapshot, browser e2e and performance suites are not implemented yet.',
+      capability: 'Unit tests, coverage gating and regression testing (replay, record, refresh) are implemented. Combination, API e2e, browser e2e and performance suites are not implemented yet.',
       tabsLabel: 'Auto testing sections',
       'tab.overview': 'Overview',
       'tab.suites': 'Suites',
@@ -422,6 +522,9 @@ window.__ModuleLoader__.load({
       'suites.description': 'Test types runnable for this project. Implemented suites can be generated or run now; later types are not available yet.',
       'suites.unit': 'Unit tests',
       'suites.unitDescription': 'Generate or run unit tests in the current local working tree.',
+      'suites.regression': 'Regression tests',
+      'suites.regressionDescription': 'Prefer the project\'s existing deterministic regression suite. When none exists, generate tests and an impact manifest. PR runs can select only affected core tests.',
+      'suites.regressionConfigureHint': 'Regression commands, recording/refresh, fixture directories and the impact manifest live in Settings → Regression.',
       'suites.available': 'Available',
       'suites.configureHint': 'The test command and coverage are configured in Settings.',
       'suites.commandAuto': 'Auto-detected',
@@ -444,11 +547,11 @@ window.__ModuleLoader__.load({
       'timing.localSwitch': 'Periodically check local code changes',
       'timing.prTitle': 'PR checks',
       'timing.prSwitch': 'Test every new PR head',
-      'timing.scope': 'Suites: Unit tests',
+      'timing.scope': 'Suites: Unit tests, regression tests',
       'timing.enabled': 'On',
       'timing.disabled': 'Off',
       'timing.futureTitle': 'Later trigger types',
-      'timing.futureDescription': 'Scheduled triggers and regression plans are not implemented yet; the entries are reserved.',
+      'timing.futureDescription': 'Scheduled triggers are not implemented yet; the entry is reserved.',
       'timing.schedule': 'Scheduled trigger',
       'timing.scheduleDescription': 'Run selected suites on an interval or cron schedule.',
       'timing.regression': 'Regression plans',
@@ -465,6 +568,7 @@ window.__ModuleLoader__.load({
       'settings.groupLabel': 'Settings groups',
       'settings.group.project': 'Project',
       'settings.group.coverage': 'Coverage',
+      'settings.group.regression': 'Regression',
     }
 
     const CSS = `
@@ -771,6 +875,16 @@ window.__ModuleLoader__.load({
         coverageReport: project?.coverage?.report ?? '',
         coverageThreshold: String(project?.coverage?.threshold ?? 0),
         coveragePerFile: project?.coverage?.perFile === true,
+        regressionEnabled: project?.regression?.enabled === true,
+        regressionReplayCommand: project?.regression?.replayCommand ?? '',
+        regressionRecordCommand: project?.regression?.recordCommand ?? '',
+        regressionRefreshCommand: project?.regression?.refreshCommand ?? '',
+        regressionSelectCommand: project?.regression?.selectCommand ?? '',
+        regressionFixtureDirs: Array.isArray(project?.regression?.fixtureDirs)
+          ? project.regression.fixtureDirs.join(', ')
+          : '',
+        regressionManifest: project?.regression?.manifest ?? 'regression.manifest.json',
+        regressionRunOnPr: project?.regression?.runOnPr !== false,
       }
     }
 
@@ -949,6 +1063,7 @@ window.__ModuleLoader__.load({
       const [actionError, setActionError] = useState('')
       const [notice, setNotice] = useState('')
       const [focus, setFocus] = useState('')
+      const [pendingRegression, setPendingRegression] = useState('')
       const [opening, setOpening] = useState('')
       const [viewer, setViewer] = useState(null)
       const [historyFilter, setHistoryFilter] = useState('all')
@@ -991,6 +1106,7 @@ window.__ModuleLoader__.load({
       }, [state.data, dirty])
 
       useEffect(() => { setFocus('') }, [form.id])
+      useEffect(() => { setPendingRegression('') }, [form.id])
 
       const update = patch => {
         const change = { ...patch }
@@ -1008,7 +1124,7 @@ window.__ModuleLoader__.load({
           setActionError(t('codeWatch.invalidInterval'))
           return
         }
-        const coverageThreshold = Number(form.coverageThreshold === '' ? 0 : form.coverageThreshold)
+          const coverageThreshold = Number(form.coverageThreshold === '' ? 0 : form.coverageThreshold)
         if (!Number.isFinite(coverageThreshold) || coverageThreshold < 0 || coverageThreshold > 100) {
           setActionError(t('coverage.invalidThreshold'))
           return
@@ -1032,6 +1148,26 @@ window.__ModuleLoader__.load({
             },
             prWatch: { enabled: form.prWatch, intervalSeconds: currentSaved?.prWatch?.intervalSeconds ?? 60 },
             codeWatch: { enabled: form.codeWatch, intervalSeconds: codeIntervalSeconds },
+          }
+          const regressionPresent = form.regressionEnabled
+            || form.regressionReplayCommand.trim()
+            || form.regressionRecordCommand.trim()
+            || form.regressionRefreshCommand.trim()
+            || form.regressionSelectCommand.trim()
+            || form.regressionFixtureDirs.trim()
+          if (!form.isNew || regressionPresent) {
+            const fixtureDirs = form.regressionFixtureDirs
+              .split(/[,\n]/).map(item => item.trim()).filter(Boolean)
+            payload.regression = {
+              enabled: form.regressionEnabled,
+              replayCommand: form.regressionReplayCommand,
+              recordCommand: form.regressionRecordCommand,
+              refreshCommand: form.regressionRefreshCommand,
+              selectCommand: form.regressionSelectCommand,
+              fixtureDirs,
+              manifest: form.regressionManifest.trim() || 'regression.manifest.json',
+              runOnPr: form.regressionRunOnPr,
+            }
           }
           if (form.id) payload.id = form.id
           const next = await api('project', 'PUT', payload)
@@ -1087,17 +1223,37 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const startRun = async action => {
+      const startRun = async (action, options = {}) => {
         if (busy) return
-        setBusy(action)
+        const type = options.type ?? 'unit'
+        const busyKey = type === 'regression' ? `regression-${action}` : action
+        setBusy(busyKey)
         setActionError('')
         setNotice('')
         try {
-          await api('run', 'POST', { action, focus: action === 'generate' ? focus : '', projectId: form.id })
+          const payload = {
+            action,
+            focus: action === 'generate' ? focus : '',
+            projectId: form.id,
+          }
+          if (type === 'regression') payload.type = 'regression'
+          if (options.confirm === true) payload.confirm = true
+          await api('run', 'POST', payload)
+          setPendingRegression('')
           state.refresh()
         } catch (error) {
           setActionError(`${t('run.failed')} ${messageOf(error, t)}`)
         } finally { setBusy('') }
+      }
+
+      const requestRegression = (action, confirmed = false) => {
+        if ((action === 'record' || action === 'refresh') && !confirmed) {
+          setPendingRegression(action)
+          setActionError('')
+          setNotice('')
+          return
+        }
+        void startRun(action, { type: 'regression', confirm: confirmed })
       }
 
       const checkPrs = async () => {
@@ -1209,12 +1365,15 @@ window.__ModuleLoader__.load({
       const ghMissing = !!watcher && !watcher.ghFound
       const checkDisabled = !project || !!project.local || !watcher?.ghFound || !!busy || dirty
       const canRun = !!project && !dirty
+      const regression = project?.regression ?? null
+      const regressionConfigured = !!regression?.replayCommand
+      const regressionVerified = !!project?.regressionState?.verifiedAt
       const repoPresent = form.repo.trim().length > 0
       const externalSelectedProject = dirty && !form.isNew && data?.selectedProjectId && data.selectedProjectId !== form.id
         ? (data.projects?.find(item => item.id === data.selectedProjectId) ?? null)
         : null
 
-      const summaryFor = run => (run && run.mode !== 'verify' ? (run.summary ?? '') : '')
+      const summaryFor = run => (run && (run.mode !== 'verify' || run.type === 'regression') ? (run.summary ?? '') : '')
 
       const detailsFor = run => {
         if (!run) return null
@@ -1261,6 +1420,28 @@ window.__ModuleLoader__.load({
                 type: 'button', className: 'at-button at-outline',
                 onClick: () => { void openAsset(run.id, run.coveragePath, baseName(run.coveragePath)) },
               }, t('coverage.viewData'))) : null))
+        }
+        if (run.regression) {
+          const details = run.regression
+          const pathList = (key, label, entries, format) => (Array.isArray(entries) && entries.length
+            ? h('div', { key },
+                h('p', { className: 'at-details-label' }, label),
+                h('ul', { className: 'at-asset-list' }, entries.slice(0, 20).map((entry, index) => h('li', { key: `${key}-${index}` },
+                  h('code', { className: 'at-mono at-code' }, format(entry))))),
+                entries.length > 20 ? h('p', { className: 'at-footnote' }, t('coverage.showing', { shown: 20 })) : null)
+            : null)
+          blocks.push(h('div', { key: 'regression', className: 'at-detail-block' },
+            h('p', { className: 'at-details-label' }, t('regression.details')),
+            h('p', { key: 'regression-mode', className: 'at-run-summary' },
+              details.full === false ? t('regression.selected') : t('regression.full')),
+            details.reason ? h('p', { key: 'regression-reason', className: 'at-run-summary' },
+              t('regression.reason', { reason: details.reason })) : null,
+            details.auditMode ? h('p', { key: 'regression-audit', className: 'at-run-summary' },
+              t('regression.audit', { mode: details.auditMode })) : null,
+            pathList('regression-selected', t('regression.selectedTests'), details.selected, test => test),
+            pathList('regression-unknown', t('regression.unknownChanges'), details.unknown, file => file),
+            pathList('regression-fixtures', t('regression.fixtureChanges'), details.fixtureChanges, change => `${change.status}: ${change.path}`),
+            pathList('regression-unexpected', t('regression.unexpectedChanges'), details.unexpectedChanges, change => `${change.status}: ${change.path}`)))
         }
         if (run.stdoutTail || run.stdoutLogPath) {
           blocks.push(h('div', { key: 'stdout', className: 'at-detail-block' },
@@ -1358,7 +1539,15 @@ window.__ModuleLoader__.load({
           disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
         }))
 
+      const regressionFocusField = h('div', { className: 'at-field' },
+        h('label', { htmlFor: 'at-regression-focus' }, t('run.focusLabel')),
+        h('textarea', {
+          id: 'at-regression-focus', className: 'at-textarea', placeholder: t('run.focusPlaceholder'), value: focus,
+          disabled: !!busy || !project, onChange: event => setFocus(event.target.value),
+        }))
+
       const latestRun = active ?? lastFinished ?? null
+      const latestRegressionRun = runs.find(run => run.type === 'regression')
 
       const trigger = run => {
         if (run.pr) {
@@ -1379,6 +1568,7 @@ window.__ModuleLoader__.load({
       const runMeta = run => {
         const time = formatTime(run.finishedAt || run.startedAt || run.createdAt)
         return h('span', { className: 'at-run-meta' },
+          h('span', null, t(`type.${run.type ?? 'unit'}`)),
           h('span', null, t(`mode.${run.mode}`)),
           h('span', null, trigger(run)),
           time ? h('span', null, time) : null,
@@ -1546,6 +1736,69 @@ window.__ModuleLoader__.load({
           onChange: value => update({ coveragePerFile: value }),
         }) : null)
 
+      const regressionGroup = h('div', { className: 'at-settings-body' },
+        h('h2', null, t('settings.group.regression')),
+        h(SwitchRow, {
+          id: 'at-regression-label', label: t('regression.enabledLabel'),
+          description: t('regression.enabledDescription'),
+          checked: form.regressionEnabled, disabled: !!busy,
+          onChange: value => update({ regressionEnabled: value }),
+        }),
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-regression-replay' }, t('regression.replayLabel')),
+          h('input', {
+            id: 'at-regression-replay', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            value: form.regressionReplayCommand, disabled: !!busy,
+            onChange: event => update({ regressionReplayCommand: event.target.value }),
+          }),
+          h('small', null, t('regression.replayHint'))),
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-regression-record' }, t('regression.recordLabel')),
+          h('input', {
+            id: 'at-regression-record', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            value: form.regressionRecordCommand, disabled: !!busy,
+            onChange: event => update({ regressionRecordCommand: event.target.value }),
+          }),
+          h('small', null, t('regression.recordHint'))),
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-regression-refresh' }, t('regression.refreshLabel')),
+          h('input', {
+            id: 'at-regression-refresh', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            value: form.regressionRefreshCommand, disabled: !!busy,
+            onChange: event => update({ regressionRefreshCommand: event.target.value }),
+          }),
+          h('small', null, t('regression.refreshHint'))),
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-regression-select' }, t('regression.selectLabel')),
+          h('input', {
+            id: 'at-regression-select', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            placeholder: t('regression.selectPlaceholder'), value: form.regressionSelectCommand, disabled: !!busy,
+            onChange: event => update({ regressionSelectCommand: event.target.value }),
+          }),
+          h('small', null, t('regression.selectHint'))),
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-regression-fixtures' }, t('regression.fixtureDirsLabel')),
+          h('input', {
+            id: 'at-regression-fixtures', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            value: form.regressionFixtureDirs, disabled: !!busy,
+            onChange: event => update({ regressionFixtureDirs: event.target.value }),
+          }),
+          h('small', null, t('regression.fixtureDirsHint'))),
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-regression-manifest' }, t('regression.manifestLabel')),
+          h('input', {
+            id: 'at-regression-manifest', className: 'at-input at-mono', type: 'text', autoComplete: 'off', spellCheck: false,
+            value: form.regressionManifest, disabled: !!busy,
+            onChange: event => update({ regressionManifest: event.target.value }),
+          }),
+          h('small', null, t('regression.manifestHint'))),
+        h(SwitchRow, {
+          id: 'at-regression-pr-label', label: t('regression.runOnPrLabel'),
+          description: t('regression.runOnPrDescription'),
+          checked: form.regressionRunOnPr, disabled: !!busy,
+          onChange: value => update({ regressionRunOnPr: value }),
+        }))
+
       const settingsPage = h('form', {
         className: 'at-page-content',
         onSubmit: event => { event.preventDefault(); void save() },
@@ -1561,7 +1814,7 @@ window.__ModuleLoader__.load({
             'aria-current': route.group === group ? 'page' : undefined,
             onClick: () => setRoute(previous => ({ ...previous, group })),
           }, t(`settings.group.${group}`)))),
-        route.group === 'coverage' ? coverageGroup : projectGroup),
+        route.group === 'regression' ? regressionGroup : route.group === 'coverage' ? coverageGroup : projectGroup),
       saveBar)
 
       const futureSuites = [
@@ -1573,7 +1826,6 @@ window.__ModuleLoader__.load({
 
       const futureTriggers = [
         { key: 'schedule', titleKey: 'timing.schedule', descKey: 'timing.scheduleDescription' },
-        { key: 'regression', titleKey: 'timing.regression', descKey: 'timing.regressionDescription' },
       ]
 
       const futureList = items => h('ul', { className: 'at-future-list' },
@@ -1608,6 +1860,64 @@ window.__ModuleLoader__.load({
         !project ? h('p', { className: 'at-status' }, t('run.noProject'))
           : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null)
 
+      const regressionSuite = h('section', { className: 'at-card at-suite' },
+        h('div', { className: 'at-suite-head' },
+          h('div', { className: 'at-suite-info' },
+            h('h2', null, t('suites.regression')),
+            h('p', null, t('suites.regressionDescription'))),
+          h('span', { className: 'at-tag' }, regressionConfigured ? t('regression.available') : t('regression.unavailable'))),
+        regressionConfigured
+          ? h('div', { className: 'at-suite-meta' },
+              h('span', null, h('span', { className: 'at-details-label' }, t('run.command')), ' ',
+                h('code', { className: 'at-mono at-code' }, regression.replayCommand)),
+              h('span', null, regressionVerified ? t('regression.verified') : t('regression.needsVerify')),
+              Array.isArray(regression?.fixtureDirs) && regression.fixtureDirs.length
+                ? h('span', null, t('regression.fixtureDirsLabel'), ': ',
+                    h('code', { className: 'at-mono at-code' }, regression.fixtureDirs.join(', ')))
+                : null)
+          : h('p', { className: 'at-status' }, t('regression.notConfigured')),
+        h('p', { className: 'at-footnote' }, t('suites.regressionConfigureHint')),
+        regressionFocusField,
+        h('div', { className: 'at-actions' },
+          h('button', {
+            type: 'button', className: 'at-button at-primary', disabled: !canRun || !!busy,
+            onClick: () => { void requestRegression('generate') },
+          }, busy === 'regression-generate' ? h(Spin) : null,
+          busy === 'regression-generate' ? t('regression.generating') : t('regression.generate')),
+          h('button', {
+            type: 'button', className: 'at-button at-outline', disabled: !canRun || !!busy || !regressionConfigured,
+            onClick: () => { void requestRegression('verify') },
+          }, busy === 'regression-verify' ? h(Spin) : null,
+          busy === 'regression-verify' ? t('regression.verifying') : t('regression.run')),
+          h('button', {
+            type: 'button', className: 'at-button at-outline',
+            disabled: !canRun || !!busy || !regression?.recordCommand,
+            onClick: () => requestRegression('record'),
+          }, busy === 'regression-record' ? h(Spin) : null,
+          busy === 'regression-record' ? t('regression.recording') : t('regression.record')),
+          h('button', {
+            type: 'button', className: 'at-button at-outline',
+            disabled: !canRun || !!busy || !regression?.refreshCommand,
+            onClick: () => requestRegression('refresh'),
+          }, busy === 'regression-refresh' ? h(Spin) : null,
+          busy === 'regression-refresh' ? t('regression.refreshing') : t('regression.refresh'))),
+        pendingRegression
+          ? h('div', { className: 'at-banner', role: 'status' },
+              h('span', null, pendingRegression === 'record' ? t('regression.recordConfirm') : t('regression.refreshConfirm')),
+              h('div', { className: 'at-actions' },
+                h('button', {
+                  type: 'button', className: 'at-button at-outline', disabled: !!busy,
+                  onClick: () => { setPendingRegression('') },
+                }, t('regression.cancel')),
+                h('button', {
+                  type: 'button', className: 'at-button at-primary', disabled: !!busy,
+                  onClick: () => { requestRegression(pendingRegression, true) },
+                }, t('regression.confirm'))))
+          : null,
+        h('p', { className: 'at-footnote' }, t('run.chatHint')),
+        !project ? h('p', { className: 'at-status' }, t('run.noProject'))
+          : dirty ? h('p', { className: 'at-status' }, t('run.dirty')) : null)
+
       const activeCard = active ? h('div', { className: 'at-active' },
         h('div', { className: 'at-active-head' },
           h('span', { className: 'at-dot', 'data-status': active.status, 'aria-hidden': 'true' }),
@@ -1635,7 +1945,14 @@ window.__ModuleLoader__.load({
           h('p', null, t('suites.unitDescription'))),
         h('span', { className: 'at-status' },
           latestRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestRun.status, 'aria-hidden': 'true' }),
-            t(`status.${latestRun.status}`)] : t('overview.noRun')))) : null
+            t(`status.${latestRun.status}`)] : t('overview.noRun'))),
+      h('div', { className: 'at-suite-line' },
+        h('div', { className: 'at-suite-info' },
+          h('strong', null, t('suites.regression')),
+          h('p', null, t('suites.regressionDescription'))),
+        h('span', { className: 'at-status' },
+          latestRegressionRun ? [h('span', { key: 'status', className: 'at-dot', 'data-status': latestRegressionRun.status, 'aria-hidden': 'true' }),
+            t(`status.${latestRegressionRun.status}`)] : regressionConfigured ? t('regression.needsVerify') : t('regression.notConfigured')))) : null
 
       const timingSummary = project ? h(Section, {
         title: t('overview.timing'),
@@ -1754,6 +2071,7 @@ window.__ModuleLoader__.load({
       const suitesPage = h('div', { className: 'at-page-content' },
         h(PageHeader, { title: t('suites.title'), description: t('suites.description') }),
         unitSuite,
+        regressionSuite,
         active ? h(Section, { title: t('run.active') }, activeCard) : null,
         h(Section, { title: t('suites.futureTitle') },
           h('p', { className: 'at-footnote' }, t('suites.futureDescription')),

@@ -9,6 +9,7 @@ import {
   tempDirectory,
   verifyOnce,
 } from '../test-support/helpers.mjs'
+import { snapshotCoverageReports } from '../src/coverage.js'
 
 function summaryReport(projectDir, percent) {
   const total = 100
@@ -36,12 +37,24 @@ function writeCoverageSummary(projectDir, percent, relative = 'coverage/coverage
   return target
 }
 
+function coverageCommand(projectDir, percent, { passed = 2, failed = 0 } = {}) {
+  const encoded = Buffer.from(JSON.stringify(summaryReport(projectDir, percent)), 'utf8').toString('base64')
+  const script = [
+    'const fs=require(\'fs\');',
+    'fs.mkdirSync(\'coverage\',{recursive:true});',
+    `fs.writeFileSync('coverage/coverage-summary.json',Buffer.from('${encoded}','base64').toString('utf8'));`,
+    `console.log('# tests ${passed + failed}');`,
+    `console.log('# pass ${passed}');`,
+    `console.log('# fail ${failed}')`,
+  ].join('')
+  return nodeCommand(script, 0)
+}
+
 test('verification runs the configured coverage command and records a passing gate', async () => {
   const root = tempDirectory('auto-testing-coverage-verify-pass-')
   try {
     const { service, projectDir, stateDir } = createService({ root })
-    writeCoverageSummary(projectDir, 90)
-    const coverageCommand = nodeCommand("console.log('# tests 2'); console.log('# pass 2'); console.log('# fail 0')", 0)
+    const coverageCommandValue = coverageCommand(projectDir, 90)
     const testCommand = nodeCommand("console.log('# tests 0'); console.log('# pass 0'); console.log('# fail 0')", 1)
     await service.saveProject({
       directory: projectDir,
@@ -49,7 +62,7 @@ test('verification runs the configured coverage command and records a passing ga
       prWatch: { enabled: false },
       coverage: {
         enabled: true,
-        command: coverageCommand,
+        command: coverageCommandValue,
         report: 'coverage/coverage-summary.json',
         threshold: 80,
         perFile: false,
@@ -59,14 +72,14 @@ test('verification runs the configured coverage command and records a passing ga
     const run = await verifyOnce(service)
 
     assert.equal(run.status, 'passed')
-    assert.equal(run.command, coverageCommand)
+    assert.equal(run.command, coverageCommandValue)
     assert.deepEqual(run.tests, { passed: 2, failed: 0, total: 2 })
     assert.equal(run.coverage.format, 'istanbul-summary')
     assert.equal(run.coverage.report, 'coverage/coverage-summary.json')
     assert.equal(run.coverage.percent, 90)
     assert.equal(run.coverage.threshold, 80)
     assert.equal(run.coverage.passed, true)
-    assert.equal(run.coverage.command, coverageCommand)
+    assert.equal(run.coverage.command, coverageCommandValue)
     assert.equal(run.coveragePath, join(stateDir, 'runs', run.id, 'coverage.json'))
     assert.ok(existsSync(run.coveragePath))
     assert.match(run.summary, /Coverage: 90% of lines/)
@@ -86,8 +99,7 @@ test('verification fails a passing test run when the coverage threshold is not m
   const root = tempDirectory('auto-testing-coverage-verify-gate-')
   try {
     const { service, projectDir, stateDir } = createService({ root })
-    writeCoverageSummary(projectDir, 75)
-    const testCommand = nodeCommand("console.log('# tests 3'); console.log('# pass 3'); console.log('# fail 0')", 0)
+    const testCommand = coverageCommand(projectDir, 75, { passed: 3 })
     await service.saveProject({
       directory: projectDir,
       testCommand,
@@ -139,10 +151,42 @@ test('verification fails a passing test run when coverage is enabled but no repo
     assert.equal(run.coverage, null)
     assert.equal(run.coveragePath, null)
     assert.match(run.error, /no supported coverage report was found/i)
-    assert.match(run.summary, /Coverage could not be measured/)
+    assert.match(run.summary, /coverage could not be measured/i)
     const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
     assert.equal(persisted.status, 'failed')
     assert.equal('coverage' in persisted, false)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('verification rejects a coverage report left by an earlier run', async () => {
+  const root = tempDirectory('auto-testing-coverage-verify-stale-')
+  try {
+    const { service, projectDir } = createService({ root })
+    writeCoverageSummary(projectDir, 90)
+    await service.saveProject({
+      directory: projectDir,
+      testCommand: nodeCommand("console.log('# tests 1'); console.log('# pass 1'); console.log('# fail 0')", 0),
+      prWatch: { enabled: false },
+      coverage: {
+        enabled: true,
+        report: 'coverage/coverage-summary.json',
+        threshold: 80,
+      },
+    })
+
+    const run = await verifyOnce(service)
+
+    assert.equal(run.status, 'failed')
+    assert.deepEqual(run.tests, { passed: 1, failed: 0, total: 1 })
+    assert.equal(run.coverage, null)
+    assert.equal(run.coveragePath, null)
+    assert.match(run.error, /coverage report at coverage\/coverage-summary\.json was not updated by this run/i)
+    assert.match(run.summary, /Coverage could not be measured/)
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'failed')
+    assert.equal(persisted.coverage, undefined)
   } finally {
     removeDirectory(root)
   }
@@ -213,9 +257,10 @@ test('finalizeGenerate records coverage for a generated run and renders it in th
       prWatch: { enabled: false },
       coverage: { enabled: true, report: 'coverage/coverage-summary.json', threshold: 80 },
     })
-    writeCoverageSummary(projectDir, 85)
     const documentFile = writeUnitDocument(projectDir)
     const { run, directory } = prepareGenerateRun(service)
+    run.coverageBefore = snapshotCoverageReports(projectDir, 'coverage/coverage-summary.json')
+    writeCoverageSummary(projectDir, 85)
     writeFileSync(join(directory, 'result.json'), resultJson(), 'utf8')
 
     service.finalizeGenerate(run.id)
@@ -248,9 +293,10 @@ test('finalizeGenerate turns a passing generated result into failed when the cov
       prWatch: { enabled: false },
       coverage: { enabled: true, report: 'coverage/coverage-summary.json', threshold: 80 },
     })
-    writeCoverageSummary(projectDir, 40)
     writeUnitDocument(projectDir)
     const { run, directory } = prepareGenerateRun(service)
+    run.coverageBefore = snapshotCoverageReports(projectDir, 'coverage/coverage-summary.json')
+    writeCoverageSummary(projectDir, 40)
     writeFileSync(join(directory, 'result.json'), resultJson(), 'utf8')
 
     service.finalizeGenerate(run.id)
@@ -265,6 +311,37 @@ test('finalizeGenerate turns a passing generated result into failed when the cov
     assert.equal(persisted.status, 'failed')
     assert.equal(persisted.coverage.passed, false)
     assert.match(persisted.error, /Coverage gate failed/)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('finalizeGenerate rejects a coverage report left by an earlier run', async () => {
+  const root = tempDirectory('auto-testing-coverage-generate-stale-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await service.saveProject({
+      directory: projectDir,
+      testCommand: 'node --test',
+      prWatch: { enabled: false },
+      coverage: { enabled: true, report: 'coverage/coverage-summary.json', threshold: 80 },
+    })
+    writeCoverageSummary(projectDir, 85)
+    writeUnitDocument(projectDir)
+    const { run, directory } = prepareGenerateRun(service)
+    run.coverageBefore = snapshotCoverageReports(projectDir, 'coverage/coverage-summary.json')
+    writeFileSync(join(directory, 'result.json'), resultJson(), 'utf8')
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'failed')
+    assert.equal(run.coverage, null)
+    assert.equal(run.coveragePath, null)
+    assert.match(run.error, /coverage report at coverage\/coverage-summary\.json was not updated by this run/i)
+    assert.match(run.summary, /coverage could not be measured/i)
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'failed')
+    assert.equal(persisted.coverage, undefined)
   } finally {
     removeDirectory(root)
   }

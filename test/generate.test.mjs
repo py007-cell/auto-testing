@@ -242,7 +242,11 @@ test('startGenerate creates the conversation, writes the prompt and removes a st
       agents: { get: () => agent },
     }
     const { service, projectDir } = createService({ root, ctx })
-    await configureProject(service, { directory: projectDir })
+    await configureProject(service, {
+      directory: projectDir,
+      coverage: { enabled: true, report: 'coverage/coverage-summary.json', threshold: 80 },
+    })
+    writeCoverageSummary(projectDir, 9)
     const { run, directory } = prepareGenerateRun(service, 'the queue lifecycle')
     writeFileSync(join(directory, 'result.json'), JSON.stringify({ stale: true }), 'utf8')
 
@@ -273,6 +277,7 @@ test('startGenerate creates the conversation, writes the prompt and removes a st
       assert.ok(promptCall[2] instanceof AbortSignal)
       assert.equal(promptCall[2].aborted, false)
       assert.equal(service.watches.has(run.id), true)
+      assert.equal(run.coverageBefore[join(projectDir, 'coverage', 'coverage-summary.json')].exists, true)
 
       service.dispose()
       assert.equal(promptCall[2].aborted, true)

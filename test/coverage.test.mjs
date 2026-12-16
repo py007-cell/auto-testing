@@ -8,6 +8,7 @@ import {
   coverageGateMessage,
   findCoverageReport,
   parseCoverageReport,
+  snapshotCoverageReports,
 } from '../src/coverage.js'
 import { removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
 
@@ -103,6 +104,60 @@ test('parseCoverageReport reads Istanbul coverage-summary.json totals and per-fi
   }
 })
 
+test('parseCoverageReport reports no uncovered locations for Istanbul summaries with metric gaps', () => {
+  const root = tempDirectory('auto-testing-coverage-istanbul-summary-gaps-')
+  try {
+    const report = writeReport(root, 'coverage/coverage-summary.json', {
+      total: {
+        lines: { total: 10, covered: 4 },
+        statements: { total: 12, covered: 5 },
+        functions: { total: 3, covered: 1 },
+        branches: { total: 8, covered: 2 },
+      },
+      [join(root, 'src', 'a.js')]: {
+        lines: { total: 6, covered: 2 },
+        statements: { total: 7, covered: 2 },
+        functions: { total: 2, covered: 0 },
+        branches: { total: 4, covered: 1 },
+      },
+      [join(root, 'src', 'b.js')]: {
+        lines: { total: 4, covered: 2 },
+        statements: { total: 5, covered: 3 },
+        functions: { total: 1, covered: 1 },
+        branches: { total: 4, covered: 1 },
+      },
+    })
+
+    const parsed = parseCoverageReport(report, { root })
+
+    assert.equal(parsed.format, 'istanbul-summary')
+    assert.equal(parsed.percent, 40)
+    assert.deepEqual(parsed.lines, { covered: 4, total: 10, percent: 40 })
+    assert.deepEqual(parsed.statements, { covered: 5, total: 12, percent: 41.67 })
+    assert.deepEqual(parsed.functions, { covered: 1, total: 3, percent: 33.33 })
+    assert.deepEqual(parsed.branches, { covered: 2, total: 8, percent: 25 })
+    assert.deepEqual(
+      parsed.files.map(file => ({ file: file.file, percent: file.percent })),
+      [
+        { file: 'src/a.js', percent: 33.33 },
+        { file: 'src/b.js', percent: 50 },
+      ],
+    )
+    assert.deepEqual(parsed.files[0].functions, { covered: 0, total: 2, percent: 0 })
+    assert.deepEqual(parsed.files[1].lines, { covered: 2, total: 4, percent: 50 })
+    assert.deepEqual(parsed.uncovered, [])
+    assert.equal(parsed.uncoveredCount, 0)
+
+    const collected = collectCoverage({ root, threshold: 50 })
+    assert.deepEqual(collected.uncovered, [])
+    assert.equal(collected.uncoveredCount, 0)
+    assert.equal(collected.percent, 40)
+    assert.equal(collected.passed, false)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('parseCoverageReport reads coverage.py coverage.json including missing lines and branches', () => {
   const root = tempDirectory('auto-testing-coverage-py-')
   try {
@@ -181,6 +236,33 @@ test('parseCoverageReport reads LCOV line, function and branch records', () => {
       parsed.uncovered.map(item => [item.line, item.kind]),
       [[2, 'line'], [5, 'function'], [2, 'branch']],
     )
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('parseCoverageReport reads LCOV FN records with an end line', () => {
+  const root = tempDirectory('auto-testing-coverage-lcov-fn-end-')
+  try {
+    const report = writeReport(root, 'coverage/lcov.info', [
+      `SF:${join(root, 'src', 'a.js')}`,
+      'FN:2,2,add',
+      'FN:10,10,multiply',
+      'FNDA:1,add',
+      'FNDA:0,multiply',
+      'DA:2,1',
+      'DA:10,0',
+      'LF:2',
+      'LH:1',
+      'FNF:2',
+      'FNH:1',
+      'end_of_record',
+    ].join('\n'))
+
+    const parsed = parseCoverageReport(report, { root })
+
+    assert.deepEqual(parsed.functions, { covered: 1, total: 2, percent: 50 })
+    assert.deepEqual(parsed.uncovered.map(item => [item.line, item.kind]), [[10, 'line'], [10, 'function']])
   } finally {
     removeDirectory(root)
   }
@@ -335,6 +417,33 @@ test('collectCoverage reads the report, records the gate and exposes the relativ
     } finally {
       removeDirectory(emptyRoot)
     }
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('collectCoverage rejects a coverage report that was not created or updated after the snapshot', () => {
+  const root = tempDirectory('auto-testing-coverage-fresh-')
+  try {
+    const before = snapshotCoverageReports(root)
+    writeReport(root, 'coverage/coverage-summary.json', {
+      total: {
+        lines: { total: 4, covered: 3 },
+        statements: { total: 4, covered: 3 },
+      },
+      [join(root, 'src', 'a.js')]: {
+        lines: { total: 4, covered: 3 },
+        statements: { total: 4, covered: 3 },
+      },
+    })
+
+    assert.equal(collectCoverage({ root, threshold: 80, before }).percent, 75)
+
+    const stale = snapshotCoverageReports(root)
+    assert.throws(
+      () => collectCoverage({ root, report: 'coverage/coverage-summary.json', threshold: 80, before: stale }),
+      /coverage report at coverage\/coverage-summary\.json was not updated by this run/i,
+    )
   } finally {
     removeDirectory(root)
   }

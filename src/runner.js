@@ -28,7 +28,7 @@ import {
   withExtraPath,
 } from './core.js'
 import { checkProjectCode, clearCodeSnapshot } from './code-watch.js'
-import { collectCoverage, coverageGateMessage } from './coverage.js'
+import { collectCoverage, coverageGateMessage, snapshotCoverageReports } from './coverage.js'
 import { findGh, listOpenPrs } from './gh.js'
 import { createPrWorktree, removeWorktree } from './git.js'
 
@@ -956,6 +956,10 @@ export class AutoTesting {
     }
     const directory = this.runDir(run.id)
     mkdirSync(directory, { recursive: true })
+    const coverageSettings = run.project?.coverage
+    run.coverageBefore = coverageSettings?.enabled === true
+      ? snapshotCoverageReports(project.directory, coverageSettings.report)
+      : null
     const runtime = findRuntimePaths()
     if (run.inline) {
       await this.startInlineGenerate(run, project, directory, runtime)
@@ -1180,6 +1184,7 @@ export class AutoTesting {
             threshold: coverageSettings.threshold,
             perFile: coverageSettings.perFile,
             command: value.command,
+            before: run.coverageBefore,
           })
           coveragePath = join(directory, 'coverage.json')
           writeFileSync(coveragePath, `${JSON.stringify(coverage, null, 2)}\n`, 'utf8')
@@ -1294,6 +1299,9 @@ export class AutoTesting {
       const nodeModulesBin = join(cwd, 'node_modules', '.bin')
       const runtime = this.findRuntime()
       const env = withExtraPath(process.env, [nodeModulesBin, ...runtime.paths])
+      const coverageBefore = coverageEnabled
+        ? snapshotCoverageReports(cwd, coverageSettings.report)
+        : null
       const started = Date.now()
       const result = await this.runCommand(command, cwd, env, this.config.verifyTimeoutMs)
       const stdoutLog = join(directory, 'stdout.log')
@@ -1326,6 +1334,7 @@ export class AutoTesting {
             threshold: coverageSettings.threshold,
             perFile: coverageSettings.perFile,
             command,
+            before: coverageBefore,
           })
           coveragePath = join(directory, 'coverage.json')
           writeFileSync(coveragePath, `${JSON.stringify(coverage, null, 2)}\n`, 'utf8')

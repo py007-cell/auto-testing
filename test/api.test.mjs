@@ -292,3 +292,77 @@ test('the management API saves coverage settings and rejects invalid thresholds'
     removeDirectory(root)
   }
 })
+
+test('the management API configures regression replay, runs it and requires confirmation for recording', async () => {
+  const root = tempDirectory('auto-testing-api-regression-')
+  const projectDir = join(root, 'project')
+  mkdirSync(join(projectDir, 'fixtures'), { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const replay = nodeCommand("console.log('# tests 1'); console.log('# pass 1'); console.log('# fail 0')", 0)
+    const record = nodeCommand("require('node:fs').writeFileSync('fixtures/recorded.txt','hello')", 0)
+    const saved = await call(route, 'PUT', '/auto-testing/api/project', {
+      repo: '',
+      directory: projectDir,
+      testCommand: 'node --test',
+      prWatch: { enabled: false },
+      regression: {
+        enabled: true,
+        replayCommand: replay,
+        recordCommand: record,
+        fixtureDirs: ['fixtures'],
+        runOnPr: false,
+      },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.json.project.regression.enabled, true)
+    assert.equal(saved.json.project.regression.replayCommand, replay)
+    assert.equal(saved.json.project.regression.selectCommand, '')
+
+    const started = await call(route, 'POST', '/auto-testing/api/run', {
+      action: 'verify', type: 'regression',
+    })
+    assert.equal(started.status, 200)
+    assert.equal(started.json.run.type, 'regression')
+    assert.equal(started.json.run.mode, 'verify')
+    let final
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const state = await call(route, 'GET', '/auto-testing/api/state')
+      final = state.json.runs[0]
+      if (final.status === 'passed' && state.json.activeRunId === null) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(final.status, 'passed')
+    assert.equal(final.type, 'regression')
+    assert.equal(final.regression.full, true)
+
+    const refused = await call(route, 'POST', '/auto-testing/api/run', {
+      action: 'record', type: 'regression',
+    })
+    assert.equal(refused.status, 400)
+    assert.match(refused.json.error, /explicit confirmation/i)
+
+    const recorded = await call(route, 'POST', '/auto-testing/api/run', {
+      action: 'record', type: 'regression', confirm: true,
+    })
+    assert.equal(recorded.status, 200)
+    assert.equal(recorded.json.run.mode, 'record')
+    let recordFinal
+    let recordState
+    for (let attempt = 0; attempt < 150; attempt++) {
+      const state = await call(route, 'GET', '/auto-testing/api/state')
+      recordState = state.json
+      recordFinal = state.json.runs[0]
+      if (recordFinal.status === 'passed' && state.json.activeRunId === null) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(recordFinal.status, 'passed')
+    assert.deepEqual(recordFinal.regression.fixtureChanges, [{ path: 'fixtures/recorded.txt', status: 'added' }])
+    assert.equal(recordState.project.regressionState.verifiedAt, null)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

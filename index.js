@@ -1,4 +1,4 @@
-/** Host half of auto-testing: sidebar API, unit-test tool, run queue, and PR watcher. */
+/** Host half of auto-testing: sidebar API, unit/regression tool, run queue, and PR watcher. */
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -84,7 +84,7 @@ async function readBody(req, maxBytes = 256 * 1024) {
 function apiError(res, error) {
   if (error instanceof RouteError) { json(res, error.status, { error: error.message }); return }
   const message = error instanceof Error ? error.message : String(error)
-  const status = /must|required|Enter|Invalid|invalid|not found|no longer|does not exist|outside|Only github|Use the repository|the local directory|not a test asset|Local projects|No auto-testing project/i.test(message) ? 400 : 500
+  const status = /must|required|requires|Enter|Invalid|invalid|not found|no longer|does not exist|outside|Only github|Use the repository|the local directory|not a test asset|Local projects|No auto-testing project|confirm/i.test(message) ? 400 : 500
   json(res, status, { error: message })
 }
 
@@ -92,11 +92,11 @@ export function parseToolArgs(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('auto_testing arguments must be an object')
   const allowed = new Set([
     'action', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand',
-    'prWatch', 'codeWatch', 'codeIntervalMinutes', 'coverage',
+    'prWatch', 'codeWatch', 'codeIntervalMinutes', 'coverage', 'regression', 'mode', 'confirm',
   ])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
-  if (!['unit', 'verify', 'status', 'configure', 'check_prs'].includes(input.action)) {
-    throw new Error('action must be one of: unit, verify, status, configure, check_prs')
+  if (!['unit', 'verify', 'regression', 'status', 'configure', 'check_prs'].includes(input.action)) {
+    throw new Error('action must be one of: unit, verify, regression, status, configure, check_prs')
   }
   if (input.focus !== undefined && (typeof input.focus !== 'string' || input.focus.length > 2000)) throw new Error('focus must be a string of at most 2000 characters')
   if (input.runId !== undefined && (typeof input.runId !== 'string' || input.runId.length > 160)) throw new Error('runId must be a string of at most 160 characters')
@@ -105,6 +105,11 @@ export function parseToolArgs(input) {
   if (input.directory !== undefined && (typeof input.directory !== 'string' || input.directory.length > 2000)) throw new Error('directory must be a string of at most 2000 characters')
   if (input.testCommand !== undefined && (typeof input.testCommand !== 'string' || input.testCommand.length > 4000)) throw new Error('testCommand must be a string of at most 4000 characters')
   if (input.coverage !== undefined && (!input.coverage || typeof input.coverage !== 'object' || Array.isArray(input.coverage))) throw new Error('coverage must be an object')
+  if (input.regression !== undefined && (!input.regression || typeof input.regression !== 'object' || Array.isArray(input.regression))) throw new Error('regression must be an object')
+  if (input.mode !== undefined && !['generate', 'verify', 'record', 'refresh'].includes(input.mode)) {
+    throw new Error('mode must be one of: generate, verify, record, refresh')
+  }
+  if (input.confirm !== undefined && typeof input.confirm !== 'boolean') throw new Error('confirm must be true or false')
   if (input.prWatch !== undefined && typeof input.prWatch !== 'boolean') throw new Error('prWatch must be true or false')
   if (input.codeWatch !== undefined && typeof input.codeWatch !== 'boolean') throw new Error('codeWatch must be true or false')
   if (input.codeIntervalMinutes !== undefined && (!Number.isInteger(input.codeIntervalMinutes)
@@ -124,10 +129,13 @@ export function parseToolArgs(input) {
     directory: input.directory === undefined ? undefined : input.directory.trim(),
     testCommand: input.testCommand,
     coverage: input.coverage,
+    regression: input.regression,
+    mode: input.mode,
+    confirm: input.confirm ?? false,
     prWatch: input.prWatch,
     codeWatch: input.codeWatch,
     codeIntervalMinutes: input.codeIntervalMinutes,
-    wait: input.wait ?? input.action !== 'unit',
+    wait: input.wait ?? (input.action === 'regression' ? undefined : input.action !== 'unit'),
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
 }
@@ -148,6 +156,8 @@ function projectSummary(project) {
     local: project.local ?? !project.repo,
     testCommand: project.testCommand ?? '',
     coverage: project.coverage ?? null,
+    regression: project.regression ?? null,
+    regressionState: project.regressionState ?? null,
     prWatch: project.prWatch ?? null,
     codeWatch: project.codeWatch ?? null,
     codeWatchState: project.codeWatchState ?? null,
@@ -161,6 +171,7 @@ function runResult(action, run, extra = {}) {
     action,
     runId: run?.id ?? null,
     mode: run?.mode ?? null,
+    type: run?.type ?? 'unit',
     status: run?.status ?? null,
     title: run?.title ?? null,
     sessionId: run?.sessionId ?? null,
@@ -174,6 +185,7 @@ function runResult(action, run, extra = {}) {
     tests: run?.tests ?? null,
     coverage: run?.coverage ?? null,
     coveragePath: run?.coveragePath ?? null,
+    regression: run?.regression ?? null,
     changeFiles: run?.changeFiles ?? [],
     command: run?.command || null,
     summary: run?.summary ?? '',
@@ -189,22 +201,29 @@ export function toolDefinition(service) {
   return {
     name: TOOL_NAME,
     description: [
-      'Automated unit testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
+      'Automated unit and regression testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
       "Use action 'unit' when the user asks to write or generate unit tests, asks to test a newly developed project, or otherwise wants automated unit tests.",
       "From a chat, unit queues a follow-up task in the current conversation: the current assistant continues in the same conversation window, reads the project docs and code, adds and runs unit tests, writes the test document, and returns the result. It does not open a new conversation.",
       'Local projects are registered automatically when an absolute directory is supplied; if directory is omitted, the tool uses a registered project containing the conversation workspace, auto-registers a project-like workspace, or falls back to the selected project only when that selected project lies inside the workspace. An unrelated workspace requires an explicit directory or projectId.',
       "Use action 'verify' to run the configured or detected unit-test command in the local tree in this conversation without opening a new conversation.",
+      "Use action 'regression' for deterministic regression testing. mode 'generate' queues a follow-up in the current conversation (or opens a sidebar conversation) to build or extend the project's regression suite and impact manifest without live recording. mode 'verify' runs the configured read-only replay command. mode 'record' or 'refresh' changes committed fixtures; only call those modes after the user explicitly asks for them and pass confirm: true. PR watch runs regression only in replay mode, may select affected tests, and falls back to the full replay command when the impact manifest, selection command, or verification history cannot support a safe selection.",
       "Use action 'status' to inspect a run or list the registered projects. Use action 'configure' to create or update a project; repo is optional for local projects. Configure can also enable optional local source-change watching through codeWatch and codeIntervalMinutes; GitHub repository changes continue to be handled by the existing PR watch.",
-      'Coverage is optional and configured per project through coverage: enabled, command (defaults to testCommand), report (relative report path; auto-detected when empty), threshold (0-100 line coverage; 0 disables the gate) and perFile. When enabled, verify runs the coverage command and the host parses Istanbul coverage-final.json/coverage-summary.json, coverage.py coverage.json or LCOV reports, records structured coverage on the run, and fails the run when the threshold is not met. Generated runs are also gated from the report the test conversation produces.',
+      'Coverage is optional and configured per project through coverage: enabled, command (defaults to testCommand), report (relative report path; auto-detected when empty), threshold (0-100 line coverage; 0 disables the gate) and perFile. When enabled, verify runs the coverage command and the host parses Istanbul coverage-final.json/coverage-summary.json, coverage.py coverage.json or LCOV reports, records structured coverage on the run, and fails the run when the threshold is not met. Generated unit-test runs are also gated from the report the test conversation produces.',
+      "Regression is configured through regression: enabled, replayCommand, recordCommand, refreshCommand, selectCommand, fixtureDirs, manifest, and runOnPr. The host auto-detects explicit package scripts named test:regression or test:snapshot when regression is omitted. The impact manifest is a committed regression.manifest.json mapping capabilities to path globs and test selectors; unknown changes always fall back to the full replay command.",
       "Use action 'check_prs' for an immediate pull-request check on a GitHub project.",
-      'A unit call returns immediately after queueing its follow-up in the current conversation; wait is ignored for unit. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
+      'A unit call returns immediately after queueing its follow-up in the current conversation; wait is ignored for unit. A regression generate call behaves the same way. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
     ].join(' '),
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['unit', 'verify', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
-        focus: { type: 'string', description: 'unit only: optional feature, changed files, behaviour, or a request such as measuring coverage.' },
+        action: { type: 'string', enum: ['unit', 'verify', 'regression', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
+        focus: { type: 'string', description: 'unit or regression generate: optional feature, changed files, behaviour, or a request such as measuring coverage.' },
+        mode: {
+          type: 'string', enum: ['generate', 'verify', 'record', 'refresh'],
+          description: 'regression only: generate tests or the impact manifest, verify by replay, record live fixtures, or refresh expectations. Omitted selects verify when a replay command exists, otherwise generate.',
+        },
+        confirm: { type: 'boolean', description: 'regression record/refresh only: explicit user confirmation that committed fixtures may change.' },
         runId: { type: 'string', description: 'status only: the run to inspect. Omit to list the active and recent runs.' },
         projectId: { type: 'string', description: 'Registered Auto testing project id. Omit unless targeting a project returned by status.' },
         repo: { type: 'string', description: 'Optional GitHub repository link or owner/name. Omit or leave empty for a local project.' },
@@ -222,10 +241,25 @@ export function toolDefinition(service) {
             perFile: { type: 'boolean', description: 'Apply the threshold to every file instead of only the total.' },
           },
         },
+        regression: {
+          type: 'object',
+          additionalProperties: false,
+          description: 'configure only: deterministic regression suite settings. Omit to keep the current value; omitted regression on a new project is auto-detected.',
+          properties: {
+            enabled: { type: 'boolean', description: 'Enable regression runs, including PR-triggered replay when runOnPr is true.' },
+            replayCommand: { type: 'string', description: 'Deterministic, read-only replay command; required when enabled.' },
+            recordCommand: { type: 'string', description: 'Optional live recording command that may change fixtures.' },
+            refreshCommand: { type: 'string', description: 'Optional keyless command that refreshes derived expectations from replay inputs.' },
+            selectCommand: { type: 'string', description: 'Optional selected-test command template containing {tests}.' },
+            fixtureDirs: { type: 'array', items: { type: 'string' }, description: 'Project-relative directories that record and refresh may change.' },
+            manifest: { type: 'string', description: 'Project-relative impact-manifest path, default regression.manifest.json.' },
+            runOnPr: { type: 'boolean', description: 'Run regression when watching new PR heads; defaults to true.' },
+          },
+        },
         prWatch: { type: 'boolean', description: 'configure only: turn GitHub pull-request watching on or off. PR watch is unavailable for local projects.' },
         codeWatch: { type: 'boolean', description: 'configure only: turn periodic local source-change watching on or off. Off by default; GitHub repository PR changes are watched separately.' },
         codeIntervalMinutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'configure only: minutes between local source-change checks (1-1440, default 5).' },
-        wait: { type: 'boolean', description: 'unit: ignored (the task always continues in this conversation). verify: wait for completion (default true).' },
+        wait: { type: 'boolean', description: 'unit/regression generate: ignored. verify/record/refresh: wait for completion (default true).' },
         maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'verify: maximum wait in seconds (default 600).' },
       },
       required: ['action'],
@@ -275,6 +309,7 @@ export function toolDefinition(service) {
             repo: args.repo,
             testCommand: args.testCommand,
             coverage: args.coverage,
+            regression: args.regression,
             prWatch: args.prWatch,
             codeWatch: args.codeWatch,
             codeIntervalMinutes: args.codeIntervalMinutes,
@@ -294,7 +329,7 @@ export function toolDefinition(service) {
           projects: state.projects.map(projectSummary),
           watcher: state.watcher,
           runs: state.runs.slice(0, 5),
-          note: `Project "${project.name}" is selected. Use action unit to generate unit tests or verify to run the existing unit-test command.`,
+          note: `Project "${project.name}" is selected. Use action unit to generate unit tests, verify to run the existing unit-test command, or regression to generate or replay the regression suite.`,
         }
       }
       if (args.action === 'check_prs') {
@@ -316,9 +351,57 @@ export function toolDefinition(service) {
           open: result.open ?? null,
           newRuns: runs.map(run => runResult('verify', run)),
           note: result.baseline
-            ? 'Open PRs were recorded as a baseline. Future PR heads will trigger unit-test runs.'
+            ? 'Open PRs were recorded as a baseline. Future PR heads will trigger the enabled test suites.'
             : runs.length ? 'New PR heads were queued.' : 'No new PR heads were found.',
         }
+      }
+      if (args.action === 'regression') {
+        const sessionId = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
+        const project = await service.resolveProjectTarget({
+          projectId: args.projectId,
+          directory: args.directory,
+          cwd: sessionCwd(exec),
+          repo: args.repo,
+          testCommand: args.testCommand,
+          regression: args.regression,
+          coverage: args.coverage,
+          prWatch: args.prWatch,
+          codeWatch: args.codeWatch,
+          codeIntervalMinutes: args.codeIntervalMinutes,
+        })
+        const mode = args.mode || (project.regression?.enabled && project.regression?.replayCommand ? 'verify' : 'generate')
+        if (mode === 'generate') {
+          if (!sessionId) {
+            throw new Error('A chat regression-test task needs the current conversation. Use the Auto testing sidebar to start a separate conversation instead.')
+          }
+          const queued = service.queueRegressionGenerate({
+            trigger: 'chat', focus: args.focus, projectId: project.id, inline: true, sessionId,
+          })
+          if (!queued) throw new Error('Could not queue a regression-test run')
+          return runResult('regression', queued, {
+            inline: true,
+            newConversation: false,
+            note: `Queued for project "${project.name}" in this same conversation. The regression-test task will run as the next turn after you finish this response; no new conversation window is opened. Do not wait for it in this turn.`,
+          })
+        }
+        if ((mode === 'record' || mode === 'refresh') && !args.confirm) {
+          throw new Error(`Regression ${mode} changes committed fixtures. Ask the user explicitly, then pass confirm: true.`)
+        }
+        const queued = mode === 'verify'
+          ? service.queueRegressionVerify({ trigger: 'chat', projectId: project.id })
+          : service.queueRegressionMaintenance({ mode, trigger: 'chat', projectId: project.id, confirm: true })
+        if (!queued) throw new Error(`Could not queue a regression ${mode} run`)
+        if (args.wait === false) {
+          return runResult('regression', queued, {
+            mode,
+            note: `The regression ${mode} run is queued for project "${project.name}". Use action status with runId to check it.`,
+          })
+        }
+        const waited = await service.waitForRun(queued.id, {
+          timeoutMs: args.maxWaitSeconds * 1000, signal: exec?.signal,
+        })
+        const run = waited.run ?? service.getRun(queued.id)
+        return runResult('regression', run, { mode, timedOut: waited.timedOut, projectId: project.id })
       }
       if (args.action === 'unit') {
         const sessionId = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
@@ -409,12 +492,30 @@ export async function apply(ctx, rawConfig = {}) {
         if (method === 'POST' && tailPath.length === 1 && tailPath[0] === 'run') {
           const body = await readBody(req)
           const action = body?.action ?? 'generate'
-          if (action !== 'generate' && action !== 'verify') throw new RouteError(400, 'action must be generate or verify')
+          const type = body?.type ?? 'unit'
+          if (type !== 'unit' && type !== 'regression') throw new RouteError(400, 'type must be unit or regression')
           const projectId = typeof body?.projectId === 'string' && body.projectId.trim()
             ? body.projectId.trim() : undefined
-          const run = action === 'generate'
-            ? service.queueGenerate({ trigger: 'sidebar', focus: typeof body.focus === 'string' ? body.focus : '', projectId })
-            : service.queueVerify({ trigger: 'sidebar', projectId })
+          let run
+          if (type === 'regression') {
+            if (!['generate', 'verify', 'record', 'refresh'].includes(action)) {
+              throw new RouteError(400, 'regression action must be generate, verify, record or refresh')
+            }
+            run = action === 'generate'
+              ? service.queueRegressionGenerate({
+                  trigger: 'sidebar', focus: typeof body.focus === 'string' ? body.focus : '', projectId,
+                })
+              : action === 'verify'
+                ? service.queueRegressionVerify({ trigger: 'sidebar', projectId })
+                : service.queueRegressionMaintenance({
+                    mode: action, trigger: 'sidebar', projectId, confirm: body?.confirm === true,
+                  })
+          } else {
+            if (action !== 'generate' && action !== 'verify') throw new RouteError(400, 'action must be generate or verify')
+            run = action === 'generate'
+              ? service.queueGenerate({ trigger: 'sidebar', focus: typeof body.focus === 'string' ? body.focus : '', projectId })
+              : service.queueVerify({ trigger: 'sidebar', projectId })
+          }
           json(res, 200, { run, state: service.getState() }); return
         }
         if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'pr' && tailPath[1] === 'check') {

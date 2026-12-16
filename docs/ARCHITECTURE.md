@@ -1,6 +1,6 @@
 # Auto testing architecture
 
-This document describes the implemented unit-testing path and the points where the remaining test layers can attach.
+This document describes the implemented unit-testing and regression-testing paths and the points where the remaining test layers can attach.
 
 ## Scope
 
@@ -8,28 +8,30 @@ Implemented:
 
 - multi-project settings in the sidebar: local projects and optional GitHub repositories;
 - reading the current conversation workspace (session header `cwd`) and registering a local project when the user asks for tests;
-- a `auto_testing` Agent tool with `unit`, `verify`, `status`, `configure`, `check_prs`;
+- a `auto_testing` Agent tool with `unit`, `verify`, `regression`, `status`, `configure`, `check_prs`;
 - serial run queue;
 - generation runs that continue a chat request in the current conversation or create a new DSH conversation (sidebar generation and detected local code changes), validating the result;
 - optional local source-change watching with filesystem snapshots and prompt diffs;
 - direct unit-test command verification;
+- regression suite discovery, read-only replay, explicit record/refresh, write auditing and PR impact selection;
 - optional structured coverage measurement and line-coverage thresholds (total or per file) from project-provided machine-readable reports;
-- PR polling per watched GitHub project, per-head deduplication and detached worktrees;
+- PR polling per watched GitHub project, per-head deduplication, detached worktrees and the enabled unit/regression suites;
 - per-project runs, test assets and test logs, readable through the sidebar API.
 
-Not implemented: combination, API e2e, session snapshot, browser e2e or performance suites. The PR trigger currently enqueues only the unit suite.
+Not implemented: combination, API e2e, browser e2e or performance suites. Regression runs use project-provided replay/record/refresh commands; a dedicated session-snapshot adapter is not built in. The PR trigger enqueues unit verification and enabled regression replay.
 
 ## Components
 
 | File | Responsibility |
 |---|---|
 | `index.js` | Cordis plugin `apply`: resolves Host config, owns the service, registers the tool, registers `/auto-testing/api/*`, starts/stops the service. |
-| `src/core.js` | Pure helpers, including input normalization, local-project detection, legacy state migration, command discovery, result validation, test count parsing and PR tracking. |
+| `src/core.js` | Pure helpers, including input normalization, local-project detection, legacy state migration, command discovery, result validation, regression generation prompts, test count parsing and PR tracking. |
 | `src/coverage.js` | Finds and parses Istanbul, coverage.py and LCOV coverage reports, computes per-file metrics and bounded uncovered locations, and evaluates the configured total/per-file line threshold. |
+| `src/regression.js` | Regression command discovery, settings validation, closed impact manifests, glob and selector matching, fail-closed PR selection and selected-command rendering. |
 | `src/code-watch.js` | Scans watched source files, stores content-addressed snapshots and builds bounded diff briefs for code-change conversations. |
 | `src/store.js` | Atomic `state.json` persistence, migration and corrupt-file recovery. |
-| `src/runner.js` | `AutoTesting`: state, queue, DSH session orchestration, shell execution, PR polling, reports. |
-| `src/gh.js` | Finds the GitHub CLI, reads PR rows and normalizes them. |
+| `src/runner.js` | `AutoTesting`: state, queue, DSH session orchestration, shell execution, regression write audits, PR polling, reports. |
+| `src/gh.js` | Finds the GitHub CLI, reads PR rows and changed-file lists, and normalizes them. |
 | `src/git.js` | Fetches a PR head, creates and removes a detached worktree. |
 | `client.js` | DSH browser panel and sidebar icon; calls the Host API with same-origin requests. |
 
@@ -57,7 +59,7 @@ All routes are under `/auto-testing` and require:
 | `GET /auto-testing/api/state` | Projects, selected project, per-project watcher state, queue/active run, recent run summaries. |
 | `PUT /auto-testing/api/project` | Create or update a project (optional `id`), validate and save settings. On first GitHub PR-watch enable it waits for the PR baseline check; enabling or changing local code watch resets/establishes its local baseline. |
 | `POST /auto-testing/api/project/select` | Select one registered project for the sidebar. |
-| `POST /auto-testing/api/run` | Queue `generate` or `verify` for the selected or specified `projectId`. |
+| `POST /auto-testing/api/run` | Queue `generate`/`verify` for the selected or specified `projectId`; `type: "regression"` additionally accepts `record`/`refresh` with `confirm: true`. |
 | `POST /auto-testing/api/pr/check` | Run one PR check immediately for a GitHub project. |
 | `GET /auto-testing/api/runs/:id` | Read one run summary. |
 | `GET /auto-testing/api/runs/:id/asset?path=...` | Read a text asset recorded for that run (test file, test document, report, result, stdout/stderr log), capped at 512 KiB. |
@@ -72,8 +74,9 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 |---|---|
 | `unit` | Resolve/create the target project from explicit `projectId`/`directory`, containing project for the session `cwd`, a project-like `cwd`, or the selected project; queue an inline generation task in the caller's current conversation. |
 | `verify` | Same target resolution; `queueVerify`, then optionally `waitForRun`. |
+| `regression` | Same target resolution; `mode: generate` queues an inline test-suite conversation, `verify` queues replay, and `record`/`refresh` require explicit confirmation. Omitted mode selects `verify` when a replay command exists, otherwise `generate`. |
 | `status` | `getState`/`getRun`. |
-| `configure` | Resolve/create/update a project; repo is optional, directory/projectId identifies the target. `coverage` configures the structured coverage gate; `codeWatch` and `codeIntervalMinutes` configure optional local source watching. |
+| `configure` | Resolve/create/update a project; repo is optional, directory/projectId identifies the target. `coverage` configures the structured coverage gate, `regression` configures the deterministic suite, and `codeWatch`/`codeIntervalMinutes` configure optional local source watching. |
 | `check_prs` | `checkPrs('tool', projectId)` for a GitHub project. |
 
 `unit` queues a follow-up through DSH's `Agent.followup` in the caller's current conversation and returns immediately; `wait` is ignored for `unit`. The follow-up uses a stable message id (`auto-testing:<run-id>`) and the plugin's message source with `form: "relay"`; the agent does not create, fork, or open another conversation. The current conversation resumes the test task in the next turn after the tool call's turn finishes. Sidebar `generate` still creates a new conversation.
@@ -97,13 +100,15 @@ Persisted state in `<stateDir>/state.json`:
 
 ```text
 {
-  version: 2,
+  version: 3,
   projectRevision: 2,
   selectedProjectId: "<project-id>" | null,
   projects: [
     {
       id, name, repo, repoUrl, directory, testCommand,
       coverage: { enabled, command, report, threshold, perFile },
+      regression: { enabled, replayCommand, recordCommand, refreshCommand, selectCommand, fixtureDirs, manifest, runOnPr },
+      regressionState: { verifiedAt, verifiedCommand, lastRunId, lastStatus, lastRunAt, lastMode },
       prWatch: { enabled, intervalSeconds },
       pr: { repo, initialized, seen: { "<pr-number>": "<head-sha>" }, lastCheckAt, lastError, lastOpenCount },
       codeWatch: { enabled, intervalSeconds, initialized, lastCheckAt, lastError, lastChangeAt },
@@ -117,7 +122,7 @@ Persisted state in `<stateDir>/state.json`:
 
 Legacy v1 state (`project` + `pr`) is migrated on load. Projects are derived from the legacy selected project plus distinct run project snapshots, and runs receive their `projectId` by directory. `projectRevision` increases on project saves and selection; the sidebar uses it to pull changes made by another caller (such as the chat `configure` action) into a clean form, without overwriting unsaved local edits. The selected project is exposed as a compatibility `project` property and its watcher as `watcher` in `getState()`.
 
-A run summary contains its `projectId`, project name/directory/local flag, mode (`generate`/`verify`), trigger (`sidebar`/`chat`/`pr`/`change`), status, `inline` marker, optional repository, trigger PR, conversation ID (generate only), focus, changed-file list for code-change runs, test command, counts, test files, unit doc, code flow, report/result/coverage paths, structured coverage, stdout/stderr log paths and log tails. It never contains a GitHub token.
+A run summary contains its `projectId`, project name/directory/local flag, type (`unit`/`regression`), mode (`generate`/`verify`/`record`/`refresh`), trigger (`sidebar`/`chat`/`pr`/`change`), status, `inline` marker, optional repository, trigger PR, conversation ID (generate only), focus, changed-file list for code-change runs, test command, counts, test files, unit doc, code flow, report/result/coverage paths, structured coverage, regression scope/audit evidence, stdout/stderr log paths and log tails. It never contains a GitHub token.
 
 Run assets are the recorded `testFiles`, `unitDocPath`, `reportPath`, `resultPath`, `coveragePath`, `stdoutLogPath` and `stderrLogPath`. `getRunAsset` only reads one of those recorded paths (test files must resolve inside the run's project directory) and returns text capped at 512 KiB.
 
@@ -209,6 +214,25 @@ The watcher checks **local files only**. GitHub repository changes continue to b
 8. When coverage is enabled, parse the report in the run cwd before the worktree is removed, write normalized coverage to `runs/<id>/coverage.json`, and compare line coverage with the threshold (total or per file). A passing test run below the threshold becomes `failed`; a missing or unreadable enabled report also fails the run with an actionable error.
 9. Write `result.json`, `report.md`; remove the worktree; persist the run.
 
+## Regression run
+
+Project settings gain a `regression` record. New projects auto-detect only explicit `package.json` scripts named `test:regression` or `test:snapshot`; `:record` and `:refresh` variants are attached only when a known fixture directory is present. `normalizeRegressionSettings` requires a replay command when enabled, requires fixture directories when a write-capable command is configured, keeps fixture paths inside the project and requires the `{tests}` placeholder in a selected-test command. POSIX-style `NAME=value` prefixes in detected scripts are converted to `set "NAME=value" && ...` on Windows.
+
+`queueRegressionVerify` creates a regression verify run. `queueRegressionMaintenance` accepts only `record`/`refresh`, only local sidebar/chat triggers, an explicit `confirm: true` and a configured command. PR polling creates a regression verify run in addition to the unit run when regression is enabled and `runOnPr` is true. The single queue keeps all runs serialized.
+
+`verifyRegressionRun` mirrors the direct verification path, with these additions:
+
+1. Resolve the command by mode: `replayCommand`, `recordCommand` or `refreshCommand`.
+2. For a PR verify run, selection is allowed only when the project's current `regressionState.verifiedAt` names the same full `replayCommand` that has passed, a selected-test command exists, and the PR-head impact manifest is valid. `listPrFiles` reads changed paths from `gh pr diff --name-only`; paths outside a subdirectory project fall back to full. `selectRegressionPlan` selects `alwaysRun` plus affected capability tests, and returns `full` for an unverified suite, missing/invalid manifest, missing command, no changed-file list, global triggers, unmapped files or an empty selection.
+3. A selected run replaces `{tests}` in `selectCommand` with shell-quoted selectors. A full run uses `replayCommand` unchanged. The selected/full decision and reason are persisted in `run.regression`.
+4. Before the command, snapshot either git's dirty-file set with content hashes or, outside git, the fixture files. After the command, diff the states. Replay must change no files; record/refresh must change only `fixtureDirs`. A violation turns a successful command into a failed run. Git auditing also catches tracked source changes; non-git projects report `fixtures-only` and cannot detect writes outside fixture directories.
+5. Validate the command result, write `result.json` and `report.md`, and remove any worktree. The run records command kind, full/selected mode, selection reason, selected tests, affected capabilities, unmapped files, fixture changes, unexpected changes and audit mode.
+6. Update `regressionState`: a full replay pass records `verifiedAt`/`verifiedCommand`; a full replay failure clears them; a record or refresh clears them. A selected replay does not replace the full-suite verification marker. A later full replay, local or from a PR, establishes the baseline again.
+
+`regression` generation uses `buildRegressionGeneratePrompt`. It can add tests, fixtures, a manifest, a test document and test-related package scripts, but cannot change production code. It must not record live output; it must prove that an intentional expectation change fails while restoring the file. On a passing run, `applyGeneratedRegression` installs returned settings or re-detects suite scripts, but never overrides an already configured regression suite.
+
+The impact manifest is a closed JSON document: `version: 1`, `alwaysRun` selectors, `globalTriggers` globs, optional `ignore` globs, capabilities with `id`/`paths`/`tests`, and `unknownChange: "full"`. Unknown keys, absolute/escaping paths, duplicate capability ids and other values fail validation and make PR selection fall back to full replay. The manifest lives in the project repository, not in plugin state, so the selection is reviewable and versioned with the code.
+
 ## Coverage gate
 
 The design follows DSH's own coverage gate: coverage is a machine-checked result rather than prose, thresholds can apply per file, and uncovered gaps are reported as exact clickable `file:line:column` records. The plugin keeps the gate framework-neutral by parsing reports that the project's existing coverage command already writes; it does not install coverage dependencies.
@@ -238,7 +262,7 @@ The PR head's fetch uses the local `gh` token only as an HTTPS `Authorization` h
    - first successful check records every current head as baseline and starts nothing;
    - later checks queue PRs whose head SHA changed or that are new;
    - PR numbers absent from the current open set are dropped, so reopening a PR triggers again;
-3. creates queued verify runs and saves once;
+3. creates one queued unit verify run and, when regression is enabled with `runOnPr`, one queued regression verify run per new head, then saves once;
 4. starts the queue if idle.
 
 A failed `gh` call stores `lastError` without changing the seen set. The next successful check compares against the last successful heads, so a transient failure does not lose changes.
@@ -262,27 +286,28 @@ It uses only React from the module table and no Harness Client component package
 
 - polls `GET /state` every 2.5 seconds (slower while the page is hidden);
 - organizes the page into Overview, Suites, Timing, History, Assets and Settings tabs, keeps the selected project in the shared header, and remembers the active tab in `sessionStorage`;
-- keeps project settings and coverage settings in a two-group secondary navigation inside the Settings tab;
-- lists the implemented unit suite in Suites, keeps the generate/verify actions and active run there, and shows integration/E2E/benchmark suites as disabled placeholders;
+- keeps project, coverage and regression settings in a three-group secondary navigation inside the Settings tab;
+- lists the implemented unit and regression suites in Suites, keeps their generate/replay/record/refresh actions and active run there, and shows integration/E2E/benchmark suites as disabled placeholders;
 - configures optional local code watching (switch, interval in minutes and baseline/last-change status) and GitHub PR watch in the Timing tab while keeping the same polling state;
 - can pick a directory through `ctx.uiWorkspace.pickDirectory()`;
-- starts generation/verification runs;
+- starts unit generation/verification runs and regression generation/replay runs; record and refresh require a second in-page confirmation;
 - checks PRs manually;
 - opens the generated conversation through the Client Session catalog and `ctx.uiWorkspace.openSession`;
 - shows active progress in Overview and Suites and only the selected project's recent runs, test counts, errors, document paths, inline/code-change trigger labels, skipped outcomes and PR links in History;
 - groups generated test files/test documents/reports/coverage data behind asset-category tabs, reads them through `GET /runs/:id/asset`, and opens the viewer in place; run details also open full stdout/stderr logs and report contents;
 - configures coverage settings (enable, command, report path, threshold and per-file mode), shows coverage metrics and gate state on runs, lists low-coverage files and uncovered locations, and exposes the normalized `coverage.json` as a run asset;
+- shows the regression verification state, replay command and fixture directories in Suites, and displays selected/full scope, selection reason, selected tests, fixture changes and unexpected writes in run details;
 - uses theme tokens (`--dsw-alias-*`) and has Chinese and English strings.
 
 The visual layout follows the host's management-panel patterns, but remains an independent component.
 
 ## Adding the other test layers
 
-The natural extension point is the run's `type` (currently always `unit`) and mode:
+The natural extension point is the run's `type` (`unit`/`regression`) and mode:
 
 - add suite descriptors to the project settings or a new run request;
 - map a suite descriptor to one of the existing executors (an Agent conversation or a direct command);
 - widen the PR trigger to enqueue the matrix, while keeping per-`(suite, headSha)` dedup;
 - store one result per suite or define a parent run that owns child suite runs.
 
-The current state schema has a single `activeRunId`; a matrix will either keep the single concurrency slot or introduce suite-level child records. The unit path deliberately keeps generation and verification separate: generation may edit test files and documents, while verification executes an existing command in a clean worktree and never edits the checkout.
+The current state schema has a single `activeRunId`; a matrix will either keep the single concurrency slot or introduce suite-level child records. Both the unit and regression paths deliberately keep generation and verification separate: generation may edit test files and documents, while replay executes an existing command in a clean worktree and never edits the checkout. A dedicated session-snapshot adapter would implement the regression command/audit protocol rather than bypassing it.

@@ -98,6 +98,17 @@ export async function listOpenPrs(ghPath, repo, { timeoutMs = 30_000 } = {}) {
   return rows.map(normalizePr)
 }
 
+/** List project-relative paths changed by one pull request, newest head first. */
+export async function listPrFiles(ghPath, repo, number, { timeoutMs = 30_000 } = {}) {
+  const stdout = await runGh(ghPath, [
+    'pr', 'diff', String(number), '-R', repo, '--name-only',
+  ], { timeoutMs })
+  return [...new Set(String(stdout ?? '')
+    .split(/\r?\n/)
+    .map(line => line.trim().replaceAll('\\', '/').replace(/^\.\//, ''))
+    .filter(Boolean))]
+}
+
 /** Read a token from the installed GitHub CLI; callers must never log or persist it. */
 export async function getGhToken(ghPath, { timeoutMs = 15_000 } = {}) {
   try {

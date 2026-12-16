@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { normalizePr } from '../src/gh.js'
+import { listPrFiles, normalizePr } from '../src/gh.js'
 import { configureProject, createService, removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
 
 function prRow(number, headSha, extra = {}) {
@@ -347,4 +347,20 @@ test('normalizePr maps GitHub CLI rows and rejects rows without a head commit', 
   assert.throws(() => normalizePr(null), /invalid pull request/i)
   assert.throws(() => normalizePr({ number: 0, headRefOid: 'x' }), /valid number/i)
   assert.throws(() => normalizePr({ number: 1 }), /no head commit/i)
+})
+
+test('listPrFiles reads the PR diff names and normalizes paths, line endings and duplicates', async () => {
+  const root = tempDirectory('auto-testing-pr-files-')
+  const originalDirectory = process.cwd()
+  try {
+    const directory = join(root, 'fake-gh')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'pr'), "process.stdout.write('src\\\\auth\\\\login.ts\\r\\nsrc/auth/login.ts\\nREADME.md\\n')")
+    process.chdir(directory)
+    const files = await listPrFiles(process.execPath, 'owner/name', 12)
+    assert.deepEqual(files, ['src/auth/login.ts', 'README.md'])
+  } finally {
+    process.chdir(originalDirectory)
+    removeDirectory(root)
+  }
 })

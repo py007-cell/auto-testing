@@ -1,4 +1,4 @@
-# 单元测试文档
+# 测试文档（单元测试与回归测试）
 
 本文档记录 auto-testing 插件的单元测试范围、与需求/功能的映射、从入口到被测行为的代码流程、测试用例与边界，以及最新一次真实运行结果和尚未覆盖的风险。
 
@@ -18,6 +18,7 @@
 | 对话触发内联生成 | 对话 `unit` 不新建会话；用当前 Agent 的 `followup` 在当前对话下一轮执行；标记消息、忽略排队时的 turn/end、工作区结果回收与清理；内联结果不允许 `skipped` | `src/runner.js` 的 `startInlineGenerate`、`markerEvent`、`taskFinished`、`finalizeGenerate`、`cleanupInlineResultSource`；`src/core.js` 的 `inlineFollowupMessage`、`followupMessageId`；`index.js` 的 `unit` 工具 | `test/generate.test.mjs`、`test/core.test.mjs`、`test/project.test.mjs` |
 | 本地代码变化检查 | 每项目可选 `codeWatch`、间隔、首次基线、源码过滤、文件快照/哈希、新增/修改/删除分类、diff 摘要、忙时合并、非 git 项目、目录/开关变更；检测到变化新开对话，由测试助手判断并在不需要时 `skipped` | `src/core.js` 的 `normalizeProject`/`sanitizeProjectRecord`/`publicProject`；`src/runner.js` 的 `saveProject`、`watchedCodeProjects`、`ensureCodeTimer`、`checkDueCodeChanges`、`checkCodeChanges`；`src/code-watch.js`；`client.js` 的代码检查设置与状态 | `test/code-watch.test.mjs`、`test/code-watch-runner.test.mjs`、`test/core.test.mjs`、`test/plugin.test.mjs`、`test/api.test.mjs` |
 | 覆盖率统计与门禁 | 每项目可选 `coverage`（`enabled`、`command`、`report`、`threshold`、`perFile`）；验证运行优先使用覆盖率命令，解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 和 LCOV；阈值未达标时把测试通过改为 `failed` 并记录结构化覆盖率与 `coverage.json`；生成运行按助手产出的报告执行同一门禁；缺失/损坏报告给出可操作错误；报告路径限制在项目内；运行前快照报告并拒绝未在本次运行新建/更新的旧报告（LCOV `FN` 兼容旧式与 2.x 结束行格式）；配置采用部分合并 | `src/coverage.js` 的 `findCoverageReport`、`snapshotCoverageReports`、`reportWasUpdated`、`parseCoverageReport`、`applyCoverageGate`、`collectCoverage`、`coverageGateMessage`；`src/core.js` 的 `normalizeCoverageSettings`、`normalizeProject`、`publicProject`、`sanitizeProjectRecord`、`buildGeneratePrompt`；`src/runner.js` 的 `saveProject`、`startGenerate`、`verifyRun`、`finalizeGenerate`、`finishRun`、`getRunAsset`；`index.js` 的 `parseToolArgs`、`projectSummary`、`runResult` | `test/coverage.test.mjs`、`test/coverage-runner.test.mjs`、`test/core.test.mjs`、`test/verify.test.mjs`、`test/generate.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs` |
+| 回归测试 | 显式回归脚本识别、只读回放、写入审计、录制/刷新确认与全量执行、影响面清单、PR 首次全量后选测、安全回退、回归生成对话与配置安装 | `src/regression.js`；`src/runner.js` 的 `queueRegression*`、`verifyRegressionRun`、`startGenerate`、`finalizeGenerate`、`applyGeneratedRegression`；`src/core.js` 的 `validateTestResult`、`buildRegressionGeneratePrompt`；`src/gh.js` 的 `listPrFiles` | `test/regression.test.mjs`、`test/regression-runner.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs`、`test/pr.test.mjs`、`test/client-ui.test.mjs` |
 | `skipped` 结果 | 仅 `trigger=change` 的生成运行允许 `skipped`；可省略 command/tests/unitDoc；其他运行仍要求 passed/failed 的完整结果；侧边栏显示“无需测试” | `src/core.js` 的 `validateTestResult`、`TERMINAL_STATUSES`；`src/runner.js` 的 `finalizeGenerate`；`client.js` 的 status/trigger 文案 | `test/core.test.mjs`、`test/generate.test.mjs`、`test/client.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；本地项目无需仓库；`codeWatch` 配置；递归/内联运行中的调用守卫与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs`、`test/project.test.mjs` |
 | 本地项目与多项目 | 仓库可选、项目记录独立、从对话 `cwd`/显式目录自动登记并选中、项目切换、旧版单项目状态迁移、按项目运行记录 | `src/core.js` 的 `migrateState`、`directoriesEqual`、`directoryContains`、`looksLikeProjectDirectory`；`src/runner.js` 的 `saveProject`、`selectProject`、`resolveProjectTarget`、`createRun`、`getState`；`src/store.js` | `test/project.test.mjs`、`test/store.test.mjs`、`test/plugin.test.mjs` |
@@ -25,7 +26,7 @@
 | HTTP API | `/auto-testing/api` 的同源头校验、项目保存（含可选代码检查配置与基线状态）、项目选择、验证启动、状态/结果读取、测试资产读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
 | 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全、动态状态键、宿主主题 token 兜底 | `client.js` | `test/client.test.mjs` |
 | 侧边栏标签页面板 | 概览/套件/时机/历史/资产/设置六个分区；`sessionStorage` 记住路由与设置分组、非法或损坏存储回退；标签方向键/Home/End 循环导航；历史按通过/失败/运行中筛选；资产按测试文件/测试文档/报告/覆盖率分类并按路径去重；需处理项与最近运行跳转；本地/远程项目的代码检查与 PR 开关和状态展示 | `client.js` 的 `initialRoute`、`rememberRoute`、`matchesHistoryFilter`、`collectAssets`、`prWatchSummary`、`codeWatchStatusText`、`PageTabs`、`Mounted` | `test/client-ui.test.mjs`、`test-support/client-renderer.mjs`、`test-support/client-harness.mjs` |
-| 状态持久化 | 原子写入、同引用保存、损坏备份、临时文件清理、v1→v2 项目迁移 | `src/store.js`、`src/core.js` 的 `migrateState` | `test/store.test.mjs` |
+| 状态持久化 | 原子写入、同引用保存、损坏备份、临时文件清理、v1→v3 项目迁移与回归默认值 | `src/store.js`、`src/core.js` 的 `migrateState` | `test/store.test.mjs` |
 | 代码流程文档 | 入口 → 工具/侧边栏/PR → 队列 → 执行器 → 报告/结果的完整链路 | `index.js`、`src/runner.js`、`src/core.js`、`src/gh.js`、`src/git.js`、`src/store.js`、`client.js` | 本文第 2 节与 `docs/ARCHITECTURE.md` |
 
 不纳入本次单元测试：组合测试、真实 API e2e、会话快照、浏览器 e2e、性能基准；也不启动真实 DSH、真实 GitHub CLI 或网络服务。
@@ -118,7 +119,7 @@
 - `getState()` 返回 `projects`、`selectedProjectId`、带 `watcher` 与 `codeWatchState` 的选中项目（并保留兼容的 `project`/`watcher` 别名）；`createRun` 生成的运行带 `projectId` 与项目快照；运行摘要带 `inline` 与 `changeFiles`，`skipped` 也是终态。
 - `getRunAsset(runId, path)` 只接受该运行记录过的 `testFiles`（必须解析到项目内）、`unitDocPath`、`reportPath`、`resultPath`、`stdoutLogPath`、`stderrLogPath`，读取为 UTF-8 文本并限制 512 KiB；API 路由 `GET /auto-testing/api/runs/:id/asset?path=...` 负责返回。
 - `finishRun` 生成的 `report.md` 包含状态、模式（区分当前对话、新对话、代码变化新对话与验证）、触发器、项目、仓库/目录、PR、会话、命令、计数、耗时、退出码、摘要/错误、代码流程、变更文件、测试文件、测试文档与日志尾巴。
-- `client.js` 以相对路径轮询 `GET /auto-testing/api/state`。界面现在拆成六个标签页：`overview`（需处理项、当前运行、套件与自动时机摘要、最近三次运行）、`suites`（单元测试入口与未实现的后续测试类型）、`timing`（本地代码变化与 PR 检查开关/间隔、状态）、`history`（按状态筛选并展开运行详情）、`assets`（测试文件/测试文档/报告/覆盖率四类资产及查看器）、`settings`（项目与覆盖率两组设置）。`initialRoute` 从 `sessionStorage` 的 `auto-testing/route` 读取并校验 `page`/`group`（六个页面与 `project`/`coverage` 两组），`rememberRoute` 在路由变化时写回；`PageTabs` 处理方向键、Home、End 并循环切换。`matchesHistoryFilter` 把 `failed`/`error` 归入失败、`running`/`queued` 归入运行中；`collectAssets` 遍历当前项目运行收集路径并按路径去重；`prWatchStatusText`/`prWatchSummary`/`codeWatchStatusText` 生成概览和时机页的状态文案。套件页的 `run.generate`/`run.verify` 按钮调用 `startRun` 发送 `POST /auto-testing/api/run`（`generate` 带 `focus`，`verify` 不带）并在设置未保存时禁用；`openAsset` 从历史详情或资产列表调用 `GET /auto-testing/api/runs/:id/asset` 并切换到资产页展示内容，`openAsset`/`openSettings`/`openRunInHistory` 负责跨页跳转；设置表单的 `save` 发送 `PUT /auto-testing/api/project`，`__new__` 项目选项会进入空的设置表单。这些行为由 `test/client-ui.test.mjs` 通过最小 React 渲染器挂载 `Mounted` 验证；真实浏览器中的视觉布局、焦点滚动、CSS 呈现、实际定时轮询和网络交互仍属于浏览器 e2e 范围。
+- `client.js` 以相对路径轮询 `GET /auto-testing/api/state`。界面现在拆成六个标签页：`overview`（需处理项、当前运行、套件与自动时机摘要、最近三次运行）、`suites`（单元测试与回归测试入口、未实现的后续测试类型）、`timing`（本地代码变化与 PR 检查开关/间隔、状态）、`history`（按状态筛选并展开运行详情）、`assets`（测试文件/测试文档/报告/覆盖率四类资产及查看器）、`settings`（项目、覆盖率与回归测试三组设置）。`initialRoute` 从 `sessionStorage` 的 `auto-testing/route` 读取并校验 `page`/`group`（六个页面与 `project`/`coverage`/`regression` 三组），`rememberRoute` 在路由变化时写回；`PageTabs` 处理方向键、Home、End 并循环切换。`matchesHistoryFilter` 把 `failed`/`error` 归入失败、`running`/`queued` 归入运行中；`collectAssets` 遍历当前项目运行收集路径并按路径去重；`prWatchStatusText`/`prWatchSummary`/`codeWatchStatusText` 生成概览和时机页的状态文案。套件页的 `run.generate`/`run.verify` 按钮调用 `startRun` 发送 `POST /auto-testing/api/run`（`generate` 带 `focus`，`verify` 不带）并在设置未保存时禁用；`openAsset` 从历史详情或资产列表调用 `GET /auto-testing/api/runs/:id/asset` 并切换到资产页展示内容，`openAsset`/`openSettings`/`openRunInHistory` 负责跨页跳转；设置表单的 `save` 发送 `PUT /auto-testing/api/project`，`__new__` 项目选项会进入空的设置表单。这些行为由 `test/client-ui.test.mjs` 通过最小 React 渲染器挂载 `Mounted` 验证；真实浏览器中的视觉布局、焦点滚动、CSS 呈现、实际定时轮询和网络交互仍属于浏览器 e2e 范围。
 
 ### 2.8 覆盖率统计与门禁
 
@@ -127,6 +128,14 @@
 - **门禁与持久化**：`applyCoverageGate(parsed, { threshold, perFile })` 在 `threshold <= 0` 时返回 `passed: null`（只记录）；否则要求总行覆盖率不小于阈值，`perFile` 时还要求每个文件不小于阈值。门禁比较使用精确行覆盖率比值（`covered * 100 >= threshold * total`），不受显示百分比向下取整的影响；文件的 `lines.total === 0` 视为 100% 通过，没有 `lines` 指标时回退到 `percent`。失败文件按精确比值升序、再按文件路径排序，输出仍使用向下取整后的 `lines.percent`。`collectCoverage` 读取报告、执行门禁、限制失败文件/未覆盖位置数量，并附带实际覆盖率命令。
 - **验证路径**：`verifyRun` 在 `run.project.coverage.enabled === true` 时用 `coverage.command || run.project.testCommand || detected.command` 作为要执行的命令，并在执行命令前对项目目录（或 PR worktree）中的目标报告调用 `snapshotCoverageReports`；执行测试与计数解析后把快照传给 `collectCoverage`，把结果写到 `runs/<id>/coverage.json`；若测试状态为 `passed` 而门禁 `passed === false`，改为 `failed` 并写入 `Coverage gate failed: ...` 错误与摘要；若报告缺失、无法解析或本次未更新且测试通过，同样改为 `failed` 并写入 `Coverage could not be measured`；最终 `result.json` 附带 `coverage`，`finishRun` 保存 `coverage`/`coveragePath`，`report.md` 渲染 `## Coverage`、指标、门禁结果和未覆盖位置，`getRunAsset` 允许读取 `coveragePath`。
 - **生成路径**：`buildGeneratePrompt` 在启用覆盖率时追加覆盖率命令、门禁要求、报告路径与“宿主会解析报告并执行门禁、不要自行向 `result.json` 添加 coverage”的指令，并要求生成本次运行的新报告；`startGenerate` 在提示助手前调用 `snapshotCoverageReports` 并把结果保存为 `run.coverageBefore`；`finalizeGenerate` 对非 `skipped` 且启用覆盖率的运行调用 `collectCoverage({ root: run.project.directory, ..., before: run.coverageBefore })`，把结果写入运行目录 `coverage.json`，在测试通过但门禁失败时翻转状态和错误/摘要，缺失、损坏或未更新的报告会给出对应错误，并可在保留原测试失败结果的同时记录/忽略覆盖率。`skipped` 运行和未启用覆盖率时完全不测量覆盖率。
+
+### 2.9 回归测试运行（`regression`）
+
+- **设置与识别**：`src/core.js` 的 `normalizeProject` 在未提供 `regression` 时调用 `detectRegressionSettings`；只接受 `package.json` 中显式的 `test:regression`/`test:snapshot` 脚本以及对应的 `:record`/`:refresh` 和已知 fixture 目录。`normalizeRegressionSettings` 校验命令、相对路径、`{tests}` 占位符和 fixture 目录；Windows 下去除环境变量前缀并转为 `set "NAME=value" && ...`。`saveProject` 合并部分回归设置，并在设置变化时清理 `regressionState`。
+- **排队与控制**：`queueRegressionGenerate`、`queueRegressionVerify` 和 `queueRegressionMaintenance` 创建 `type: "regression"` 运行。录制/刷新只接受本地 sidebar/chat 触发、显式 `confirm`、已配置命令和 fixture 目录；入队时清除已验证标记。PR 检查在回归启用且 `runOnPr` 为真时追加一个回归回放运行。
+- **命令选择**：`verifyRegressionRun` 对本地运行使用全量回放，对录制/刷新使用对应命令。PR 回放只有在 `regressionState.verifiedAt` 对应当前正式回放命令、选测命令存在、PR 影响面清单有效且 `listPrFiles` 能取得文件列表时才调用 `selectRegressionPlan`；未验证、清单/命令缺失、文件列表不可用、全局触发、未映射文件、项目子目录之外的改动或空选择都会回退全量。选中的 selector 经 `buildSelectedRegressionCommand` 转义后替换 `{tests}`。
+- **只读审计**：运行前后，Git 项目通过 `git status --porcelain -z` 的已变更路径及内容哈希比较，非 Git 项目扫描 fixture 目录。回放修改任何项目文件即失败；录制/刷新只允许改 `fixtureDirs`；报告写入 `regression.auditMode`、`fixtureChanges` 和 `unexpectedChanges`。
+- **验证状态与生成**：全量回放通过才写入 `regressionState.verifiedAt/verifiedCommand`；全量失败和录制/刷新会清除它；选测不会覆盖全量基线。`finalizeGenerate` 接受回归运行返回的 `regression` 配置，生成通过后可在项目尚无回放命令时安装它或重新识别脚本；不覆盖已有回归命令。回归生成提示词禁止真实录制，要求提供确定性边界、fixture 输入/期望、失败路径证明和影响面清单。
 
 ## 3. 测试用例与边界
 
@@ -289,17 +298,17 @@ node --test
 最近一次真实运行（2026-12-16，Node.js v24.22.3，win32，`node --test`，退出码 0）：
 
 ```text
-ℹ tests 140
+ℹ tests 166
 ℹ suites 0
-ℹ pass 140
+ℹ pass 166
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 11367.2947
+ℹ duration_ms 15204.3398
 ```
 
-即：140 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 单独运行（`node --test test/client-ui.test.mjs`，退出码 0）为 18 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
+即：166 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 20 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
 
 ```text
 test/core.test.mjs
@@ -318,6 +327,8 @@ test/client.test.mjs
 test/client-ui.test.mjs
 test/coverage.test.mjs
 test/coverage-runner.test.mjs
+test/regression.test.mjs
+test/regression-runner.test.mjs
 ```
 
 共享测试辅助代码在 `test-support/helpers.mjs`、`test-support/client-renderer.mjs` 和 `test-support/client-harness.mjs`（放在 `test/` 外，避免被 `node --test` 当作测试文件执行）。`client-renderer.mjs` 只实现客户端用到的 `useState`/`useEffect`/`useRef`/`useCallback` 与 `createElement`，把宿主节点渲染成普通对象；`client-harness.mjs` 注入临时 `document`/`sessionStorage`/`fetch`/缺失的定时器，加载 `client.js` 并挂载 `main` 槽位组件。

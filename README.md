@@ -1,20 +1,21 @@
 # auto-testing
 
-一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试资产和测试日志；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试。可选的覆盖率门禁会解析机器可读覆盖率报告，记录结构化覆盖率并在低于项目阈值时让运行失败。
+一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试资产和测试日志；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试和回归测试。可选的覆盖率门禁会解析机器可读覆盖率报告，记录结构化覆盖率并在低于项目阈值时让运行失败。
 
-> **当前阶段：单元测试。** 组合测试、真实 API e2e、会话快照回归、浏览器 e2e 和性能基准尚未实现；PR 监听目前只运行单元测试套件。可选的本地代码变化检查会在源码变化后新开测试对话，由对话中的测试助手判断是否需要写测试。
+> **当前阶段：单元测试、覆盖率门禁和回归测试。** 回归测试优先使用项目已有的确定性回放命令；没有套件时由对话建立测试套件和影响面清单。PR 监听会运行已启用的单元测试与回归回放；回归按影响面选择用例，无法安全选择时回退全量。组合测试、真实 API e2e、浏览器 e2e 和性能基准尚未实现。可选的本地代码变化检查仍只触发单元测试对话。
 
 > 覆盖率是独立的结构化结果与门禁层：每个项目可配置覆盖率命令、报告路径、行覆盖率阈值（可按文件）和只记录模式。verify 与生成运行都由宿主解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 或 LCOV 报告，把指标、未覆盖位置和门禁结果写入运行记录、`result.json`、`report.md` 与侧边栏。插件不安装覆盖率依赖；启用覆盖率但报告缺失、无法解析或不是本次运行生成时，运行会失败并给出可操作的错误。
 
 ## 它做什么
 
-- **多项目侧边栏**：本地项目和 GitHub 项目都可以登记，GitHub 仓库可选。每个项目独立保存目录、测试命令、PR 开关、本地代码检查开关/间隔、运行记录、测试资产和测试日志。面板按 **概览 / 套件 / 时机 / 历史 / 资产 / 设置** 分区；当前已实现的单元测试正常使用，集成/E2E/回归/基准和定时触发以禁用占位保留。
+- **多项目侧边栏**：本地项目和 GitHub 项目都可以登记，GitHub 仓库可选。每个项目独立保存目录、测试命令、回归命令、PR 开关、本地代码检查开关/间隔、运行记录、测试资产和测试日志。面板按 **概览 / 套件 / 时机 / 历史 / 资产 / 设置** 分区；单元测试和回归测试可直接使用，集成/E2E/基准和定时触发以禁用占位保留。
 - **对话中登记本地项目并生成测试**：在对话里要求助手测试当前项目，或给刚完成的本地功能补测试时，助手调用 `auto_testing` 的 `unit` 动作。插件会按当前对话工作目录或显式目录自动登记本地项目、选中它，并把测试任务排队到**当前对话的下一轮**继续执行，不新开对话窗口。侧边栏的“生成单元测试”按钮仍会新建测试对话。
 - **本地代码变化检查（可选）**：每个项目可以设置 1–1440 分钟的检查间隔；首次启用只建立快照基线，之后发现本地源码新增、修改或删除时，新开一个测试对话并在提示词中附上变更摘要，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化继续由 PR 监听处理。
 - **测试资产与日志**：侧边栏按项目列出生成的测试文件、测试文档和运行报告，点击可查看文件内容；运行记录按项目展示命令、错误、完整测试输出和完整错误日志。
 - **结构化覆盖率门禁**：可选测量行覆盖率、statements、branches 和 functions，设置总阈值或按文件阈值；运行记录保存结构化覆盖率、低覆盖文件列表和精确的未覆盖 `file:line:column` 位置，侧边栏可查看，门禁失败时运行标记为 `failed`。
 - **直接验证**：`verify` 动作或侧边栏按钮直接在当前本地工作树运行已配置/自动识别的单元测试命令，不新建对话。
-- **GitHub PR 提交触发**：GitHub 项目开启监听后，插件轮询打开的 PR。每个新的 head commit 都会进入队列，在从 PR 拉取的独立 git worktree 中运行单元测试命令，记录日志和报告。
+- **回归测试**：优先自动识别项目已有的 `test:regression` / `test:snapshot` 命令及录制、刷新脚本和 fixture 目录；回放只读并 fail-closed 地检查意外写入。PR 可按影响面清单选择受影响用例，缺少验证、清单、选择命令或出现未映射变更时回退全量。没有套件时通过 `regression` 的 `generate` 模式在对话中建立测试套件和影响面清单。
+- **GitHub PR 提交触发**：GitHub 项目开启监听后，插件轮询打开的 PR。每个新的 head commit 都会进入队列，在从 PR 拉取的独立 git worktree 中运行单元测试和已启用的回归回放，记录日志和报告。
 - **运行记录**：侧边栏展示每个项目的运行状态、测试计数、对话入口、资产和文档路径；每次运行在状态目录写入可追溯的报告。
 
 ## 快速开始
@@ -35,8 +36,9 @@
    - **每个新 PR 提交都运行测试**：仅 GitHub 项目可用，本地项目会自动关闭。
    - **定期检查本地代码变化**：可选，默认关闭；开启后可填写 1–1440 分钟的检查间隔（默认 5 分钟）。首次开启或修改目录时只建立基线。
    - **测量覆盖率**：可选；填写覆盖率命令、报告路径（可留空自动查找）、行覆盖率阈值（0 只管记录不门禁）和是否按文件应用阈值。
+   - **回归测试**：在「设置 · 回归测试」中维护回放命令、录制/刷新命令、`{tests}` 选测命令模板、fixture 目录、影响面清单路径和 PR 开关；新建项目时若存在显式的 `test:regression` 或 `test:snapshot` 脚本，会先自动识别并填入。
 3. 点击 **保存设置**。如果开启了 PR 监听，保存时会把当前已经打开的 PR 记录为基线，这些 PR 不会立即运行；之后新开的 PR 或新的提交会运行。开启本地代码检查时，保存会建立当前源码基线，不立即触发对话。
-4. 在面板点击 **生成单元测试** 会新开测试对话；在对话里要求助手调用 `auto_testing` 时，测试任务会在当前对话继续执行，不新开窗口。真实项目可以直接在对话里说：“这是一个本地项目，帮我测试刚完成的功能”；插件会自动登记该目录并选中项目。
+4. 在面板点击 **生成单元测试** 或 **生成回归测试** 会新开对应的测试对话；在对话里要求助手调用 `auto_testing` 时，任务会在当前对话继续执行，不新开窗口。真实项目可以直接在对话里说：“这是一个本地项目，帮我测试刚完成的功能”；插件会自动登记该目录并选中项目。
 
 ## 在对话里使用
 
@@ -46,8 +48,9 @@
 |---|---|---|
 | `unit` | 在当前对话的下一轮继续执行，不新建对话会话；侧边栏生成仍新开对话 | `focus` 可选；`directory` 可指向本地项目并自动登记；`wait` 被忽略 |
 | `verify` | 在当前本地工作树直接运行现有单元测试命令 | `directory` 可选；`wait`，`maxWaitSeconds` |
+| `regression` | 生成/回放/录制/刷新回归测试；`generate` 排队到当前对话，`verify` 运行只读回放，`record`/`refresh` 需要显式确认 | `mode`：`generate`/`verify`/`record`/`refresh`，省略时已有回放命令则 `verify`，否则 `generate`；`confirm`；`focus` |
 | `status` | 查询运行；省略 `runId` 时列出项目和最近运行 | `runId` |
-| `configure` | 创建或更新项目设置（与侧边栏共用） | `directory` 或 `projectId`，可选 `repo`、`testCommand`、`coverage`、`prWatch`、`codeWatch`、`codeIntervalMinutes` |
+| `configure` | 创建或更新项目设置（与侧边栏共用） | `directory` 或 `projectId`，可选 `repo`、`testCommand`、`coverage`、`regression`、`prWatch`、`codeWatch`、`codeIntervalMinutes` |
 | `check_prs` | 立即检查一次 GitHub 项目的 PR | 可选 `projectId`/`directory` |
 
 示例：
@@ -120,10 +123,81 @@ PR 检查的具体行为：
 - 通过 `gh pr list` 读取打开的 PR（包括草稿），草稿也会被测试；
 - 第一次成功检查只建立基线；之后按 `(PR number, headSha)` 去重，只有在 PR 新开、重新打开、关闭后重开或 headSha 变化时才会排队；
 - 拉取 `refs/pull/<number>/head` 到 `refs/auto-testing/pr/<number>`，核对 headSha 后创建分离式 worktree，测试在 worktree 中运行；
+- 每个新的 PR head 会运行单元测试；项目启用回归且 `runOnPr` 为真时，还会排队一个回归回放运行。回归只有在项目已通过全量验证、清单与选测命令可用且 PR 文件均可映射时才选择子集；否则回退全量。录制和刷新永远不会由 PR 触发；
 - 测试结束后移除该 worktree（失败时报告会注明是否成功移除），日志和结果留在状态目录；
 - 所有运行串行执行：同一本地目录不会被多个自动测试同时改动。
 
 **依赖限制**：PR worktree 是干净 checkout，不包含本地 `node_modules` 或其他未跟踪依赖。需要安装依赖的项目请把安装步骤放进测试命令，例如 `npm ci && npm test`，或先确保测试所需的依赖已随仓库提供。
+
+## 回归测试
+
+回归测试把项目已有的确定性测试作为主要入口。插件不替项目定义行为，只控制何时录制、何时回放、哪些文件可以改变、PR 应该跑哪些用例，以及证据保存在哪里。
+
+### 自动识别与配置
+
+新建项目时，如果 `package.json` 中存在显式的 `test:regression` 或 `test:snapshot` 脚本，插件会自动填入已启用的回归配置。只识别这些显式名称，不会把普通的 `test` / `test:unit` 当作回归套件。存在同名的 `:record`、`:refresh` 脚本和已知 fixture 目录（包括 `snapshots`、`__snapshots__`、`recordings` 等）时，也会一并识别。Windows 上会对脚本开头的 `NAME=value` 环境变量前缀做适配，避免直接运行 POSIX 语法。
+
+侧边栏「设置 · 回归测试」或 `auto_testing` 的 `configure` 动作可以覆盖以下设置：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 是否启用回归；启用时必须有 `replayCommand` |
+| `replayCommand` | 空 | 确定性、只读的全量回放命令；PR 与本地运行使用 |
+| `recordCommand` | 空 | 可选的录制命令；可能访问真实模型或网络并写 fixture |
+| `refreshCommand` | 空 | 可选的无模型刷新命令；从回放输入重写派生期望 |
+| `selectCommand` | 空 | 可选的选测命令模板，必须包含 `{tests}` |
+| `fixtureDirs` | `[]` | 录制/刷新允许修改的项目内目录；配置录制或刷新命令时不能为空 |
+| `manifest` | `regression.manifest.json` | 项目内影响面清单路径 |
+| `runOnPr` | `true` | 每个新 PR head 是否运行回归回放 |
+
+`regression` 工具动作的 `mode` 为 `generate` 时，会在当前对话（或侧边栏的新对话）中建立或扩展回归套件；已有回放命令时可以补充场景。`record` 和 `refresh` 只能从本地侧边栏或对话调用，并且必须带显式确认。PR 监听、`record` 之外的后台触发不会录制，也不会自动运行更新快照的命令。
+
+回放模式会检查运行前后的文件状态：如果回放修改了项目文件，本次运行判为失败；录制/刷新只允许改变 `fixtureDirs`，改动其他路径同样失败。Git 项目使用仓库状态审计；非 Git 本地项目只能审计 fixture 目录，报告会显示审计模式。全量回放成功后才会把当前 `replayCommand` 记为「已验证」，后续 PR 才允许根据影响面选择子集；录制/刷新会清除该验证状态。验证基线还不存在时，PR 会先运行一次全量回放；通过后下一次 PR 才会进入受影响测试选择。
+
+### 影响面清单与 PR 选测
+
+没有影响面清单或无法安全判断时，PR 始终回退到全量 `replayCommand`。清单是项目内的普通 JSON 文件，随代码提交和评审：
+
+```json
+{
+  "version": 1,
+  "alwaysRun": ["tests/regression/core.test.ts"],
+  "globalTriggers": ["package.json", "pnpm-lock.yaml", "src/schema/**"],
+  "ignore": ["README.md", "docs/**"],
+  "capabilities": [
+    {
+      "id": "session-resume",
+      "paths": ["src/session/resume/**"],
+      "tests": ["tests/regression/resume.test.ts"]
+    }
+  ],
+  "unknownChange": "full"
+}
+```
+
+`alwaysRun` 是每次都运行的核心 selector；`capabilities` 把源码路径映射到测试 selector；`globalTriggers` 命中时直接全量；`ignore` 中的文档类变更不触发未映射回退。修改了未被映射的源码、全局配置、共享依赖、清单自身或无法取得 PR 文件列表时，全部回退全量。选择结果、原因、未映射文件和测试列表写入运行记录与报告。
+
+选测需要可执行的 `selectCommand`。自动识别只在回放命令直接使用 Vitest、Jest、`node --test` 或 `pytest` 时补上 ` {tests}`；其他包装命令需要项目自己配置。PR 选测只传递 manifest 中的 selector；插件不解析测试框架内部用例名。
+
+### 录制与刷新
+
+- `record` 可能调用真实模型、网络并改写 fixture；保存配置后在侧边栏点击“录制基线”并再次确认，或由用户在对话中明确要求 `regression` 的 `record` 模式。
+- `refresh` 只重放已有输入并重写派生期望，不调用真实模型；同样需要显式确认。
+- 两者都默认运行完整 fixture 命令，不按影响面子集执行；完成后会清除「已验证」状态，下一次全量回放通过后才重新启用 PR 选测。
+- fixture 和影响面清单属于项目，应提交进项目 Git 仓库；插件状态目录只保留运行记录和日志。
+
+### 没有回归套件时
+
+项目没有可用回归命令时，通过 `regression` 的 `generate` 模式启动对话。助手会在现有测试框架内建立最小的确定性测试基础设施，遵循以下边界：
+
+- 只固定真实运行之外的不确定边界（模型流、HTTP、时钟等），真实入口、业务逻辑、工具和持久化继续执行；
+- 输入 fixture 和期望输出证据保持可追溯，错误、取消和无法由真实模型复现的情况显式声明；
+- 只标准化已知不稳定 ID、时间和路径，保留未预期字段；
+- 缺失、未使用、孤立或未清理的 fixture 直接失败，不自动更新快照；
+- 创建或更新影响面清单，并验证回放命令在期望值变化时确实会失败；
+- 不在生成阶段调用真实录制，也不提交代码或创建 PR。
+
+生成成功后，宿主会把对话返回的 `regression` 配置或重新识别到的脚本写入项目配置；如果项目中已有回归配置，则保留既有设置。生成结果和测试文档路径写入运行记录。
 
 ## 覆盖率门禁
 
@@ -174,7 +248,7 @@ $DSH_HOME/state/auto-testing/<profile>/
 <stateDir>/
   state.json                 # 多项目配置、每个项目的 PR 基线、最近运行（不含凭据）
   runs/<run-id>/
-    prompt.md                # unit 运行发给生成对话的提示
+    prompt.md                # unit/regression 生成对话的提示
     result.json              # 结构化结果（生成对话或验证进程写入）
     coverage.json            # 结构化覆盖率结果与门禁（启用覆盖率时）
     report.md                # 统一的可读运行报告
@@ -185,7 +259,7 @@ $DSH_HOME/state/auto-testing/<profile>/
   worktrees/<run-id>/        # PR 验证期间的临时 worktree
 ```
 
-`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、测试命令、覆盖率设置、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。运行记录中的 `testFiles`、`unitDocPath`、`reportPath`、`resultPath`、`coveragePath`、`stdoutLogPath` 和 `stderrLogPath` 构成侧边栏可查看的测试资产和日志；查看接口只允许读取该次运行登记过的文件。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
+`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、测试命令、覆盖率设置、回归设置与最近验证状态、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。运行记录中的 `testFiles`、`unitDocPath`、`reportPath`、`resultPath`、`coveragePath`、`stdoutLogPath` 和 `stderrLogPath` 构成侧边栏可查看的测试资产和日志；查看接口只允许读取该次运行登记过的文件。回归运行还会记录命令类型、全量/选测、选中的测试、影响面原因、fixture 变更和意外写入；这些内容在 `result.json` 和 `report.md` 中可追溯。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
 
 ## 配置项
 
@@ -198,7 +272,7 @@ bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
 | `generateTimeoutMinutes` | `30` | 生成对话的超时，1–240 分钟 |
 | `verifyTimeoutMinutes` | `20` | 直接验证/PR 验证命令的超时，1–240 分钟 |
 
-项目级的 `coverage`、`prWatch` 与 `codeWatch`/`codeIntervalMinutes` 在侧边栏或 `auto_testing` 的 `configure` 动作中设置，不属于上面的 Host 级配置。
+项目级的 `coverage`、`regression`、`prWatch` 与 `codeWatch`/`codeIntervalMinutes` 在侧边栏或 `auto_testing` 的 `configure` 动作中设置，不属于上面的 Host 级配置。
 
 示例（写入 profile patch）：
 
@@ -231,9 +305,10 @@ index.js                  Host 入口：工具、HTTP API、配置、服务生�
 client.js                 浏览器侧边栏（无 JSX，无 Harness Client 包导入）
 src/core.js               纯函数：项目/本地项目规范化、旧状态迁移、命令识别、结果校验、计数解析、PR 去重
 src/coverage.js           覆盖率报告解析（Istanbul/coverage.py/LCOV）、报告发现与阈值门禁
+src/regression.js         回归命令识别、设置校验、影响面清单、PR 选测与安全回退
 src/code-watch.js         本地源码快照、变化分类与 diff 摘要
 src/store.js              JSON 状态持久化、损坏恢复
-src/runner.js             运行队列、生成对话、直接验证子进程、PR 轮询、报告
+src/runner.js             运行队列、生成对话、直接验证子进程、回归审计、PR 轮询、报告
 src/gh.js                 gh 定位、gh PR 列表读取、PR 规范化
 src/git.js                PR head 拉取、worktree 创建/移除
 test/                     Node 内置测试运行器下的单元测试
@@ -281,6 +356,7 @@ GitHub Actions 现在包含两个 job：`unit` 运行插件的 Node 单元测试
 - 仓库链接解析与拒绝；
 - 项目设置校验、路径约束、命令识别；
 - 覆盖率报告解析、自动发现、结构化结果与总/按文件阈值门禁；
+- 回归命令识别、影响面清单、安全回退、录制/刷新写入审计与 PR 回归排队；
 - 多项目状态迁移、本地项目识别/自动登记、项目切换；
 - 对话工具按当前工作目录或显式目录选择本地项目，并排队到当前对话后续轮次；
 - 本地代码变化快照、路径过滤、增删改分类和 diff 摘要；
@@ -302,13 +378,14 @@ GitHub Actions 现在包含两个 job：`unit` 运行插件的 Node 单元测试
 - [x] 对话触发测试在当前对话后续轮次执行，不新开会话
 - [x] 可选本地代码变化检查，并在变化时新开测试对话
 - [x] 按项目显示测试资产、报告与测试日志查看
-- [x] `auto_testing` 工具（生成 / 验证 / 状态 / 配置 / PR 检查）
+- [x] `auto_testing` 工具（单元生成 / 验证 / 回归 / 状态 / 配置 / PR 检查）
 - [x] 从对话触发时在当前对话继续生成测试；侧边栏/代码变化新开对话
 - [x] 直接运行单元测试命令
 - [x] PR 每个新 head 触发单元测试验证
+- [x] 回归测试接入（项目回归命令、录制/刷新、PR 影响面选测与安全回退）
 - [ ] 组合测试
 - [ ] 真实 API e2e
-- [ ] 会话快照回归
+- [ ] 会话快照专用适配器/引擎
 - [ ] 浏览器 e2e
 - [ ] 性能基准
 - [ ] PR 全套测试矩阵与结果汇总

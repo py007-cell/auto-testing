@@ -1,11 +1,15 @@
 /** Run queue, DSH conversation runner, direct unit-test runner, and PR polling. */
 import { execFile, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, rmdirSync, statSync, writeFileSync,
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
   SESSION_PREFIX,
   DEFAULT_CODE_INTERVAL_SECONDS,
   buildGeneratePrompt,
+  buildRegressionGeneratePrompt,
   deriveProjectName,
   detectTestCommand,
   directoriesEqual,
@@ -27,10 +31,16 @@ import {
   validateTestResult,
   withExtraPath,
 } from './core.js'
+import {
+  buildSelectedRegressionCommand,
+  detectRegressionSettings,
+  readRegressionManifest,
+  selectRegressionPlan,
+} from './regression.js'
 import { checkProjectCode, clearCodeSnapshot } from './code-watch.js'
 import { collectCoverage, coverageGateMessage, snapshotCoverageReports } from './coverage.js'
-import { findGh, listOpenPrs } from './gh.js'
-import { createPrWorktree, removeWorktree } from './git.js'
+import { findGh, listOpenPrs, listPrFiles } from './gh.js'
+import { createPrWorktree, removeWorktree, runGit } from './git.js'
 
 const nowIso = () => new Date().toISOString()
 const LOG_CAPTURE = 4 * 1024 * 1024
@@ -72,6 +82,119 @@ function capture(limit) {
       return truncated ? `…[earlier output truncated]…\n${value}` : value
     },
   }
+}
+
+function fileFingerprint(file) {
+  try {
+    const info = lstatSync(file)
+    if (info.isSymbolicLink()) {
+      return createHash('sha256').update(`link:${readlinkSync(file)}`).digest('hex')
+    }
+    if (!info.isFile()) return ''
+    return createHash('sha256').update(readFileSync(file)).digest('hex')
+  } catch {
+    return ''
+  }
+}
+
+function projectRelativePath(value) {
+  const path = String(value ?? '').trim().replaceAll('\\', '/').replace(/^\.\//, '')
+  if (!path || path.startsWith('/') || path.split('/').includes('..')) return ''
+  return path
+}
+
+function insideAnyDirectory(path, directories) {
+  return directories.some(directory => path === directory || path.startsWith(`${directory}/`))
+}
+
+async function captureGitDirtyState(cwd) {
+  try {
+    await runGit(['rev-parse', '--is-inside-work-tree'], { cwd, timeoutMs: 30_000 })
+    const prefix = await runGit(['rev-parse', '--show-prefix'], { cwd, timeoutMs: 30_000 })
+    const raw = await runGit([
+      '-c', 'status.relativePaths=false',
+      'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.',
+    ], { cwd, timeoutMs: 60_000, trim: false })
+    const files = new Map()
+    const tokens = raw.split('\0')
+    for (let index = 0; index < tokens.length; index++) {
+      const token = tokens[index]
+      if (!token) continue
+      const code = token.slice(0, 2)
+      let path = token.slice(3)
+      if (code.includes('R') || code.includes('C')) index++
+      if (prefix) {
+        if (!path.startsWith(prefix)) continue
+        path = path.slice(prefix.length)
+      }
+      path = projectRelativePath(path)
+      if (!path) continue
+      files.set(path, { code, hash: fileFingerprint(join(cwd, path)) })
+    }
+    return { supported: true, files }
+  } catch {
+    return { supported: false, files: new Map() }
+  }
+}
+
+async function projectGitPrefix(cwd) {
+  try {
+    return await runGit(['rev-parse', '--show-prefix'], { cwd, timeoutMs: 30_000 })
+  } catch {
+    return null
+  }
+}
+
+function captureFixtureFiles(cwd, fixtureDirs) {
+  const files = new Map()
+  const visit = (absolute, relativeDirectory) => {
+    let entries
+    try { entries = readdirSync(absolute, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      const relativePath = projectRelativePath(`${relativeDirectory}/${entry.name}`)
+      if (!relativePath) continue
+      const child = join(absolute, entry.name)
+      if (entry.isDirectory()) {
+        visit(child, relativePath)
+      } else if (entry.isFile() || entry.isSymbolicLink()) {
+        files.set(relativePath, { code: '', hash: fileFingerprint(child) })
+      }
+    }
+  }
+  for (const directory of fixtureDirs) {
+    const root = join(cwd, directory)
+    try {
+      if (!statSync(root).isDirectory()) continue
+    } catch { continue }
+    visit(root, directory)
+  }
+  return files
+}
+
+function auditChanges(before, after) {
+  const changes = []
+  for (const [path, entry] of after.files) {
+    const prior = before.files.get(path)
+    if (prior && prior.hash === entry.hash) continue
+    const status = entry.code.includes('D')
+      ? 'deleted'
+      : !prior
+        ? (entry.code === '' || entry.code.startsWith('??') || entry.code.startsWith('A') ? 'added' : 'modified')
+        : 'modified'
+    changes.push({ path, status })
+  }
+  for (const [path, entry] of before.files) {
+    if (after.files.has(path)) continue
+    changes.push({ path, status: entry.code.includes('D') ? 'deleted' : 'modified' })
+  }
+  return changes.sort((left, right) => left.path.localeCompare(right.path))
+}
+
+async function captureRegressionAudit(cwd, fixtureDirs) {
+  const git = await captureGitDirtyState(cwd)
+  if (git.supported) return { mode: 'git', files: git.files }
+  if (fixtureDirs.length) return { mode: 'fixtures-only', files: captureFixtureFiles(cwd, fixtureDirs) }
+  return { mode: 'none', files: new Map() }
 }
 
 /**
@@ -291,7 +414,7 @@ export class AutoTesting {
       mode: run.mode,
       trigger: run.trigger,
       status: run.status,
-      type: 'unit',
+      type: run.type === 'regression' ? 'regression' : 'unit',
       title: run.title,
       focus: run.focus ?? '',
       projectId: run.projectId ?? runProject?.id ?? null,
@@ -321,6 +444,7 @@ export class AutoTesting {
       command: run.command ?? '',
       coverage: run.coverage ?? null,
       coveragePath: run.coveragePath ?? null,
+      regression: run.regression ?? null,
       testFiles: run.testFiles ?? [],
       unitDoc: run.unitDoc ?? null,
       unitDocPath: run.unitDocPath ?? null,
@@ -366,6 +490,7 @@ export class AutoTesting {
       watcher: project?.watcher ?? this.emptyWatcher(),
       capabilities: {
         unit: true,
+        regression: true,
         combination: false,
         api_e2e: false,
         session_snapshot: false,
@@ -448,11 +573,22 @@ export class AutoTesting {
     } else {
       codeWatchInput = input.codeWatch
     }
+    let regressionInput
+    if (input.regression === undefined) {
+      regressionInput = previous && directoriesEqual(previous.directory, directoryInput)
+        ? previous.regression
+        : undefined
+    } else if (previous?.regression && input.regression && typeof input.regression === 'object' && !Array.isArray(input.regression)) {
+      regressionInput = { ...previous.regression, ...input.regression }
+    } else {
+      regressionInput = input.regression
+    }
     const normalized = normalizeProject({
       repo: repoInput,
       directory: directoryInput,
       testCommand: commandInput,
       coverage: coverageInput,
+      ...(regressionInput === undefined ? {} : { regression: regressionInput }),
       prWatch: watchInput,
       codeWatch: codeWatchInput,
       ...(input.codeIntervalMinutes === undefined ? {} : { codeIntervalMinutes: input.codeIntervalMinutes }),
@@ -469,6 +605,10 @@ export class AutoTesting {
         directory: normalized.directory,
         testCommand: normalized.testCommand,
         coverage: normalized.coverage,
+        regression: normalized.regression,
+        regressionState: {
+          verifiedAt: null, verifiedCommand: '', lastRunId: null, lastStatus: null, lastRunAt: null, lastMode: null,
+        },
         prWatch: normalized.prWatch,
         codeWatch: {
           ...normalized.codeWatch,
@@ -484,12 +624,21 @@ export class AutoTesting {
       const resetTracking = project.repo !== normalized.repo || directoryChanged
       const previousCodeWatch = project.codeWatch && typeof project.codeWatch === 'object' ? project.codeWatch : {}
       resetCodeWatch = directoryChanged || (previousCodeWatch.enabled === true) !== (normalized.codeWatch.enabled === true)
+      const previousRegression = JSON.stringify(project.regression ?? null)
+      const nextRegression = JSON.stringify(normalized.regression)
+      const regressionChanged = previousRegression !== nextRegression
       project.name = deriveProjectName(normalized)
       project.repo = normalized.repo
       project.repoUrl = normalized.repoUrl
       project.directory = normalized.directory
       project.testCommand = normalized.testCommand
       project.coverage = normalized.coverage
+      project.regression = normalized.regression
+      if (regressionChanged || !project.regressionState || typeof project.regressionState !== 'object') {
+        project.regressionState = {
+          verifiedAt: null, verifiedCommand: '', lastRunId: null, lastStatus: null, lastRunAt: null, lastMode: null,
+        }
+      }
       project.prWatch = normalized.prWatch
       project.codeWatch = {
         ...normalized.codeWatch,
@@ -522,11 +671,12 @@ export class AutoTesting {
    * Pick the project for a chat action, or register the local directory
    * currently open in the conversation when it has not been configured yet.
    */
-  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, coverage, prWatch, codeWatch, codeIntervalMinutes } = {}) {
+  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, coverage, regression, prWatch, codeWatch, codeIntervalMinutes } = {}) {
     const patch = {}
     if (repo !== undefined) patch.repo = repo
     if (testCommand !== undefined) patch.testCommand = testCommand
     if (coverage !== undefined) patch.coverage = coverage
+    if (regression !== undefined) patch.regression = regression
     if (prWatch !== undefined) patch.prWatch = prWatch
     if (codeWatch !== undefined) patch.codeWatch = codeWatch
     if (codeIntervalMinutes !== undefined) patch.codeIntervalMinutes = codeIntervalMinutes
@@ -569,6 +719,7 @@ export class AutoTesting {
         repo: repo === undefined ? '' : repo,
         ...(testCommand === undefined ? {} : { testCommand }),
         ...(coverage === undefined ? {} : { coverage }),
+        ...(regression === undefined ? {} : { regression }),
         ...(prWatch === undefined ? {} : { prWatch }),
         ...(codeWatch === undefined ? {} : { codeWatch }),
         ...(codeIntervalMinutes === undefined ? {} : { codeIntervalMinutes }),
@@ -586,26 +737,33 @@ export class AutoTesting {
   /* ---------------------------------------------------------------- run queue */
 
   createRun({
-    mode, trigger, focus = '', pr = null, projectId = this.state.selectedProjectId,
+    mode, type = 'unit', trigger, focus = '', pr = null, projectId = this.state.selectedProjectId,
     inline = false, sessionId = null, changeSummary = '', changeFiles = [],
   }) {
     const record = this.findProject(projectId)
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
     const project = publicProject(record)
-    const id = newRunId(mode === 'generate' ? 'gen' : 'ver')
+    const regression = type === 'regression'
+    const id = newRunId(mode === 'generate' ? (regression ? 'rgen' : 'gen') : (regression ? 'rver' : 'ver'))
     const label = pr ? (project.repo || project.name) : project.name
     let title
-    if (pr) title = `auto-testing · PR #${pr.number} · ${label}`
-    else title = `auto-testing · ${label} · ${id.slice(-6)}`
+    if (pr) title = regression
+      ? `auto-testing · regression · PR #${pr.number} · ${label}`
+      : `auto-testing · PR #${pr.number} · ${label}`
+    else title = regression
+      ? `auto-testing · ${label} · regression · ${id.slice(-6)}`
+      : `auto-testing · ${label} · ${id.slice(-6)}`
     title = title.slice(0, MAX_TITLE)
     const run = {
-      id, mode, trigger, type: 'unit', status: 'queued', title,
+      id, mode, trigger, type: regression ? 'regression' : 'unit', status: 'queued', title,
       focus: mode === 'generate' ? (typeof focus === 'string' ? focus.trim().slice(0, 2000) : '') : '',
       inline: inline === true,
       projectId: record.id,
       project: {
         id: project.id, name: project.name, repo: project.repo, repoUrl: project.repoUrl, directory: project.directory,
-        testCommand: project.testCommand, coverage: project.coverage, prWatch: project.prWatch, local: project.local,
+        testCommand: project.testCommand, coverage: project.coverage,
+        regression: project.regression, regressionState: project.regressionState,
+        prWatch: project.prWatch, local: project.local,
       },
       pr: pr ? {
         number: pr.number, title: pr.title, url: pr.url, headSha: pr.headSha,
@@ -620,6 +778,7 @@ export class AutoTesting {
       createdAt: nowIso(), startedAt: null, finishedAt: null,
       summary: '', error: '', tests: null, command: '', testFiles: [], unitDoc: null, unitDocPath: null,
       coverage: null, coveragePath: null,
+      regression: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
       stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
     }
@@ -656,6 +815,71 @@ export class AutoTesting {
 
   queueVerify({ trigger = 'sidebar', projectId = this.state.selectedProjectId } = {}) {
     const run = this.createRun({ mode: 'verify', trigger, projectId })
+    this.persist()
+    this.pump()
+    return this.getRun(run.id)
+  }
+
+  queueRegressionGenerate({
+    trigger = 'sidebar', focus = '', projectId = this.state.selectedProjectId,
+    inline = false, sessionId = null,
+  } = {}) {
+    if (inline && !(typeof sessionId === 'string' && sessionId)) {
+      throw new Error('An inline regression-test run needs the current conversation session')
+    }
+    const run = this.createRun({
+      mode: 'generate', type: 'regression', trigger, focus, projectId, inline, sessionId,
+    })
+    this.persist()
+    this.pump()
+    return this.getRun(run.id)
+  }
+
+  queueRegressionVerify({ trigger = 'sidebar', projectId = this.state.selectedProjectId } = {}) {
+    const project = this.findProject(projectId)
+    if (!project) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    const command = project.regression?.replayCommand ?? ''
+    if (!command) {
+      throw new Error('No regression replay command is configured. Run action regression with mode generate to create a suite, or configure regression.replayCommand.')
+    }
+    const run = this.createRun({ mode: 'verify', type: 'regression', trigger, projectId })
+    this.persist()
+    this.pump()
+    return this.getRun(run.id)
+  }
+
+  queueRegressionMaintenance({
+    mode, trigger = 'sidebar', projectId = this.state.selectedProjectId, confirm = false,
+  } = {}) {
+    if (mode !== 'record' && mode !== 'refresh') throw new Error('Regression maintenance mode must be record or refresh')
+    if (trigger !== 'sidebar' && trigger !== 'chat') {
+      throw new Error('Recording or refreshing regression fixtures is only available from a local sidebar or chat action')
+    }
+    if (!confirm) {
+      throw new Error(`Regression ${mode} changes fixtures and requires explicit confirmation`)
+    }
+    const project = this.findProject(projectId)
+    if (!project) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    const command = mode === 'record' ? project.regression?.recordCommand : project.regression?.refreshCommand
+    if (!command) {
+      throw new Error(`No regression ${mode} command is configured for this project`)
+    }
+    if (!Array.isArray(project.regression?.fixtureDirs) || project.regression.fixtureDirs.length === 0) {
+      throw new Error('Configure regression.fixtureDirs before recording or refreshing fixtures')
+    }
+    // Record and refresh replace fixture evidence; a later full replay must verify
+    // the new baseline before PR selection can use it again.
+    project.regressionState = {
+      verifiedAt: null,
+      verifiedCommand: '',
+      lastRunId: project.regressionState?.lastRunId ?? null,
+      lastStatus: project.regressionState?.lastStatus ?? null,
+      lastRunAt: project.regressionState?.lastRunAt ?? null,
+      lastMode: project.regressionState?.lastMode ?? null,
+    }
+    project.updatedAt = nowIso()
+    this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
+    const run = this.createRun({ mode, type: 'regression', trigger, projectId })
     this.persist()
     this.pump()
     return this.getRun(run.id)
@@ -839,6 +1063,14 @@ export class AutoTesting {
     for (const pr of step.newPrs) {
       const run = this.createRun({ mode: 'verify', trigger: 'pr', pr, projectId: project.id })
       newRunIds.push(run.id)
+      if (project.regression?.enabled === true
+        && project.regression?.runOnPr !== false
+        && project.regression?.replayCommand) {
+        const regressionRun = this.createRun({
+          mode: 'verify', type: 'regression', trigger: 'pr', pr, projectId: project.id,
+        })
+        newRunIds.push(regressionRun.id)
+      }
     }
     try { this.persist() } catch (error) {
       this.logger?.warn?.('auto-testing could not save a PR check: %s', errorMessage(error))
@@ -957,7 +1189,7 @@ export class AutoTesting {
     const directory = this.runDir(run.id)
     mkdirSync(directory, { recursive: true })
     const coverageSettings = run.project?.coverage
-    run.coverageBefore = coverageSettings?.enabled === true
+    run.coverageBefore = run.type !== 'regression' && coverageSettings?.enabled === true
       ? snapshotCoverageReports(project.directory, coverageSettings.report)
       : null
     const runtime = findRuntimePaths()
@@ -979,11 +1211,16 @@ export class AutoTesting {
     try { await this.ctx.sessionController.rename({ sessionId: run.sessionId, title: run.title }) } catch { /* The title is cosmetic. */ }
     const startSeq = Number(agent.session.snapshotEvents().at(-1)?.seq ?? 0)
     run.startSeq = startSeq
-    const prompt = buildGeneratePrompt({
-      project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-      runtime, platform: process.platform, configCommand: project.testCommand,
-      changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
-    })
+    const prompt = run.type === 'regression'
+      ? buildRegressionGeneratePrompt({
+          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
+          runtime, platform: process.platform,
+        })
+      : buildGeneratePrompt({
+          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
+          runtime, platform: process.platform, configCommand: project.testCommand,
+          changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
+        })
     writeFileSync(join(directory, 'prompt.md'), prompt, 'utf8')
     const resultFile = join(directory, 'result.json')
     rmSync(resultFile, { force: true })
@@ -997,7 +1234,8 @@ export class AutoTesting {
         content: [{ type: 'text', text: prompt }],
       }, this.lifetime.signal)
     } catch (error) {
-      throw new Error(`Could not submit the prompt to the unit-test conversation: ${errorMessage(error)}`)
+      const label = run.type === 'regression' ? 'regression-test' : 'unit-test'
+      throw new Error(`Could not submit the prompt to the ${label} conversation: ${errorMessage(error)}`)
     }
     if (this.stopped) return
     this.watchGenerate(run, agent)
@@ -1022,18 +1260,24 @@ export class AutoTesting {
     run.markerId = run.markerId || followupMessageId(run.id)
     run.resultSourceFile = resultFile
     run.startSeq = Number(agent.session?.snapshotEvents?.()?.at(-1)?.seq ?? 0)
-    const prompt = buildGeneratePrompt({
-      project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
-      runtime, platform: process.platform, configCommand: project.testCommand,
-      resultFile, inline: true, changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
-    })
+    const prompt = run.type === 'regression'
+      ? buildRegressionGeneratePrompt({
+          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
+          runtime, platform: process.platform, resultFile, inline: true,
+        })
+      : buildGeneratePrompt({
+          project: { ...publicProject(project) }, run, stateDir: this.config.stateDir, focus: run.focus,
+          runtime, platform: process.platform, configCommand: project.testCommand,
+          resultFile, inline: true, changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
+        })
     writeFileSync(join(directory, 'prompt.md'), prompt, 'utf8')
     this.persist()
     if (this.stopped) return
     try {
       await agent.followup(inlineFollowupMessage(run.id, prompt))
     } catch (error) {
-      throw new Error(`Could not queue the unit-test task in the current conversation: ${errorMessage(error)}`)
+      const label = run.type === 'regression' ? 'regression-test' : 'unit-test'
+      throw new Error(`Could not queue the ${label} task in the current conversation: ${errorMessage(error)}`)
     }
     if (this.stopped) return
     this.watchGenerate(run, agent)
@@ -1151,14 +1395,16 @@ export class AutoTesting {
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
-        summary: 'The unit-test conversation ended without a result.',
+        summary: `The ${run.type === 'regression' ? 'regression-test' : 'unit-test'} conversation ended without a result.`,
         error: `The session finished without writing ${sourceFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
       return
     }
     try {
+      const isRegression = run.type === 'regression'
       const value = validateTestResult(readFileSync(sourceFile, 'utf8'), {
         requireCounts: true, requireUnitDoc: true, allowSkipped: run.trigger === 'change',
+        allowRegression: isRegression, testLabel: isRegression ? 'regression' : 'unit',
       })
       let unitDocPath = null
       if (value.status !== 'skipped') {
@@ -1176,7 +1422,7 @@ export class AutoTesting {
       let coverage = null
       let coveragePath = null
       const coverageSettings = run.project?.coverage
-      if (value.status !== 'skipped' && coverageSettings?.enabled === true) {
+      if (!isRegression && value.status !== 'skipped' && coverageSettings?.enabled === true) {
         try {
           coverage = collectCoverage({
             root: run.project.directory,
@@ -1205,9 +1451,13 @@ export class AutoTesting {
       if (coverage || status !== value.status) {
         const final = validateTestResult({
           ...value, status, summary, error,
-        }, { requireCounts: true, requireUnitDoc: true, allowSkipped: run.trigger === 'change' })
+        }, {
+          requireCounts: true, requireUnitDoc: true, allowSkipped: run.trigger === 'change',
+          allowRegression: isRegression, testLabel: isRegression ? 'regression' : 'unit',
+        })
         writeFileSync(resultPath, `${JSON.stringify(coverage ? { ...final, coverage } : final, null, 2)}\n`, 'utf8')
       }
+      if (isRegression && status === 'passed') this.applyGeneratedRegression(run, value.regression)
       this.unwatchGenerate(runId)
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
@@ -1234,10 +1484,30 @@ export class AutoTesting {
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
         status: 'error',
-        summary: 'The unit-test conversation returned an invalid result.',
+        summary: `The ${run.type === 'regression' ? 'regression-test' : 'unit-test'} conversation returned an invalid result.`,
         error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
     }
+  }
+
+  applyGeneratedRegression(run, settings) {
+    const project = this.findProject(run.projectId)
+    if (!project) return
+    if (project.regression?.replayCommand) return
+    const next = settings ?? detectRegressionSettings(project.directory)
+    if (!next?.enabled || !next.replayCommand) return
+    project.regression = next
+    project.regressionState = {
+      verifiedAt: null,
+      verifiedCommand: '',
+      lastRunId: run.id,
+      lastStatus: 'passed',
+      lastRunAt: nowIso(),
+      lastMode: 'generate',
+    }
+    project.updatedAt = nowIso()
+    this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
+    this.persist()
   }
 
   cleanupInlineResultSource(run) {
@@ -1266,7 +1536,22 @@ export class AutoTesting {
 
   /* ---------------------------------------------------------------- direct verification */
 
+  async checkoutPullRequest(run) {
+    return createPrWorktree({
+      repo: run.project.repo, projectDir: run.project.directory, runId: run.id, pr: run.pr,
+      stateDir: this.config.stateDir, ghPath: this.ghPath,
+    })
+  }
+
+  async pullRequestFiles(run) {
+    return listPrFiles(this.ghPath, run.project.repo, run.pr.number)
+  }
+
   async verifyRun(run) {
+    if (run.type === 'regression') {
+      await this.verifyRegressionRun(run)
+      return
+    }
     const directory = this.runDir(run.id)
     mkdirSync(directory, { recursive: true })
     let worktree = null
@@ -1276,10 +1561,7 @@ export class AutoTesting {
     try {
       let cwd = run.project.directory
       if (run.pr) {
-        worktree = await createPrWorktree({
-          repo: run.project.repo, projectDir: run.project.directory, runId: run.id, pr: run.pr,
-          stateDir: this.config.stateDir, ghPath: this.ghPath,
-        })
+        worktree = await this.checkoutPullRequest(run)
         cwd = worktree.cwd
         run.worktreePath = worktree.worktreePath
         run.worktreeRoot = worktree.root
@@ -1405,6 +1687,253 @@ export class AutoTesting {
     }
   }
 
+  async verifyRegressionRun(run) {
+    const directory = this.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    let worktree = null
+    let command = ''
+    let outcome = null
+    let failure = null
+    try {
+      let cwd = run.project.directory
+      if (run.pr) {
+        worktree = await this.checkoutPullRequest(run)
+        cwd = worktree.cwd
+        run.worktreePath = worktree.worktreePath
+        run.worktreeRoot = worktree.root
+        run.worktreeRemoved = false
+        run.pr = { ...run.pr, headSha: worktree.headSha }
+        this.persist()
+      }
+      const config = run.project?.regression && typeof run.project.regression === 'object'
+        ? run.project.regression
+        : {}
+      const mode = run.mode
+      const fixtureDirs = Array.isArray(config.fixtureDirs) ? config.fixtureDirs : []
+      let plan = {
+        mode: 'full',
+        reasonCode: mode === 'verify' ? 'local-full' : 'maintenance-full',
+        reason: mode === 'verify' ? 'local verification runs the full replay command' : `${mode} runs the full fixture command`,
+        selected: [], alwaysRun: [], capabilities: [], unknown: [], ignored: [],
+      }
+      let selectionError = ''
+      if (mode === 'verify' && run.pr) {
+        const project = this.findProject(run.projectId)
+        const verified = project?.regression?.replayCommand === config.replayCommand
+          && !!project?.regressionState?.verifiedAt
+          && project.regressionState.verifiedCommand === config.replayCommand
+        if (!verified) {
+          plan = { ...plan, reasonCode: 'unverified', reason: 'the full regression suite has not passed yet' }
+        } else if (!config.selectCommand) {
+          plan = { ...plan, reasonCode: 'no-select-command', reason: 'no selected-test command is configured' }
+        } else {
+          const manifest = readRegressionManifest(cwd, config.manifest)
+          if (!manifest.ok) {
+            plan = { ...plan, reasonCode: 'no-manifest', reason: manifest.error }
+          } else {
+            let changedFiles = null
+            try {
+              changedFiles = await this.pullRequestFiles(run)
+            } catch (error) {
+              selectionError = errorMessage(error)
+            }
+            if (changedFiles === null) {
+              plan = { ...plan, reasonCode: 'no-changed-files', reason: selectionError || 'the pull request changed-file list is unavailable' }
+            } else {
+              const prefix = await projectGitPrefix(cwd)
+              const relative = prefix === null
+                ? null
+                : changedFiles.map(file => prefix && !file.startsWith(prefix) ? null : file.slice(prefix.length))
+              if (relative === null || relative.some(file => file === null)) {
+                plan = {
+                  ...plan,
+                  reasonCode: 'outside-project-change',
+                  reason: prefix === null
+                    ? 'could not determine the project path inside its git repository'
+                    : 'the pull request changes files outside the configured project directory',
+                }
+              } else {
+                plan = selectRegressionPlan({
+                  manifest: manifest.manifest,
+                  changedFiles: relative,
+                  verified: true,
+                  selectCommand: config.selectCommand,
+                })
+                plan.changedFiles = relative
+                plan.manifest = config.manifest
+              }
+            }
+          }
+        }
+      }
+      if (plan.mode === 'selected') {
+        command = config.selectCommand.includes('{tests}')
+          ? buildSelectedRegressionCommand(config.selectCommand, plan.selected)
+          : ''
+      } else if (mode === 'verify') {
+        command = config.replayCommand ?? ''
+      } else {
+        command = mode === 'record' ? (config.recordCommand ?? '') : (config.refreshCommand ?? '')
+      }
+      if (!command) {
+        const field = mode === 'record' ? 'recordCommand' : mode === 'refresh' ? 'refreshCommand' : 'replayCommand'
+        throw new Error(`No regression ${field.replace(/Command$/, '')} command is configured for this project`)
+      }
+      run.command = command
+      run.regression = {
+        commandKind: mode === 'record' ? 'record' : mode === 'refresh' ? 'refresh' : 'replay',
+        full: plan.mode !== 'selected',
+        reasonCode: plan.reasonCode,
+        reason: plan.reason,
+        selected: plan.selected ?? [],
+        alwaysRun: plan.alwaysRun ?? [],
+        capabilities: plan.capabilities ?? [],
+        changedFiles: plan.changedFiles ?? [],
+        unknown: plan.unknown ?? [],
+        ignored: plan.ignored ?? [],
+        manifest: config.manifest ?? 'regression.manifest.json',
+        selectionError,
+        auditMode: 'pending',
+        fixtureChanges: [],
+        unexpectedChanges: [],
+      }
+      this.persist()
+      const nodeModulesBin = join(cwd, 'node_modules', '.bin')
+      const runtime = this.findRuntime()
+      const env = withExtraPath(process.env, [nodeModulesBin, ...runtime.paths])
+      const before = await captureRegressionAudit(cwd, fixtureDirs)
+      const started = Date.now()
+      const result = await this.runCommand(command, cwd, env, this.config.verifyTimeoutMs)
+      const after = await captureRegressionAudit(cwd, fixtureDirs)
+      const changes = auditChanges(before, after)
+      const fixtureChanges = mode === 'verify'
+        ? []
+        : changes.filter(change => insideAnyDirectory(change.path, fixtureDirs))
+      const unexpectedChanges = mode === 'verify'
+        ? changes
+        : changes.filter(change => !insideAnyDirectory(change.path, fixtureDirs))
+      const stdoutLog = join(directory, 'stdout.log')
+      const stderrLog = join(directory, 'stderr.log')
+      writeFileSync(stdoutLog, result.stdout, 'utf8')
+      writeFileSync(stderrLog, result.stderr, 'utf8')
+      if (result.spawnError) throw new Error(`The regression process could not start: ${result.spawnError}`)
+      const tests = parseTestCounts(`${result.stdout}\n${result.stderr}`)
+      const noTests = !!tests && tests.total === 0
+      let status = !result.timedOut && result.code === 0 && !(tests && tests.failed > 0) && !noTests ? 'passed' : 'failed'
+      let error = ''
+      if (result.timedOut) error = `The regression command did not finish within ${Math.round(this.config.verifyTimeoutMs / 60_000)} minutes.`
+      else if (noTests) error = 'The regression command reported zero tests.'
+      else if (status === 'failed' && !(tests && tests.failed > 0)) {
+        error = `The regression command exited with code ${result.code ?? 'unknown'}${result.signal ? ` (signal ${result.signal})` : ''}.`
+      }
+      if (status === 'passed' && unexpectedChanges.length > 0) {
+        status = 'failed'
+        error = mode === 'verify'
+          ? `The regression replay changed project files, although replay must be read-only: ${unexpectedChanges.slice(0, 8).map(change => change.path).join(', ')}`
+          : `The regression ${mode} changed files outside fixtureDirs: ${unexpectedChanges.slice(0, 8).map(change => change.path).join(', ')}`
+      }
+      let summary = result.timedOut ? 'The regression command timed out.'
+        : status === 'passed'
+          ? mode === 'record'
+            ? `Regression fixtures recorded: ${fixtureChanges.length} file(s) changed.`
+            : mode === 'refresh'
+              ? `Regression expectations refreshed: ${fixtureChanges.length} file(s) changed.`
+              : plan.mode === 'selected'
+                ? `Selected regression tests passed: ${(tests ? `${tests.passed}/${tests.total}` : `${plan.selected.length}`)}.`
+                : tests
+                  ? `Regression tests passed: ${tests.passed}/${tests.total} tests.`
+                  : 'The regression replay command completed successfully.'
+          : tests && tests.failed > 0
+            ? `Regression tests failed: ${tests.failed} failed, ${tests.passed} passed.`
+            : error || `The regression command failed${result.code !== null ? ` with exit code ${result.code}` : ''}.`
+      run.regression = {
+        ...run.regression,
+        auditMode: before.mode,
+        fixtureChanges,
+        unexpectedChanges,
+      }
+      outcome = {
+        status, command, tests, summary, error,
+        stdout: result.stdout, stderr: result.stderr, exitCode: result.code, signal: result.signal,
+        timedOut: result.timedOut, durationMs: Date.now() - started, stdoutLog, stderrLog,
+      }
+    } catch (error) {
+      failure = error
+    } finally {
+      if (worktree) {
+        try {
+          run.worktreeRemoved = await removeWorktree(worktree)
+        } catch (error) {
+          this.logger?.warn?.('auto-testing could not remove its PR worktree: %s', errorMessage(error))
+        }
+      }
+    }
+    if (this.stopped) return
+    if (failure) {
+      this.finishRun(run.id, {
+        status: 'error', summary: 'The regression command could not run.',
+        error: errorMessage(failure), command: command || run.command || '',
+      })
+      return
+    }
+    try {
+      const validated = validateTestResult({
+        status: outcome.status, command: outcome.command, tests: outcome.tests,
+        testFiles: [], unitDoc: '', summary: outcome.summary, error: outcome.error, codeFlow: [],
+      }, { testLabel: 'regression' })
+      const project = this.findProject(run.projectId)
+      if (project) {
+        const current = project.regressionState && typeof project.regressionState === 'object'
+          ? project.regressionState
+          : {}
+        const mode = run.mode
+        let verifiedAt = current.verifiedAt ?? null
+        let verifiedCommand = current.verifiedCommand ?? ''
+        if (mode === 'record' || mode === 'refresh') {
+          verifiedAt = null
+          verifiedCommand = ''
+        } else if (run.type === 'regression' && mode === 'verify' && run.regression?.full === true) {
+          if (validated.status === 'passed') {
+            verifiedAt = nowIso()
+            verifiedCommand = run.project?.regression?.replayCommand ?? ''
+          } else {
+            verifiedAt = null
+            verifiedCommand = ''
+          }
+        }
+        project.regressionState = {
+          verifiedAt,
+          verifiedCommand,
+          lastRunId: run.id,
+          lastStatus: validated.status,
+          lastRunAt: nowIso(),
+          lastMode: mode,
+        }
+        project.updatedAt = nowIso()
+        this.state.projectRevision = Number(this.state.projectRevision ?? 0) + 1
+        this.persist()
+      }
+      const resultPath = join(directory, 'result.json')
+      writeFileSync(resultPath, `${JSON.stringify({ ...validated, regression: run.regression }, null, 2)}\n`, 'utf8')
+      this.finishRun(run.id, {
+        status: validated.status, command: validated.command, tests: validated.tests,
+        testFiles: [], unitDoc: null, unitDocPath: null,
+        summary: validated.summary, error: validated.error, resultPath,
+        coverage: null, coveragePath: null,
+        exitCode: outcome.exitCode, timedOut: outcome.timedOut, durationMs: outcome.durationMs,
+        stdoutTail: tail(outcome.stdout), stderrTail: tail(outcome.stderr),
+        stdoutLogPath: outcome.stdoutLog, stderrLogPath: outcome.stderrLog,
+        worktreeRemoved: worktree ? run.worktreeRemoved : false,
+        regression: run.regression,
+      })
+    } catch (error) {
+      this.finishRun(run.id, {
+        status: 'error', summary: 'The regression result could not be recorded.',
+        error: errorMessage(error),
+      })
+    }
+  }
+
   findRuntime() {
     const runtime = findRuntimePaths()
     this.runtime = runtime
@@ -1458,13 +1987,21 @@ export class AutoTesting {
   /* ---------------------------------------------------------------- reports */
 
   reportMarkdown(run) {
-    const mode = run.mode === 'generate'
-      ? (run.inline
-          ? 'generate unit tests in the current conversation'
-          : run.trigger === 'change'
-            ? 'generate unit tests in a new conversation after local code changes'
-            : 'generate unit tests in a new conversation')
-      : 'run the unit-test command'
+    const mode = run.type === 'regression'
+      ? run.mode === 'generate'
+        ? (run.inline ? 'generate regression tests in the current conversation' : 'generate regression tests in a new conversation')
+        : run.mode === 'record'
+          ? 'record regression fixtures'
+          : run.mode === 'refresh'
+            ? 'refresh regression expectations'
+            : 'run the regression replay command'
+      : run.mode === 'generate'
+        ? (run.inline
+            ? 'generate unit tests in the current conversation'
+            : run.trigger === 'change'
+              ? 'generate unit tests in a new conversation after local code changes'
+              : 'generate unit tests in a new conversation')
+        : 'run the unit-test command'
     const lines = [
       `# Auto testing run ${run.id}`, '',
       `- Status: **${run.status}**`,
@@ -1483,11 +2020,42 @@ export class AutoTesting {
     }
     if (run.sessionId) lines.push(`- Conversation: \`${run.sessionId}\``)
     if (run.command) lines.push(`- Command: \`${run.command}\``)
+    if (run.type === 'regression') lines.push(`- Suite type: regression`)
     if (run.tests) lines.push(`- Tests: ${run.tests.passed} passed, ${run.tests.failed} failed, ${run.tests.total} total`)
     if (run.durationMs !== undefined) lines.push(`- Duration: ${Math.round(Number(run.durationMs) / 1000)}s`)
     if (run.exitCode !== null && run.exitCode !== undefined) lines.push(`- Exit code: ${run.exitCode}${run.timedOut ? ' (timed out)' : ''}`)
     lines.push('', '## Summary', '', run.summary || run.error || '(none)', '')
     if (run.error) lines.push('## Error', '', '```text', run.error, '```', '')
+    if (run.type === 'regression' && run.regression) {
+      const regression = run.regression
+      lines.push('## Regression scope', '')
+      lines.push(`- Command kind: ${regression.commandKind ?? run.mode}`)
+      lines.push(`- Full replay: ${regression.full === false ? 'no' : 'yes'}`)
+      if (regression.reason) lines.push(`- Selection reason: ${regression.reason}`)
+      lines.push(`- Audit: ${regression.auditMode ?? 'unknown'}`)
+      if (Array.isArray(regression.selected) && regression.selected.length) {
+        lines.push('', '### Selected tests', '')
+        for (const test of regression.selected) lines.push(`- \`${test}\``)
+      }
+      if (Array.isArray(regression.capabilities) && regression.capabilities.length) {
+        lines.push('', '### Affected capabilities', '')
+        for (const capability of regression.capabilities) lines.push(`- ${capability}`)
+      }
+      if (Array.isArray(regression.unknown) && regression.unknown.length) {
+        lines.push('', '### Unmapped changes', '')
+        for (const file of regression.unknown) lines.push(`- \`${file}\``)
+      }
+      if (Array.isArray(regression.fixtureChanges) && regression.fixtureChanges.length) {
+        lines.push('', '### Fixture changes', '')
+        for (const change of regression.fixtureChanges) lines.push(`- ${change.status}: \`${change.path}\``)
+      }
+      if (Array.isArray(regression.unexpectedChanges) && regression.unexpectedChanges.length) {
+        lines.push('', '### Unexpected file changes', '')
+        for (const change of regression.unexpectedChanges) lines.push(`- ${change.status}: \`${change.path}\``)
+      }
+      if (regression.selectionError) lines.push('', `- Selection fallback detail: ${regression.selectionError}`)
+      lines.push('')
+    }
     if (run.coverage) {
       const coverage = run.coverage
       lines.push('## Coverage', '')

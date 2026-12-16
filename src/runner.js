@@ -28,6 +28,7 @@ import {
   withExtraPath,
 } from './core.js'
 import { checkProjectCode, clearCodeSnapshot } from './code-watch.js'
+import { collectCoverage, coverageGateMessage } from './coverage.js'
 import { findGh, listOpenPrs } from './gh.js'
 import { createPrWorktree, removeWorktree } from './git.js'
 
@@ -318,6 +319,8 @@ export class AutoTesting {
       error: run.error ?? '',
       tests: run.tests ?? null,
       command: run.command ?? '',
+      coverage: run.coverage ?? null,
+      coveragePath: run.coveragePath ?? null,
       testFiles: run.testFiles ?? [],
       unitDoc: run.unitDoc ?? null,
       unitDocPath: run.unitDocPath ?? null,
@@ -387,6 +390,7 @@ export class AutoTesting {
     add(run.resultPath)
     add(run.stdoutLogPath)
     add(run.stderrLogPath)
+    add(run.coveragePath)
     for (const file of run.testFiles ?? []) {
       try { allowed.add(resolveInside(run.project.directory, file)) } catch { /* The assistant may have returned an escaped path. */ }
     }
@@ -424,6 +428,11 @@ export class AutoTesting {
     const directoryInput = input.directory === undefined ? previous?.directory : input.directory
     const repoInput = input.repo === undefined ? (previous?.repo ?? '') : input.repo
     const commandInput = input.testCommand === undefined ? (previous?.testCommand ?? '') : input.testCommand
+    const coverageInput = input.coverage === undefined
+      ? previous?.coverage
+      : (input.coverage && typeof input.coverage === 'object' && !Array.isArray(input.coverage)
+          ? { ...(previous?.coverage ?? {}), ...input.coverage }
+          : input.coverage)
     const watchInput = input.prWatch === undefined
       ? (previous?.prWatch ?? { enabled: false, intervalSeconds: 60 })
       : (typeof input.prWatch === 'boolean'
@@ -443,6 +452,7 @@ export class AutoTesting {
       repo: repoInput,
       directory: directoryInput,
       testCommand: commandInput,
+      coverage: coverageInput,
       prWatch: watchInput,
       codeWatch: codeWatchInput,
       ...(input.codeIntervalMinutes === undefined ? {} : { codeIntervalMinutes: input.codeIntervalMinutes }),
@@ -458,6 +468,7 @@ export class AutoTesting {
         repoUrl: normalized.repoUrl,
         directory: normalized.directory,
         testCommand: normalized.testCommand,
+        coverage: normalized.coverage,
         prWatch: normalized.prWatch,
         codeWatch: {
           ...normalized.codeWatch,
@@ -478,6 +489,7 @@ export class AutoTesting {
       project.repoUrl = normalized.repoUrl
       project.directory = normalized.directory
       project.testCommand = normalized.testCommand
+      project.coverage = normalized.coverage
       project.prWatch = normalized.prWatch
       project.codeWatch = {
         ...normalized.codeWatch,
@@ -510,10 +522,11 @@ export class AutoTesting {
    * Pick the project for a chat action, or register the local directory
    * currently open in the conversation when it has not been configured yet.
    */
-  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, prWatch, codeWatch, codeIntervalMinutes } = {}) {
+  async resolveProjectTarget({ projectId, directory, cwd, repo, testCommand, coverage, prWatch, codeWatch, codeIntervalMinutes } = {}) {
     const patch = {}
     if (repo !== undefined) patch.repo = repo
     if (testCommand !== undefined) patch.testCommand = testCommand
+    if (coverage !== undefined) patch.coverage = coverage
     if (prWatch !== undefined) patch.prWatch = prWatch
     if (codeWatch !== undefined) patch.codeWatch = codeWatch
     if (codeIntervalMinutes !== undefined) patch.codeIntervalMinutes = codeIntervalMinutes
@@ -555,6 +568,7 @@ export class AutoTesting {
         directory: newDirectory,
         repo: repo === undefined ? '' : repo,
         ...(testCommand === undefined ? {} : { testCommand }),
+        ...(coverage === undefined ? {} : { coverage }),
         ...(prWatch === undefined ? {} : { prWatch }),
         ...(codeWatch === undefined ? {} : { codeWatch }),
         ...(codeIntervalMinutes === undefined ? {} : { codeIntervalMinutes }),
@@ -591,7 +605,7 @@ export class AutoTesting {
       projectId: record.id,
       project: {
         id: project.id, name: project.name, repo: project.repo, repoUrl: project.repoUrl, directory: project.directory,
-        testCommand: project.testCommand, prWatch: project.prWatch, local: project.local,
+        testCommand: project.testCommand, coverage: project.coverage, prWatch: project.prWatch, local: project.local,
       },
       pr: pr ? {
         number: pr.number, title: pr.title, url: pr.url, headSha: pr.headSha,
@@ -605,6 +619,7 @@ export class AutoTesting {
       sessionId: inline && typeof sessionId === 'string' && sessionId ? sessionId : null,
       createdAt: nowIso(), startedAt: null, finishedAt: null,
       summary: '', error: '', tests: null, command: '', testFiles: [], unitDoc: null, unitDocPath: null,
+      coverage: null, coveragePath: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
       stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
     }
@@ -1151,20 +1166,58 @@ export class AutoTesting {
       const testFiles = value.testFiles.map(file => {
         try { return resolveInside(run.project.directory, file) } catch { return file }
       })
+      let status = value.status
+      let summary = value.summary
+      let error = value.error
+      let coverage = null
+      let coveragePath = null
+      const coverageSettings = run.project?.coverage
+      if (value.status !== 'skipped' && coverageSettings?.enabled === true) {
+        try {
+          coverage = collectCoverage({
+            root: run.project.directory,
+            report: coverageSettings.report,
+            threshold: coverageSettings.threshold,
+            perFile: coverageSettings.perFile,
+            command: value.command,
+          })
+          coveragePath = join(directory, 'coverage.json')
+          writeFileSync(coveragePath, `${JSON.stringify(coverage, null, 2)}\n`, 'utf8')
+          if (value.status === 'passed' && coverage.passed === false) {
+            status = 'failed'
+            error = coverageGateMessage(coverage)
+            summary = `${value.summary} ${error}`.trim()
+          }
+        } catch (coverageError) {
+          if (value.status === 'passed') {
+            status = 'failed'
+            error = errorMessage(coverageError)
+            summary = 'The unit tests passed, but coverage could not be measured.'
+          }
+        }
+      }
       if (sourceFile !== resultPath) copyFileSync(sourceFile, resultPath)
+      if (coverage || status !== value.status) {
+        const final = validateTestResult({
+          ...value, status, summary, error,
+        }, { requireCounts: true, requireUnitDoc: true, allowSkipped: run.trigger === 'change' })
+        writeFileSync(resultPath, `${JSON.stringify(coverage ? { ...final, coverage } : final, null, 2)}\n`, 'utf8')
+      }
       this.unwatchGenerate(runId)
       this.cleanupInlineResultSource(run)
       this.finishRun(runId, {
-        status: value.status,
+        status,
         command: value.command,
         tests: value.tests,
         testFiles,
         unitDoc: value.unitDoc ? value.unitDoc.replace(/\\/g, '/') : null,
         unitDocPath,
         codeFlow: value.codeFlow,
-        summary: value.summary,
-        error: value.error,
+        summary,
+        error,
         resultPath,
+        coverage,
+        coveragePath,
       })
     } catch (error) {
       const watch = this.watches.get(runId)
@@ -1230,7 +1283,9 @@ export class AutoTesting {
         this.persist()
       }
       const detected = detectTestCommand(cwd)
-      command = run.project.testCommand || detected?.command || ''
+      const coverageSettings = run.project?.coverage
+      const coverageEnabled = coverageSettings?.enabled === true
+      command = (coverageEnabled && coverageSettings.command) || run.project.testCommand || detected?.command || ''
       if (!command) {
         throw new Error('No unit test command was configured or detected. Add scripts.test:unit or scripts.test to package.json, or set a test command in the Auto testing sidebar.')
       }
@@ -1248,21 +1303,50 @@ export class AutoTesting {
       if (result.spawnError) throw new Error(`The test process could not start: ${result.spawnError}`)
       const tests = parseTestCounts(`${result.stdout}\n${result.stderr}`)
       const noTests = !!tests && tests.total === 0
-      const status = !result.timedOut && result.code === 0 && !(tests && tests.failed > 0) && !noTests ? 'passed' : 'failed'
+      let status = !result.timedOut && result.code === 0 && !(tests && tests.failed > 0) && !noTests ? 'passed' : 'failed'
       let error = ''
       if (result.timedOut) error = `The unit test command did not finish within ${Math.round(this.config.verifyTimeoutMs / 60_000)} minutes.`
       else if (noTests) error = 'The unit test command reported zero tests.'
       else if (status === 'failed' && !(tests && tests.failed > 0)) {
         error = `The unit test command exited with code ${result.code ?? 'unknown'}${result.signal ? ` (signal ${result.signal})` : ''}.`
       }
-      const summary = result.timedOut ? 'The unit test command timed out.'
+      let summary = result.timedOut ? 'The unit test command timed out.'
         : status === 'passed'
           ? (tests ? `Unit tests passed: ${tests.passed}/${tests.total} tests.` : 'The unit test command completed successfully.')
           : tests && tests.failed > 0
             ? `Unit tests failed: ${tests.failed} failed, ${tests.passed} passed.`
             : `The unit test command failed${result.code !== null ? ` with exit code ${result.code}` : ''}.`
+      let coverage = null
+      let coveragePath = null
+      if (coverageEnabled) {
+        try {
+          coverage = collectCoverage({
+            root: cwd,
+            report: coverageSettings.report,
+            threshold: coverageSettings.threshold,
+            perFile: coverageSettings.perFile,
+            command,
+          })
+          coveragePath = join(directory, 'coverage.json')
+          writeFileSync(coveragePath, `${JSON.stringify(coverage, null, 2)}\n`, 'utf8')
+          if (status === 'passed' && coverage.passed === false) {
+            status = 'failed'
+            error = coverageGateMessage(coverage)
+            summary = `${summary} ${error}`.trim()
+          } else if (status === 'passed') {
+            summary = `${summary} Coverage: ${coverage.percent}% of lines.`.trim()
+          }
+        } catch (coverageError) {
+          if (status === 'passed') {
+            status = 'failed'
+            error = errorMessage(coverageError)
+            summary = `${summary} Coverage could not be measured.`.trim()
+          }
+        }
+      }
       outcome = {
         status, command, tests, summary, error, testFiles: [], unitDoc: '', codeFlow: [],
+        coverage, coveragePath,
         stdout: result.stdout, stderr: result.stderr, exitCode: result.code, signal: result.signal,
         timedOut: result.timedOut, durationMs: Date.now() - started, stdoutLog, stderrLog,
       }
@@ -1292,11 +1376,13 @@ export class AutoTesting {
         error: outcome.error, codeFlow: outcome.codeFlow,
       })
       const resultPath = join(directory, 'result.json')
-      writeFileSync(resultPath, `${JSON.stringify(validated, null, 2)}\n`, 'utf8')
+      const finalResult = outcome.coverage ? { ...validated, coverage: outcome.coverage } : validated
+      writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8')
       this.finishRun(run.id, {
         status: validated.status, command: validated.command, tests: validated.tests,
         testFiles: validated.testFiles, unitDoc: validated.unitDoc || null, unitDocPath: null,
         summary: validated.summary, error: validated.error, resultPath,
+        coverage: outcome.coverage ?? null, coveragePath: outcome.coveragePath ?? null,
         exitCode: outcome.exitCode, timedOut: outcome.timedOut, durationMs: outcome.durationMs,
         stdoutTail: tail(outcome.stdout), stderrTail: tail(outcome.stderr),
         stdoutLogPath: outcome.stdoutLog, stderrLogPath: outcome.stderrLog,
@@ -1393,6 +1479,34 @@ export class AutoTesting {
     if (run.exitCode !== null && run.exitCode !== undefined) lines.push(`- Exit code: ${run.exitCode}${run.timedOut ? ' (timed out)' : ''}`)
     lines.push('', '## Summary', '', run.summary || run.error || '(none)', '')
     if (run.error) lines.push('## Error', '', '```text', run.error, '```', '')
+    if (run.coverage) {
+      const coverage = run.coverage
+      lines.push('## Coverage', '')
+      lines.push(`- Format: ${coverage.format}`)
+      lines.push(`- Report: \`${coverage.report}\``)
+      if (coverage.lines) lines.push(`- Line coverage: ${coverage.percent}% (${coverage.lines.covered}/${coverage.lines.total})`)
+      if (coverage.statements) lines.push(`- Statements: ${coverage.statements.percent}% (${coverage.statements.covered}/${coverage.statements.total})`)
+      if (coverage.branches) lines.push(`- Branches: ${coverage.branches.percent}% (${coverage.branches.covered}/${coverage.branches.total})`)
+      if (coverage.functions) lines.push(`- Functions: ${coverage.functions.percent}% (${coverage.functions.covered}/${coverage.functions.total})`)
+      if (coverage.threshold > 0) {
+        lines.push(`- Gate: **${coverage.passed ? 'passed' : 'failed'}** — at least ${coverage.threshold}% of lines${coverage.perFile ? ' per file' : ''}`)
+      } else {
+        lines.push('- Gate: not enforced (threshold 0)')
+      }
+      if (coverage.failedFileCount) {
+        lines.push('', '### Files below threshold', '')
+        for (const item of coverage.failedFiles.slice(0, 20)) lines.push(`- \`${item.file}\`: ${item.percent}%`)
+        if (coverage.failedFileCount > 20) lines.push(`- … and ${coverage.failedFileCount - 20} more`)
+      }
+      if (coverage.uncoveredCount) {
+        lines.push('', `### Uncovered locations (${coverage.uncoveredCount})`, '')
+        for (const item of coverage.uncovered.slice(0, 100)) {
+          lines.push(`- \`${item.file}:${item.line}:${item.column}\` uncovered ${item.kind}`)
+        }
+        if (coverage.uncoveredCount > 100) lines.push(`- … and ${coverage.uncoveredCount - 100} more`)
+      }
+      lines.push('')
+    }
     if (run.changeFiles?.length) {
       lines.push('## Local source changes', '')
       for (const change of run.changeFiles) lines.push(`- ${change.status}: \`${change.path}\``)

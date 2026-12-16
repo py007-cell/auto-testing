@@ -38,6 +38,14 @@ function resultJson(overrides = {}) {
   })
 }
 
+function writeCoverageSummary(projectDir, covered, total = 10) {
+  mkdirSync(join(projectDir, 'coverage'), { recursive: true })
+  writeFileSync(join(projectDir, 'coverage', 'coverage-summary.json'), JSON.stringify({
+    total: { lines: { total, covered, skipped: 0 } },
+    'src/a.js': { lines: { total, covered, skipped: 0 } },
+  }), 'utf8')
+}
+
 test('finalizeGenerate accepts a valid result.json, resolves its paths and records the run', async () => {
   const root = tempDirectory('auto-testing-generate-valid-')
   try {
@@ -510,6 +518,126 @@ test('startGenerate for a code-change run opens a new conversation with the diff
     } finally {
       service.dispose()
     }
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('finalizeGenerate attaches host-parsed coverage and writes it to result.json and the report', async () => {
+  const root = tempDirectory('auto-testing-generate-coverage-pass-')
+  try {
+    const { service, projectDir, stateDir } = createService({ root })
+    await configureProject(service, {
+      directory: projectDir,
+      coverage: { enabled: true, threshold: 80 },
+    })
+    writeUnitDocument(projectDir)
+    writeCoverageSummary(projectDir, 9)
+    const { run, directory } = prepareGenerateRun(service)
+    writeFileSync(join(directory, 'result.json'), resultJson(), 'utf8')
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'passed')
+    assert.equal(run.coverage.format, 'istanbul-summary')
+    assert.equal(run.coverage.report, 'coverage/coverage-summary.json')
+    assert.equal(run.coverage.percent, 90)
+    assert.equal(run.coverage.passed, true)
+    assert.equal(run.coveragePath, join(directory, 'coverage.json'))
+    assert.equal(existsSync(run.coveragePath), true)
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'passed')
+    assert.equal(persisted.coverage.percent, 90)
+    assert.equal(persisted.coverage.passed, true)
+    const report = readFileSync(join(stateDir, 'runs', run.id, 'report.md'), 'utf8')
+    assert.match(report, /## Coverage/)
+    assert.match(report, /Line coverage: 90% \(9\/10\)/)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('finalizeGenerate turns a passing result into a failed coverage gate', async () => {
+  const root = tempDirectory('auto-testing-generate-coverage-fail-')
+  try {
+    const { service, projectDir, stateDir } = createService({ root })
+    await configureProject(service, {
+      directory: projectDir,
+      coverage: { enabled: true, threshold: 80 },
+    })
+    writeUnitDocument(projectDir)
+    writeCoverageSummary(projectDir, 5)
+    const { run, directory } = prepareGenerateRun(service)
+    writeFileSync(join(directory, 'result.json'), resultJson(), 'utf8')
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'failed')
+    assert.deepEqual(run.tests, { passed: 2, failed: 0, total: 2 })
+    assert.equal(run.coverage.passed, false)
+    assert.match(run.error, /Coverage gate failed: line coverage is 50%, below the 80% threshold/)
+    assert.match(run.summary, /Coverage gate failed/)
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'failed')
+    assert.equal(persisted.coverage.passed, false)
+    assert.match(persisted.error, /Coverage gate failed/)
+    assert.match(readFileSync(join(stateDir, 'runs', run.id, 'report.md'), 'utf8'), /Gate: \*\*failed\*\*/)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('finalizeGenerate fails a passing result when an enabled coverage report is missing', async () => {
+  const root = tempDirectory('auto-testing-generate-coverage-missing-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, {
+      directory: projectDir,
+      coverage: { enabled: true, threshold: 80 },
+    })
+    writeUnitDocument(projectDir)
+    const { run, directory } = prepareGenerateRun(service)
+    writeFileSync(join(directory, 'result.json'), resultJson(), 'utf8')
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'failed')
+    assert.equal(run.coverage, null)
+    assert.equal(run.coveragePath, null)
+    assert.match(run.error, /Coverage is enabled but no supported coverage report was found/)
+    assert.equal(run.summary, 'The unit tests passed, but coverage could not be measured.')
+    const persisted = JSON.parse(readFileSync(run.resultPath, 'utf8'))
+    assert.equal(persisted.status, 'failed')
+    assert.match(persisted.error, /no supported coverage report was found/)
+    assert.equal(persisted.coverage, undefined)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('a skipped code-change result does not require coverage', async () => {
+  const root = tempDirectory('auto-testing-generate-coverage-skipped-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, {
+      directory: projectDir,
+      coverage: { enabled: true, threshold: 80 },
+    })
+    const run = service.createRun({ mode: 'generate', trigger: 'change', focus: 'local changes' })
+    run.status = 'running'
+    service.state.activeRunId = run.id
+    const directory = service.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'result.json'), JSON.stringify({
+      status: 'skipped', summary: 'Only comments changed.', error: '',
+    }), 'utf8')
+    service.persist()
+
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'skipped')
+    assert.equal(run.coverage, null)
+    assert.equal(run.coveragePath, null)
   } finally {
     removeDirectory(root)
   }

@@ -240,3 +240,55 @@ test('the management API registers local projects, switches projects and serves 
     removeDirectory(root)
   }
 })
+
+test('the management API saves coverage settings and rejects invalid thresholds', async () => {
+  const root = tempDirectory('auto-testing-api-coverage-')
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const projectDir = join(root, 'project')
+    mkdirSync(projectDir, { recursive: true })
+
+    const saved = await call(route, 'PUT', '/auto-testing/api/project', {
+      directory: projectDir,
+      testCommand: 'node --test',
+      coverage: {
+        enabled: true,
+        command: '  node --test --experimental-test-coverage  ',
+        report: '  coverage/coverage-summary.json  ',
+        threshold: 80,
+        perFile: true,
+      },
+    })
+    assert.equal(saved.status, 200)
+    assert.deepEqual(saved.json.project.coverage, {
+      enabled: true,
+      command: 'node --test --experimental-test-coverage',
+      report: 'coverage/coverage-summary.json',
+      threshold: 80,
+      perFile: true,
+    })
+
+    const updated = await call(route, 'PUT', '/auto-testing/api/project', {
+      id: saved.json.project.id,
+      directory: projectDir,
+      coverage: { threshold: 90 },
+    })
+    assert.equal(updated.status, 200)
+    assert.equal(updated.json.project.coverage.enabled, true)
+    assert.equal(updated.json.project.coverage.command, 'node --test --experimental-test-coverage')
+    assert.equal(updated.json.project.coverage.threshold, 90)
+    assert.equal(updated.json.project.coverage.perFile, true)
+
+    const invalid = await call(route, 'PUT', '/auto-testing/api/project', {
+      directory: projectDir,
+      coverage: { threshold: 101 },
+    })
+    assert.equal(invalid.status, 400)
+    assert.match(invalid.json.error, /coverage\.threshold/)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

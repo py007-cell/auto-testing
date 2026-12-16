@@ -40,11 +40,12 @@ export function createService({ root, ctx = {}, serviceClass = AutoTesting, ...o
   return { service, store, stateDir, projectDir, config }
 }
 
-export async function configureProject(service, { directory, testCommand = '', repo = 'owner/name' }) {
+export async function configureProject(service, { directory, testCommand = '', repo = 'owner/name', coverage } = {}) {
   await service.saveProject({
     repo,
     directory,
     testCommand,
+    ...(coverage === undefined ? {} : { coverage }),
     prWatch: { enabled: false },
   })
 }

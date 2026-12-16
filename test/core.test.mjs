@@ -97,6 +97,55 @@ test('normalizeProject validates optional local code watching and publishes its 
   } finally { project.remove() }
 })
 
+test('normalizeProject validates coverage gate settings and publishes them', () => {
+  const project = temporaryProject()
+  try {
+    const defaults = normalizeProject({ directory: project.directory })
+    assert.deepEqual(defaults.coverage, { enabled: false, command: '', report: '', threshold: 0, perFile: false })
+    const configured = normalizeProject({
+      directory: project.directory,
+      coverage: {
+        enabled: true,
+        command: '  pytest --cov=src  ',
+        report: '  coverage/coverage-final.json  ',
+        threshold: 85.555,
+        perFile: true,
+      },
+    })
+    assert.deepEqual(configured.coverage, {
+      enabled: true,
+      command: 'pytest --cov=src',
+      report: 'coverage/coverage-final.json',
+      threshold: 85.56,
+      perFile: true,
+    })
+    assert.deepEqual(publicProject({ ...configured, id: 'project-coverage', name: 'coverage' }).coverage, configured.coverage)
+    for (const coverage of [
+      [], 'coverage', 1,
+      { extra: true },
+      { enabled: 'yes' },
+      { command: 1 },
+      { command: 'x'.repeat(4001) },
+      { command: 'x\0y' },
+      { report: 1 },
+      { report: 'C:\\absolute\\coverage.json' },
+      { report: '../outside.json' },
+      { report: 'coverage/\0.json' },
+      { threshold: -1 },
+      { threshold: 101 },
+      { threshold: '80' },
+      { threshold: Number.NaN },
+      { perFile: 'yes' },
+    ]) {
+      assert.throws(
+        () => normalizeProject({ directory: project.directory, coverage }),
+        /coverage/i,
+        JSON.stringify(coverage),
+      )
+    }
+  } finally { project.remove() }
+})
+
 test('local project helpers identify project folders and derive portable names', () => {
   const project = temporaryProject()
   try {
@@ -254,6 +303,34 @@ test('buildGeneratePrompt marks a local project without a GitHub repository', ()
   assert.match(prompt, /Repository: none \(local project\)/)
   assert.match(prompt, /Do not attempt any GitHub/)
   assert.doesNotMatch(prompt, /Repository: https:\/\/github\.com/)
+})
+
+test('buildGeneratePrompt explains an enabled coverage gate and its machine-readable report', () => {
+  const prompt = buildGeneratePrompt({
+    project: {
+      name: 'local-agent',
+      repo: '',
+      repoUrl: '',
+      directory: 'C:\\work\\local-agent',
+      testCommand: 'pytest -q',
+      coverage: {
+        enabled: true,
+        command: 'pytest --cov=src --cov-report=json',
+        report: 'coverage/coverage-final.json',
+        threshold: 85,
+        perFile: true,
+      },
+    },
+    run: { id: 'gen-coverage' },
+    stateDir: 'C:\\state\\auto-testing\\desktop',
+    runtime: {},
+    platform: 'win32',
+  })
+  assert.match(prompt, /Coverage command: pytest --cov=src --cov-report=json/)
+  assert.match(prompt, /Coverage gate: minimum 85% of lines per file/)
+  assert.match(prompt, /report path: coverage\/coverage-final\.json/)
+  assert.match(prompt, /machine-readable report/)
+  assert.match(prompt, /do not add a coverage object to result\.json/)
 })
 
 test('buildGeneratePrompt describes an inline follow-up and the skip path for local code changes', () => {

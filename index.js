@@ -92,7 +92,7 @@ export function parseToolArgs(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('auto_testing arguments must be an object')
   const allowed = new Set([
     'action', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand',
-    'prWatch', 'codeWatch', 'codeIntervalMinutes',
+    'prWatch', 'codeWatch', 'codeIntervalMinutes', 'coverage',
   ])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
   if (!['unit', 'verify', 'status', 'configure', 'check_prs'].includes(input.action)) {
@@ -104,6 +104,7 @@ export function parseToolArgs(input) {
   if (input.repo !== undefined && (typeof input.repo !== 'string' || input.repo.length > 500)) throw new Error('repo must be a string of at most 500 characters')
   if (input.directory !== undefined && (typeof input.directory !== 'string' || input.directory.length > 2000)) throw new Error('directory must be a string of at most 2000 characters')
   if (input.testCommand !== undefined && (typeof input.testCommand !== 'string' || input.testCommand.length > 4000)) throw new Error('testCommand must be a string of at most 4000 characters')
+  if (input.coverage !== undefined && (!input.coverage || typeof input.coverage !== 'object' || Array.isArray(input.coverage))) throw new Error('coverage must be an object')
   if (input.prWatch !== undefined && typeof input.prWatch !== 'boolean') throw new Error('prWatch must be true or false')
   if (input.codeWatch !== undefined && typeof input.codeWatch !== 'boolean') throw new Error('codeWatch must be true or false')
   if (input.codeIntervalMinutes !== undefined && (!Number.isInteger(input.codeIntervalMinutes)
@@ -122,6 +123,7 @@ export function parseToolArgs(input) {
     repo: input.repo === undefined ? undefined : input.repo.trim(),
     directory: input.directory === undefined ? undefined : input.directory.trim(),
     testCommand: input.testCommand,
+    coverage: input.coverage,
     prWatch: input.prWatch,
     codeWatch: input.codeWatch,
     codeIntervalMinutes: input.codeIntervalMinutes,
@@ -145,6 +147,7 @@ function projectSummary(project) {
     directory: project.directory ?? '',
     local: project.local ?? !project.repo,
     testCommand: project.testCommand ?? '',
+    coverage: project.coverage ?? null,
     prWatch: project.prWatch ?? null,
     codeWatch: project.codeWatch ?? null,
     codeWatchState: project.codeWatchState ?? null,
@@ -169,6 +172,8 @@ function runResult(action, run, extra = {}) {
     local: run?.project?.local ?? !run?.project?.repo,
     repository: run?.project?.repo ?? null,
     tests: run?.tests ?? null,
+    coverage: run?.coverage ?? null,
+    coveragePath: run?.coveragePath ?? null,
     changeFiles: run?.changeFiles ?? [],
     command: run?.command || null,
     summary: run?.summary ?? '',
@@ -190,6 +195,7 @@ export function toolDefinition(service) {
       'Local projects are registered automatically when an absolute directory is supplied; if directory is omitted, the tool uses a registered project containing the conversation workspace, auto-registers a project-like workspace, or falls back to the selected project only when that selected project lies inside the workspace. An unrelated workspace requires an explicit directory or projectId.',
       "Use action 'verify' to run the configured or detected unit-test command in the local tree in this conversation without opening a new conversation.",
       "Use action 'status' to inspect a run or list the registered projects. Use action 'configure' to create or update a project; repo is optional for local projects. Configure can also enable optional local source-change watching through codeWatch and codeIntervalMinutes; GitHub repository changes continue to be handled by the existing PR watch.",
+      'Coverage is optional and configured per project through coverage: enabled, command (defaults to testCommand), report (relative report path; auto-detected when empty), threshold (0-100 line coverage; 0 disables the gate) and perFile. When enabled, verify runs the coverage command and the host parses Istanbul coverage-final.json/coverage-summary.json, coverage.py coverage.json or LCOV reports, records structured coverage on the run, and fails the run when the threshold is not met. Generated runs are also gated from the report the test conversation produces.',
       "Use action 'check_prs' for an immediate pull-request check on a GitHub project.",
       'A unit call returns immediately after queueing its follow-up in the current conversation; wait is ignored for unit. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
     ].join(' '),
@@ -204,6 +210,18 @@ export function toolDefinition(service) {
         repo: { type: 'string', description: 'Optional GitHub repository link or owner/name. Omit or leave empty for a local project.' },
         directory: { type: 'string', description: 'Absolute path to the project root. unit/verify target and auto-register a local project; configure creates or updates one.' },
         testCommand: { type: 'string', description: 'Optional unit-test command. For a local project that should measure coverage, include the coverage command. Omit to keep the current value.' },
+        coverage: {
+          type: 'object',
+          additionalProperties: false,
+          description: 'configure only: structured coverage measurement and threshold gate. Omit to keep the current value.',
+          properties: {
+            enabled: { type: 'boolean', description: 'Measure coverage and require a readable coverage report.' },
+            command: { type: 'string', description: 'Coverage command. Uses testCommand when empty.' },
+            report: { type: 'string', description: 'Relative path of the machine-readable coverage report. Auto-detected when empty.' },
+            threshold: { type: 'number', minimum: 0, maximum: 100, description: 'Minimum line coverage percentage. 0 records coverage without a gate.' },
+            perFile: { type: 'boolean', description: 'Apply the threshold to every file instead of only the total.' },
+          },
+        },
         prWatch: { type: 'boolean', description: 'configure only: turn GitHub pull-request watching on or off. PR watch is unavailable for local projects.' },
         codeWatch: { type: 'boolean', description: 'configure only: turn periodic local source-change watching on or off. Off by default; GitHub repository PR changes are watched separately.' },
         codeIntervalMinutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'configure only: minutes between local source-change checks (1-1440, default 5).' },
@@ -256,6 +274,7 @@ export function toolDefinition(service) {
             directory: args.directory,
             repo: args.repo,
             testCommand: args.testCommand,
+            coverage: args.coverage,
             prWatch: args.prWatch,
             codeWatch: args.codeWatch,
             codeIntervalMinutes: args.codeIntervalMinutes,

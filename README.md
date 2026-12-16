@@ -1,10 +1,10 @@
 # auto-testing
 
-一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试资产和测试日志；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试。
+一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试资产和测试日志；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试。可选的覆盖率门禁会解析机器可读覆盖率报告，记录结构化覆盖率并在低于项目阈值时让运行失败。
 
 > **当前阶段：单元测试。** 组合测试、真实 API e2e、会话快照回归、浏览器 e2e 和性能基准尚未实现；PR 监听目前只运行单元测试套件。可选的本地代码变化检查会在源码变化后新开测试对话，由对话中的测试助手判断是否需要写测试。
 
-> 覆盖率测试可以在 `unit` 的 `focus` 中要求，或由项目已有的覆盖率命令触发；生成对话会运行它，并把覆盖率命令、百分比和未覆盖区域写入测试文档与结果 summary。当前覆盖率还不是独立的结构化字段或单独的门禁测试层。
+> 覆盖率是独立的结构化结果与门禁层：每个项目可配置覆盖率命令、报告路径、行覆盖率阈值（可按文件）和只记录模式。verify 与生成运行都由宿主解析 Istanbul `coverage-final.json`/`coverage-summary.json`、coverage.py `coverage.json` 或 LCOV 报告，把指标、未覆盖位置和门禁结果写入运行记录、`result.json`、`report.md` 与侧边栏。插件不安装覆盖率依赖；启用覆盖率但报告缺失或无法解析时，运行会失败并给出可操作的错误。
 
 ## 它做什么
 
@@ -12,6 +12,7 @@
 - **对话中登记本地项目并生成测试**：在对话里要求助手测试当前项目，或给刚完成的本地功能补测试时，助手调用 `auto_testing` 的 `unit` 动作。插件会按当前对话工作目录或显式目录自动登记本地项目、选中它，并把测试任务排队到**当前对话的下一轮**继续执行，不新开对话窗口。侧边栏的“生成单元测试”按钮仍会新建测试对话。
 - **本地代码变化检查（可选）**：每个项目可以设置 1–1440 分钟的检查间隔；首次启用只建立快照基线，之后发现本地源码新增、修改或删除时，新开一个测试对话并在提示词中附上变更摘要，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化继续由 PR 监听处理。
 - **测试资产与日志**：侧边栏按项目列出生成的测试文件、测试文档和运行报告，点击可查看文件内容；运行记录按项目展示命令、错误、完整测试输出和完整错误日志。
+- **结构化覆盖率门禁**：可选测量行覆盖率、statements、branches 和 functions，设置总阈值或按文件阈值；运行记录保存结构化覆盖率、低覆盖文件列表和精确的未覆盖 `file:line:column` 位置，侧边栏可查看，门禁失败时运行标记为 `failed`。
 - **直接验证**：`verify` 动作或侧边栏按钮直接在当前本地工作树运行已配置/自动识别的单元测试命令，不新建对话。
 - **GitHub PR 提交触发**：GitHub 项目开启监听后，插件轮询打开的 PR。每个新的 head commit 都会进入队列，在从 PR 拉取的独立 git worktree 中运行单元测试命令，记录日志和报告。
 - **运行记录**：侧边栏展示每个项目的运行状态、测试计数、对话入口、资产和文档路径；每次运行在状态目录写入可追溯的报告。
@@ -33,6 +34,7 @@
    - **单元测试命令**：可留空，按项目自动识别；
    - **每个新 PR 提交都运行测试**：仅 GitHub 项目可用，本地项目会自动关闭。
    - **定期检查本地代码变化**：可选，默认关闭；开启后可填写 1–1440 分钟的检查间隔（默认 5 分钟）。首次开启或修改目录时只建立基线。
+   - **测量覆盖率**：可选；填写覆盖率命令、报告路径（可留空自动查找）、行覆盖率阈值（0 只管记录不门禁）和是否按文件应用阈值。
 3. 点击 **保存设置**。如果开启了 PR 监听，保存时会把当前已经打开的 PR 记录为基线，这些 PR 不会立即运行；之后新开的 PR 或新的提交会运行。开启本地代码检查时，保存会建立当前源码基线，不立即触发对话。
 4. 在面板点击 **生成单元测试** 会新开测试对话；在对话里要求助手调用 `auto_testing` 时，测试任务会在当前对话继续执行，不新开窗口。真实项目可以直接在对话里说：“这是一个本地项目，帮我测试刚完成的功能”；插件会自动登记该目录并选中项目。
 
@@ -45,7 +47,7 @@
 | `unit` | 在当前对话的下一轮继续执行，不新建对话会话；侧边栏生成仍新开对话 | `focus` 可选；`directory` 可指向本地项目并自动登记；`wait` 被忽略 |
 | `verify` | 在当前本地工作树直接运行现有单元测试命令 | `directory` 可选；`wait`，`maxWaitSeconds` |
 | `status` | 查询运行；省略 `runId` 时列出项目和最近运行 | `runId` |
-| `configure` | 创建或更新项目设置（与侧边栏共用） | `directory` 或 `projectId`，可选 `repo`、`testCommand`、`prWatch`、`codeWatch`、`codeIntervalMinutes` |
+| `configure` | 创建或更新项目设置（与侧边栏共用） | `directory` 或 `projectId`，可选 `repo`、`testCommand`、`coverage`、`prWatch`、`codeWatch`、`codeIntervalMinutes` |
 | `check_prs` | 立即检查一次 GitHub 项目的 PR | 可选 `projectId`/`directory` |
 
 示例：
@@ -123,6 +125,27 @@ PR 检查的具体行为：
 
 **依赖限制**：PR worktree 是干净 checkout，不包含本地 `node_modules` 或其他未跟踪依赖。需要安装依赖的项目请把安装步骤放进测试命令，例如 `npm ci && npm test`，或先确保测试所需的依赖已随仓库提供。
 
+## 覆盖率门禁
+
+每个项目可以在侧边栏或 `configure` 的 `coverage` 对象中配置覆盖率（默认关闭）：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 启用后要求找到一份可读的覆盖率报告；只记录或同时设置阈值 |
+| `command` | 空 | 覆盖率命令；留空时 verify 使用项目的 `testCommand`，生成运行使用已配置的测试命令 |
+| `report` | 空 | 项目根目录内的相对报告路径；留空按顺序自动查找 `coverage/coverage-final.json`、`coverage/coverage-summary.json`、`coverage.json`、`coverage/lcov.info`、`lcov.info` |
+| `threshold` | `0` | 行覆盖率阈值（0–100）；0 只记录，非 0 时低于阈值即失败 |
+| `perFile` | `false` | `true` 时每个文件的行覆盖率都必须达到阈值，并在失败时列出低于阈值的文件 |
+
+支持的机器可读报告：
+
+- Istanbul `coverage-final.json`：statements、branches、functions、lines 与精确的未覆盖 statement/branch/function 位置；
+- Istanbul `coverage-summary.json`：汇总和每个文件的指标，不包含具体未覆盖位置；
+- coverage.py `coverage.json`：行与分支指标，以及缺失行和缺失分支；
+- LCOV `lcov.info`：行、函数与分支记录。
+
+门禁比较的是行覆盖率；未覆盖位置最多保存前 500 条，低于阈值的文件最多保存前 100 个，但未覆盖项总数和低覆盖文件总数保持精确。`verify`/PR 运行在移除 PR worktree 前完成解析；生成运行由提示词要求测试助手生成机器可读报告，宿主在最终确定结果时解析报告并应用门禁。启用覆盖率但报告缺失或无法解析时，原本通过的测试结果会变为 `failed` 并附带可操作错误；`threshold` 为 0 时只记录覆盖率。结构化结果写入 `runs/<run-id>/coverage.json`，包含 `format`、`report`、`percent`、`lines`/`statements`/`branches`/`functions`、`threshold`、`perFile`、`passed`、`failedFiles`、`failedFileCount`、`uncovered`、`uncoveredCount` 和 `command`。
+
 ## 本地代码变化检查
 
 每个项目可以在侧边栏单独开启 **定期检查本地代码变化**，或通过 `configure` 的 `codeWatch`/`codeIntervalMinutes` 配置；默认关闭。可选间隔为 1–1440 分钟（默认 5 分钟；状态文件保存秒数）。
@@ -149,6 +172,7 @@ $DSH_HOME/state/auto-testing/<profile>/
   runs/<run-id>/
     prompt.md                # unit 运行发给生成对话的提示
     result.json              # 结构化结果（生成对话或验证进程写入）
+    coverage.json            # 结构化覆盖率结果与门禁（启用覆盖率时）
     report.md                # 统一的可读运行报告
     stdout.log / stderr.log  # verify 运行
   code-watch/<project-hash>/
@@ -157,7 +181,7 @@ $DSH_HOME/state/auto-testing/<profile>/
   worktrees/<run-id>/        # PR 验证期间的临时 worktree
 ```
 
-`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、测试命令、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。运行记录中的 `testFiles`、`unitDocPath`、`reportPath`、`stdoutLogPath` 和 `stderrLogPath` 构成侧边栏可查看的测试资产和日志；查看接口只允许读取该次运行登记过的文件。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
+`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、测试命令、覆盖率设置、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。运行记录中的 `testFiles`、`unitDocPath`、`reportPath`、`resultPath`、`coveragePath`、`stdoutLogPath` 和 `stderrLogPath` 构成侧边栏可查看的测试资产和日志；查看接口只允许读取该次运行登记过的文件。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
 
 ## 配置项
 
@@ -170,7 +194,7 @@ bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
 | `generateTimeoutMinutes` | `30` | 生成对话的超时，1–240 分钟 |
 | `verifyTimeoutMinutes` | `20` | 直接验证/PR 验证命令的超时，1–240 分钟 |
 
-项目级的 `prWatch` 与 `codeWatch`/`codeIntervalMinutes` 在侧边栏或 `auto_testing` 的 `configure` 动作中设置，不属于上面的 Host 级配置。
+项目级的 `coverage`、`prWatch` 与 `codeWatch`/`codeIntervalMinutes` 在侧边栏或 `auto_testing` 的 `configure` 动作中设置，不属于上面的 Host 级配置。
 
 示例（写入 profile patch）：
 
@@ -202,6 +226,7 @@ bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
 index.js                  Host 入口：工具、HTTP API、配置、服务生命周期
 client.js                 浏览器侧边栏（无 JSX，无 Harness Client 包导入）
 src/core.js               纯函数：项目/本地项目规范化、旧状态迁移、命令识别、结果校验、计数解析、PR 去重
+src/coverage.js           覆盖率报告解析（Istanbul/coverage.py/LCOV）、报告发现与阈值门禁
 src/code-watch.js         本地源码快照、变化分类与 diff 摘要
 src/store.js              JSON 状态持久化、损坏恢复
 src/runner.js             运行队列、生成对话、直接验证子进程、PR 轮询、报告
@@ -251,6 +276,7 @@ GitHub Actions 现在包含两个 job：`unit` 运行插件的 Node 单元测试
 
 - 仓库链接解析与拒绝；
 - 项目设置校验、路径约束、命令识别；
+- 覆盖率报告解析、自动发现、结构化结果与总/按文件阈值门禁；
 - 多项目状态迁移、本地项目识别/自动登记、项目切换；
 - 对话工具按当前工作目录或显式目录选择本地项目，并排队到当前对话后续轮次；
 - 本地代码变化快照、路径过滤、增删改分类和 diff 摘要；

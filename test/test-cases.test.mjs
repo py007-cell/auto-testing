@@ -179,6 +179,36 @@ test('discovery merges catalog metadata with tests across supported languages an
   }
 })
 
+test('suite inference uses the outermost explicit suite directory', () => {
+  const root = tempDirectory('auto-testing-suite-inference-')
+  try {
+    writeFile(root, 'tests/unit/browser/control_link/test_adapter.py', 'def test_unit_browser_module():\n    pass\n')
+    writeFile(root, 'tests/unit/web/test_web_unit.py', 'def test_unit_web_module():\n    pass\n')
+    writeFile(root, 'tests/contract/browser/test_isolation.py', 'def test_contract_browser_module():\n    pass\n')
+    writeFile(root, 'tests/contract/browser/isolation.mjs', "test('contract directory discovery', () => {})\n")
+    writeFile(root, 'tests/unit/playwright/test_unit_playwright.py', 'def test_unit_playwright_module():\n    pass\n')
+    writeFile(root, 'tests/unit/api-e2e/test_unit_api_client.py', 'def test_unit_api_client_module():\n    pass\n')
+    writeFile(root, 'tests/integration/browser/test_integration_flow.py', 'def test_integration_browser_module():\n    pass\n')
+    writeFile(root, 'tests/e2e/browser/test_browser_flow.py', 'def test_e2e_browser_flow():\n    pass\n')
+    writeFile(root, 'tests/browser/login.spec.ts', "test('browser directory fallback', () => {})\n")
+
+    const view = buildTestCaseView(root)
+    const suiteOf = name => view.cases.find(item => item.testName === name)?.suite
+    assert.equal(suiteOf('test_unit_browser_module'), 'unit')
+    assert.equal(suiteOf('test_unit_web_module'), 'unit')
+    assert.equal(suiteOf('test_contract_browser_module'), 'unit')
+    assert.equal(suiteOf('contract directory discovery'), 'unit')
+    assert.equal(view.cases.find(item => item.testName === 'contract directory discovery')?.module, 'browser')
+    assert.equal(suiteOf('test_unit_playwright_module'), 'unit')
+    assert.equal(suiteOf('test_unit_api_client_module'), 'unit')
+    assert.equal(suiteOf('test_integration_browser_module'), 'integration')
+    assert.equal(suiteOf('test_e2e_browser_flow'), 'browser_e2e')
+    assert.equal(suiteOf('browser directory fallback'), 'browser_e2e')
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('the state cache stores a parsed test-case view', () => {
   const root = tempDirectory('auto-testing-case-cache-')
   try {

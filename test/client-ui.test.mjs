@@ -30,6 +30,13 @@ function makeProject(overrides = {}) {
     regressionState: {
       verifiedAt: null, verifiedCommand: '', lastRunId: null, lastStatus: null, lastRunAt: null, lastMode: null,
     },
+    bootstrap: {
+      status: 'not_loaded', script: null,
+      login: { required: false, description: '', fields: [] },
+      auto: false, autoBlocked: false,
+      lastRunId: null, lastRunMode: null, lastRunAt: null, lastGeneratedAt: null, lastReadyAt: null,
+      lastExitCode: null, lastError: '', lastSummary: '', notes: '', observedSourceAt: null,
+    },
     watcher: { ghFound: true, lastCheckAt: null, lastOpenCount: 0, lastError: null, running: false },
     codeWatchState: { initialized: false, lastCheckAt: null, lastError: null, lastChangeAt: null },
     createdAt: null,
@@ -384,6 +391,7 @@ test('assets show managed test cases, docs, reports and coverage data', async t 
   const segments = () => findAll(harness.getTree(), node =>
     node.type === 'button' && hasClass(node, 'at-segment') && textOf(node).startsWith('assets.'))
   assert.deepEqual(segments().map(textOf), [
+    'assets.loaderScripts 0',
     'assets.testCases 2',
     'assets.testDocs 1',
     'assets.plan 0',
@@ -429,6 +437,123 @@ test('assets start with an empty test-case library and show category empty messa
   assert.ok(hasText(harness, 'cases.empty'))
   harness.click(findOne(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-segment') && textOf(node).startsWith('assets.reports')))
   assert.ok(hasText(harness, 'assets.categoryEmpty'))
+})
+
+test('assets are gated by project selection', async t => {
+  const harness = await createPanelHarness(t, {
+    state: makeState({ project: null, projects: [] }),
+    storage: route('assets'),
+  })
+  await harness.settle()
+
+  const picker = findOne(harness.getTree(), node => node.props?.id === 'at-assets-project')
+  assert.ok(picker)
+  assert.equal(picker.props.disabled, true)
+  assert.equal(findAll(harness.getTree(), node =>
+    node.type === 'button' && hasClass(node, 'at-segment')).length, 0)
+  assert.ok(hasText(harness, 'assets.noProjects'))
+  assert.ok(hasText(harness, 'assets.goSettings'))
+})
+
+test('project loading starts from one click and queues the first load', async t => {
+  const requests = []
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [] }),
+    storage: route('assets'),
+    fetchHandler: async (url, init) => {
+      const path = String(url)
+      if (path.includes('/api/test-cases?')) return jsonResponse(makeCaseView([]))
+      if (path.endsWith('/api/bootstrap/run') && init.method === 'POST') {
+        requests.push(JSON.parse(init.body))
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+  await harness.settle()
+
+  const load = buttonWithText(harness, 'bootstrap.load')
+  assert.ok(load)
+  assert.equal(load.props.disabled, false)
+  harness.click(load)
+  await harness.settle()
+
+  assert.deepEqual(requests, [{ projectId: 'project-1', action: 'generate' }])
+})
+
+test('a saved loader script is a project asset and asks for local login credentials', async t => {
+  const bootstrap = {
+    status: 'awaiting_login',
+    script: {
+      name: 'bootstrap.ps1', path: 'scripts/auto-testing/bootstrap.ps1',
+      platform: 'win32', shell: 'powershell', hash: 'hash', size: 120, generatedAt: null,
+    },
+    login: {
+      required: true,
+      description: 'Local web account',
+      fields: [
+        { id: 'username', label: 'Username', secret: false, env: 'AUTO_TESTING_BOOTSTRAP_USERNAME' },
+        { id: 'password', label: 'Password', secret: true, env: 'AUTO_TESTING_BOOTSTRAP_PASSWORD' },
+      ],
+    },
+    auto: true, autoBlocked: false,
+    lastRunId: null, lastRunMode: null, lastRunAt: null, lastGeneratedAt: null, lastReadyAt: null,
+    lastExitCode: null, lastError: '', lastSummary: '', notes: '', observedSourceAt: null,
+  }
+  const requests = []
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [], project: makeProject({ bootstrap }) }),
+    storage: route('assets'),
+    fetchHandler: async (url, init) => {
+      const path = String(url)
+      if (path.includes('/api/test-cases?')) return jsonResponse(makeCaseView([]))
+      if (path.endsWith('/api/bootstrap/run') && init.method === 'POST') {
+        requests.push(JSON.parse(init.body))
+        return jsonResponse({ ok: true })
+      }
+      if (path.includes('/api/bootstrap?projectId=')) {
+        return jsonResponse({
+          script: { name: 'bootstrap.ps1', path: 'scripts/auto-testing/bootstrap.ps1', content: 'Write-Host ready', truncated: false },
+        })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+  await harness.settle()
+
+  const segment = text => findOne(harness.getTree(), node =>
+    node.type === 'button' && hasClass(node, 'at-segment') && textOf(node) === text)
+  assert.ok(segment('assets.loaderScripts 1'))
+  harness.click(segment('assets.loaderScripts 1'))
+  await harness.settle()
+  assert.deepEqual(findAll(harness.getTree(), node =>
+    node.type === 'code' && hasClass(node, 'at-asset-path')).map(textOf), [
+    'scripts/auto-testing/bootstrap.ps1',
+  ])
+
+  const username = findOne(harness.getTree(), node => node.props?.id === 'at-bootstrap-credential-username')
+  const password = findOne(harness.getTree(), node => node.props?.id === 'at-bootstrap-credential-password')
+  assert.ok(username)
+  assert.ok(password)
+  assert.equal(username.props.type, 'text')
+  assert.equal(password.props.type, 'password')
+  username.props.onChange({ target: { value: 'tester' } })
+  await harness.settle()
+  findOne(harness.getTree(), node => node.props?.id === 'at-bootstrap-credential-password')
+    .props.onChange({ target: { value: 'local-test-password' } })
+  await harness.settle()
+  const form = findOne(harness.getTree(), node => hasClass(node, 'at-bootstrap-login'))
+  assert.ok(form)
+  form.props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+  assert.deepEqual(requests, [{
+    projectId: 'project-1', action: 'verify',
+    credentials: { username: 'tester', password: 'local-test-password' },
+  }])
+  assert.ok(buttonWithText(harness, 'bootstrap.viewScript'))
+  harness.click(buttonWithText(harness, 'bootstrap.viewScript'))
+  await harness.settle()
+  assert.ok(hasText(harness, 'Write-Host ready'))
 })
 
 test('test cases group by suite or module and reveal code location, logic and expected output', async t => {

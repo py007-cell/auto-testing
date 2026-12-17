@@ -8,6 +8,11 @@ import {
   detectRegressionSettings,
   normalizeRegressionSettings,
 } from './regression.js'
+import {
+  BOOTSTRAP_ENV_PREFIX,
+  BOOTSTRAP_MARKER_PATH,
+  sanitizeBootstrapState,
+} from './bootstrap.js'
 
 export const PLUGIN_NAME = 'auto-testing'
 export const TOOL_NAME = 'auto_testing'
@@ -363,6 +368,7 @@ export function publicProject(project) {
     coverage: sanitizeCoverageSettings(project.coverage),
     regression: sanitizeRegressionSettings(project.regression, project.directory),
     regressionState: sanitizeRegressionState(project.regressionState),
+    bootstrap: sanitizeBootstrapState(project.bootstrap),
   }
 }
 
@@ -453,6 +459,7 @@ function sanitizeProjectRecord(value, pr, now) {
     coverage: sanitizeCoverageSettings(value.coverage),
     regression: sanitizeRegressionSettings(value.regression, directory),
     regressionState: sanitizeRegressionState(value.regressionState),
+    bootstrap: sanitizeBootstrapState(value.bootstrap),
     prWatch: {
       enabled: !!repo && rawWatch.enabled !== false,
       intervalSeconds,
@@ -1069,6 +1076,106 @@ export function buildGeneratePrompt({
   lines.push('- DSH shell tools are available. Check the real operating system before choosing command syntax; do not assume a POSIX shell on Windows.')
   lines.push('')
   lines.push('When you are done, reply in the test document\'s language with a short summary naming the test files, the test command and result, and the test document path. If you wrote a skipped result, reply with the reason instead. Do not present assumptions as verified facts.')
+  return lines.join('\n')
+}
+
+/**
+ * Prompt for a one-time project-loading task. The agent writes a reusable
+ * bootstrap script; the Host later executes that script against a fresh
+ * checkout, including credential prompts for local login when declared.
+ */
+export function buildBootstrapPrompt({
+  project, run, stateDir, focus = '', runtime = {}, platform = process.platform,
+  resultFile = '', inline = false,
+}) {
+  const artifactsDir = join(stateDir, 'runs', run.id)
+  const resultPath = resultFile || join(artifactsDir, 'result.json')
+  const shell = platform === 'win32' ? 'powershell' : 'bash'
+  const extension = platform === 'win32' ? '.ps1' : '.sh'
+  const recommendedPath = `scripts/auto-testing/bootstrap${extension}`
+  const lines = []
+  lines.push('You are the Auto testing project-loader agent. Prepare this local project so it can be installed, initialized, started and tested again from a fresh copy of its source tree.')
+  if (inline) {
+    lines.push('')
+    lines.push('This task is a follow-up in the user\'s existing conversation, queued by the auto_testing tool. Continue in this conversation; do not create, fork, or open another conversation. Proceed directly with the work below.')
+  }
+  lines.push('')
+  lines.push('## Project')
+  lines.push(`- Project: ${project.name || deriveProjectName(project)}`)
+  if (project.repoUrl) lines.push(`- Repository: ${project.repoUrl}`)
+  else lines.push('- Repository: none (local project). Do not attempt any GitHub, remote fetch, push, or pull-request operation.')
+  lines.push(`- Local working directory: ${project.directory}`)
+  lines.push(`- Operating system: ${platform}`)
+  lines.push(`- Target script shell: ${shell}`)
+  lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(prepare a reliable local setup script; add local login verification when applicable)'}`)
+  lines.push('')
+  lines.push('## Your job')
+  lines.push('1. Inspect the project: README/installation docs, language manifests, lockfiles, existing installer/start scripts, environment-file templates, migrations and authentication setup. Use the project\'s official documented install/init/start path when one exists.')
+  lines.push('2. Write one new, self-contained, idempotent bootstrap script into the project at a new project-relative path. Prefer `' + recommendedPath + '`. The script is the deliverable; the Host will execute it after this conversation and will also retain a copy as a project asset outside the source tree.')
+  lines.push('3. Do not perform the full install/start/login in this conversation. The Host will execute the script after you finish and may pass credentials through environment variables. You may run read-only inspection and a PowerShell syntax check (or `bash -n`) to catch errors.')
+  lines.push('4. Write the structured result to the absolute path below after the script is written.')
+  lines.push('')
+  lines.push('## Script requirements')
+  lines.push('- The script must work on `' + platform + '` and be runnable without DSH: a human who copied just this script and downloaded the same source elsewhere can run it from a terminal.')
+  lines.push('- It must accept a project root parameter. On Windows use `param([string]$ProjectRoot = \'\')` and default to the repository root inferred from the script location or current directory. The Host invokes it as `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<state-copy.ps1>" -ProjectRoot "<project>"`. On POSIX use a positional `--project-root`/bash equivalent. Never hardcode the original checkout path.')
+  lines.push('- Resolve all relative paths and commands from the resolved project root. Keep the source usable from other locations.')
+  lines.push('- Be idempotent and re-runnable: detect an existing environment, upgrade/repair it, and do not corrupt an already valid setup. Prefer project-local tool/venv/node/dependency directories or documented isolated locations so deleting the checkout and its local environment starts clean.')
+  lines.push('- Perform, in order: prerequisite/runtime detection and installation when needed; dependency installation using lockfiles or the documented official installer; environment creation and configuration; initialization or migration; optional local login/auth setup and verification; start the service/application and verify it is ready. If the project has no service, run the documented build/start verification.')
+  lines.push('- Use the project\'s official install scripts, package managers and start commands where available. Do not invent dependencies or silently change production source code. Generated dependency/build/venv files are allowed; existing production source files must remain unchanged.')
+  lines.push('- The script must print clear step-by-step progress and exit with a non-zero status on any failure. A final success must mean the requested installation and startup/login verification actually succeeded.')
+  lines.push('- After all requested steps succeed, write `' + BOOTSTRAP_MARKER_PATH + '` under the project root (UTF-8 JSON). The Host may delete this marker before executing the script. Rewrite it on every successful run; do not use an existing marker to skip the work the user asked for.')
+  lines.push('- Do not start a long-running process in a way that leaves the invoking console attached forever. Start services with output redirected to a project-local log and detach them, then verify readiness from the script. Record how to stop the service when practical.')
+  lines.push('- Never echo, print, or persist plaintext credentials. Project apps may store their own password hashes/tokens according to their own auth design.')
+  lines.push('')
+  lines.push('## Credentials and login')
+  lines.push('When the script needs account/password or another secret, declare the fields in the result and make the script read each field from the declared environment variable when present. If the variable is absent (for example when a human runs the script manually), prompt for it with hidden input: PowerShell `Read-Host -AsSecureString`, POSIX `read -s`. Trim/consume the value only as the login command expects.')
+  lines.push('The Host passes credentials to the script only through those environment variables and removes them after the process exits. Do not include credentials in the script, result, logs, filenames, command arguments, or the project tree.')
+  lines.push('Prefer real local verification when the project offers a local account/password flow (for example a local web console enabled through documented configuration). The script should register or log in with the supplied local test credentials and then verify the login (for example with the application\'s status/verify endpoint or documented login-check command). Do not use external accounts or live third-party services. If no local login flow is applicable, set `login.required` to false.')
+  lines.push('The Host will execute the script with all declared fields supplied. If login.required is true and the user has not supplied credentials yet, the sidebar will prompt for them before running the script. The script must still prompt itself when run manually without the environment variables.')
+  lines.push('')
+  lines.push('## Result')
+  lines.push('Write UTF-8 JSON with this shape:')
+  lines.push('```json')
+  lines.push('{')
+  lines.push('  "version": 1,')
+  lines.push('  "status": "passed",')
+  lines.push('  "summary": "one short paragraph describing the generated loader script",')
+  lines.push('  "error": "",')
+  lines.push(`  "script": { "path": "${recommendedPath}", "platform": "${platform}", "shell": "${shell}" },`)
+  lines.push('  "login": {')
+  lines.push('    "required": true,')
+  lines.push('    "description": "what the user is logging in to",')
+  lines.push('    "fields": [')
+  lines.push(`      { "id": "username", "label": "Local web username", "secret": false, "env": "${BOOTSTRAP_ENV_PREFIX}USERNAME" },`)
+  lines.push(`      { "id": "password", "label": "Local web password", "secret": true, "env": "${BOOTSTRAP_ENV_PREFIX}PASSWORD" }`)
+  lines.push('    ]')
+  lines.push('  },')
+  lines.push('  "notes": "optional notes about start/stop commands or limitations"')
+  lines.push('}')
+  lines.push('```')
+  lines.push(`Use \`login.required: false\` and \`fields: []\` when no credentials are needed. Every login field id must be unique; every env name must start with \`${BOOTSTRAP_ENV_PREFIX}\`. The script path must be a new project-relative path ending in \`${extension}\` for shell \`${shell}\`, and must not be inside .git, node_modules, a venv, or build/dependency directories.`)
+  lines.push('Set `status` to "passed" only when the script has been written and its syntax has been checked. If the project cannot be understood or a reliable script cannot be produced, set "status" to "failed", explain the blocker in "error", and omit the script.')
+  lines.push('')
+  lines.push('## Rules')
+  lines.push('- Do not change production source code or tests in this task. The only required project source change is the new bootstrap script (plus generated local dependency/build/environment artifacts when they are produced by the script or inspection).')
+  lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration.')
+  lines.push('- Do not install packages or execute the full setup in this conversation merely to validate the script; the Host will execute it. You may inspect manifests/scripts and syntax-check the generated script.')
+  lines.push('- Do not call the auto_testing tool from this conversation and do not switch workspaces.')
+  lines.push('- Do not write test-case catalog entries for this task. Do not use customer credentials or live external accounts.')
+  lines.push('')
+  lines.push('## Host facts')
+  lines.push(`- Run id: ${run.id}`)
+  lines.push(`- Run artifacts directory: ${artifactsDir}`)
+  lines.push(`- Result file to write last: ${resultPath}`)
+  lines.push(`- Readiness marker the generated script must write: ${BOOTSTRAP_MARKER_PATH}`)
+  if (runtime.node) {
+    const runtimePath = platform === 'win32' ? win32 : posix
+    lines.push(`- Node.js executable on this host (for inspection only; the saved script must not depend on this DSH path): ${runtime.node}. If \`node\` is not on PATH for an inspection command, prepend its directory, for example: $env:Path = "${runtimePath.dirname(runtime.node)};$env:Path".`)
+  }
+  if (runtime.python) lines.push(`- Python executable on this host (for inspection only; the saved script must not depend on this DSH path): ${runtime.python}.`)
+  lines.push('- The Host will execute the saved script with PowerShell 5.1-compatible invocation on Windows. Keep the script compatible with Windows PowerShell 5.1 unless the project itself explicitly requires PowerShell 7.')
+  lines.push('')
+  lines.push('When you are done, reply with a short summary naming the script path, its shell, whether login is required, and any caveats. Do not present assumptions as verified facts.')
   return lines.join('\n')
 }
 

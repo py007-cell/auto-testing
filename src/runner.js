@@ -10,6 +10,7 @@ import {
   DEFAULT_CODE_INTERVAL_SECONDS,
   buildApiE2ePrompt,
   buildBenchmarkPrompt,
+  buildBootstrapPrompt,
   buildBrowserE2ePrompt,
   buildGeneratePrompt,
   buildIntegrationPrompt,
@@ -77,6 +78,15 @@ import {
   validateTestCaseCatalog,
   writeTestCaseCache,
 } from './test-cases.js'
+import {
+  BOOTSTRAP_MARKER_PATH,
+  bootstrapCredentialsEnv,
+  bootstrapScriptStatePath,
+  emptyBootstrapState,
+  redactBootstrapSecrets,
+  sanitizeBootstrapState,
+  validateBootstrapResult,
+} from './bootstrap.js'
 
 const nowIso = () => new Date().toISOString()
 const LOG_CAPTURE = 4 * 1024 * 1024
@@ -92,9 +102,11 @@ function tail(text, limit = STATE_TAIL) {
   return value.length > limit ? `…${value.slice(-limit)}` : value
 }
 
-const SUITE_TYPES = new Set(['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'])
+const SUITE_TYPES = new Set(['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression', 'bootstrap'])
 const PLAN_E2E_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e'])
-const SOURCE_GUARD_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e', 'benchmark'])
+const SOURCE_GUARD_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e', 'benchmark', 'bootstrap'])
+const BOOTSTRAP_CHECK_INTERVAL_MS = 5_000
+const BOOTSTRAP_TIMEOUT_MS = 60 * 60 * 1000
 
 const SUITE_META = {
   unit: { runLabel: 'unit-test', title: '', idGenerate: 'gen', idVerify: 'ver' },
@@ -121,6 +133,9 @@ const SUITE_META = {
   regression: {
     runLabel: 'regression-test', title: 'regression', idGenerate: 'rgen', idVerify: 'rver',
   },
+  bootstrap: {
+    runLabel: 'project load', title: 'project load', idGenerate: 'bootgen', idVerify: 'bootrun',
+  },
 }
 
 function suiteMeta(type) {
@@ -129,6 +144,19 @@ function suiteMeta(type) {
 
 function suiteRunLabel(type) {
   return suiteMeta(type).runLabel
+}
+
+function bootstrapMarkerFile(directory) {
+  return join(directory, ...BOOTSTRAP_MARKER_PATH.split('/'))
+}
+
+function displayCommand(command, args) {
+  return [command, ...args]
+    .map(part => {
+      const value = String(part)
+      return /[\s"']/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value
+    })
+    .join(' ')
 }
 
 function suiteCommand(type, project, directory) {
@@ -155,6 +183,7 @@ function suiteReportName(type) {
   if (type === 'browser_e2e') return 'browser e2e'
   if (type === 'benchmark') return 'benchmark'
   if (type === 'regression') return 'regression'
+  if (type === 'bootstrap') return 'project load'
   return 'unit'
 }
 
@@ -334,6 +363,9 @@ export class AutoTesting {
     this.prChecks = new Map()
     this.prTimer = null
     this.codeTimer = null
+    this.bootstrapTimer = null
+    this.bootstrapCredentials = new Map()
+    this.bootstrapChecking = false
     this.startupTimers = new Set()
     this.stopped = false
     this.started = false
@@ -356,6 +388,7 @@ export class AutoTesting {
     await this.resume()
     this.ensurePrTimer()
     this.ensureCodeTimer()
+    this.ensureBootstrapTimer()
     for (const project of this.watchedProjects()) {
       const timer = setTimeout(() => {
         this.startupTimers.delete(timer)
@@ -374,6 +407,14 @@ export class AutoTesting {
       if (timer.unref) timer.unref()
       this.startupTimers.add(timer)
     }
+    const bootstrapTimer = setTimeout(() => {
+      this.startupTimers.delete(bootstrapTimer)
+      try { this.checkBootstrapProjects() } catch (error) {
+        this.logger?.warn?.('auto-testing project-loader check failed: %s', errorMessage(error))
+      }
+    }, 1500)
+    if (bootstrapTimer.unref) bootstrapTimer.unref()
+    this.startupTimers.add(bootstrapTimer)
   }
 
   async resume() {
@@ -398,10 +439,15 @@ export class AutoTesting {
       }
       return
     }
+    const isBootstrap = active.type === 'bootstrap'
     this.finishRun(active.id, {
       status: 'error',
-      summary: `The ${active.type === 'integration' ? 'integration' : active.type === 'regression' ? 'regression' : 'unit'} test command was interrupted when auto testing stopped.`,
-      error: 'DSH or the auto-testing plugin stopped while this test command was running. Trigger the run again.',
+      summary: isBootstrap
+        ? 'The project-loader script was interrupted when auto testing stopped.'
+        : `The ${active.type === 'integration' ? 'integration' : active.type === 'regression' ? 'regression' : 'unit'} test command was interrupted when auto testing stopped.`,
+      error: isBootstrap
+        ? 'DSH or the auto-testing plugin stopped while the project-loader script was running. Trigger it again.'
+        : 'DSH or the auto-testing plugin stopped while this test command was running. Trigger the run again.',
     })
   }
 
@@ -410,6 +456,8 @@ export class AutoTesting {
     this.lifetime.abort()
     if (this.prTimer) { clearInterval(this.prTimer); this.prTimer = null }
     if (this.codeTimer) { clearInterval(this.codeTimer); this.codeTimer = null }
+    if (this.bootstrapTimer) { clearInterval(this.bootstrapTimer); this.bootstrapTimer = null }
+    this.bootstrapCredentials.clear()
     for (const timer of this.startupTimers) clearTimeout(timer)
     this.startupTimers.clear()
     for (const watch of this.watches.values()) { if (watch.timer) clearInterval(watch.timer) }
@@ -631,6 +679,7 @@ export class AutoTesting {
         session_snapshot: false,
         browser_e2e: true,
         performance: true,
+        bootstrap: true,
       },
       runtime: findRuntimePaths(),
       projectRevision: Number(this.state.projectRevision ?? 0),
@@ -717,6 +766,47 @@ export class AutoTesting {
   getRun(id) {
     const run = this.findRun(id)
     return run ? this.summarizeRun(run) : undefined
+  }
+
+  getBootstrap(projectId = this.state.selectedProjectId) {
+    const project = this.findProject(projectId)
+    if (!project) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    const bootstrap = publicProject(project).bootstrap
+    let sourceExists = false
+    let markerExists = false
+    try { sourceExists = existsSync(project.directory) && statSync(project.directory).isDirectory() } catch { sourceExists = false }
+    const markerFile = sourceExists ? bootstrapMarkerFile(project.directory) : ''
+    markerExists = !!markerFile && existsSync(markerFile)
+    let script = null
+    if (bootstrap.script) {
+      const statePath = bootstrapScriptStatePath(this.config.stateDir, project.id, bootstrap.script.name)
+      let file = statePath
+      let origin = 'state'
+      if (!existsSync(file)) {
+        try {
+          const projectCopy = resolveInside(project.directory, bootstrap.script.path)
+          if (existsSync(projectCopy) && statSync(projectCopy).isFile()) {
+            file = projectCopy
+            origin = 'project'
+          }
+        } catch { /* The project copy is optional. */ }
+      }
+      if (existsSync(file) && statSync(file).isFile()) {
+        const bytes = readFileSync(file)
+        const limit = 512 * 1024
+        script = {
+          name: bootstrap.script.name,
+          path: bootstrap.script.path,
+          origin,
+          content: bytes.subarray(0, limit).toString('utf8'),
+          truncated: bytes.length > limit,
+          size: bytes.length,
+        }
+      } else {
+        script = { name: bootstrap.script.name, path: bootstrap.script.path, origin, missing: true, content: '', truncated: false, size: 0 }
+      }
+    }
+    return { projectId: project.id, bootstrap, sourceExists, markerExists, script }
   }
 
   /* ---------------------------------------------------------------- project settings */
@@ -815,6 +905,7 @@ export class AutoTesting {
         regressionState: {
           verifiedAt: null, verifiedCommand: '', lastRunId: null, lastStatus: null, lastRunAt: null, lastMode: null,
         },
+        bootstrap: emptyBootstrapState(),
         prWatch: normalized.prWatch,
         codeWatch: {
           ...normalized.codeWatch,
@@ -866,6 +957,7 @@ export class AutoTesting {
       if (!project.pr || typeof project.pr !== 'object') project.pr = emptyPrTracking(normalized.repo)
       if (resetTracking) project.pr = emptyPrTracking(normalized.repo)
       else project.pr.repo = normalized.repo
+      if (!project.bootstrap || typeof project.bootstrap !== 'object') project.bootstrap = emptyBootstrapState()
     }
     if (resetCodeWatch) clearCodeSnapshot(this.config.stateDir, project.id)
     this.state.selectedProjectId = project.id
@@ -1122,6 +1214,161 @@ export class AutoTesting {
     return this.getRun(run.id)
   }
 
+  bootstrapStateFor(project) {
+    if (!project) return null
+    if (!project.bootstrap || typeof project.bootstrap !== 'object' || Array.isArray(project.bootstrap)) {
+      project.bootstrap = emptyBootstrapState()
+    } else {
+      project.bootstrap = sanitizeBootstrapState(project.bootstrap)
+    }
+    return project.bootstrap
+  }
+
+  activeBootstrapRun(projectId) {
+    return this.state.runs.find(run =>
+      run.projectId === projectId && run.type === 'bootstrap' && !isTerminal(run))
+  }
+
+  queueBootstrapGenerate({ projectId = this.state.selectedProjectId, focus = '', trigger = 'sidebar' } = {}) {
+    const project = this.findProject(projectId)
+    if (!project) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    if (!existsSync(project.directory) || !statSync(project.directory).isDirectory()) {
+      throw new Error(`The local directory no longer exists: ${project.directory}`)
+    }
+    if (this.activeBootstrapRun(project.id)) throw new Error('A project-loader run is already active for this project')
+    const state = this.bootstrapStateFor(project)
+    const run = this.createRun({ mode: 'generate', type: 'bootstrap', trigger, focus, projectId: project.id })
+    state.status = 'generating'
+    state.autoBlocked = false
+    state.lastRunId = run.id
+    state.lastRunMode = 'generate'
+    state.lastError = ''
+    state.observedSourceAt = null
+    project.updatedAt = nowIso()
+    this.persist()
+    this.pump()
+    return this.getRun(run.id)
+  }
+
+  queueBootstrapExecute({
+    projectId = this.state.selectedProjectId, credentials = null, trigger = 'sidebar',
+  } = {}) {
+    const project = this.findProject(projectId)
+    if (!project) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    if (!existsSync(project.directory) || !statSync(project.directory).isDirectory()) {
+      throw new Error(`The local directory no longer exists: ${project.directory}`)
+    }
+    const state = this.bootstrapStateFor(project)
+    if (!state.script) throw new Error('No project-loader script exists yet. Run a project-loader generation first.')
+    if (this.activeBootstrapRun(project.id)) throw new Error('A project-loader run is already active for this project')
+    const { env, secrets } = bootstrapCredentialsEnv(state.login, credentials)
+    const run = this.createRun({ mode: 'verify', type: 'bootstrap', trigger, projectId: project.id })
+    this.bootstrapCredentials.set(run.id, { env, secrets })
+    state.status = 'running'
+    state.autoBlocked = false
+    state.lastRunId = run.id
+    state.lastRunMode = 'verify'
+    state.lastError = ''
+    state.observedSourceAt = null
+    project.updatedAt = nowIso()
+    this.persist()
+    this.pump()
+    return this.getRun(run.id)
+  }
+
+  ensureBootstrapTimer() {
+    if (this.stopped || this.bootstrapTimer) return
+    this.bootstrapTimer = setInterval(() => {
+      try { this.checkBootstrapProjects() } catch (error) {
+        this.logger?.warn?.('auto-testing project-loader check failed: %s', errorMessage(error))
+      }
+    }, BOOTSTRAP_CHECK_INTERVAL_MS)
+    if (this.bootstrapTimer.unref) this.bootstrapTimer.unref()
+  }
+
+  checkBootstrapProjects() {
+    if (this.stopped || this.bootstrapChecking) return
+    this.bootstrapChecking = true
+    try {
+      const now = Date.now()
+      let changed = false
+      for (const project of this.state.projects) {
+        const state = this.bootstrapStateFor(project)
+        if (!state.script?.path) continue
+        let directoryExists = false
+        try {
+          directoryExists = existsSync(project.directory) && statSync(project.directory).isDirectory()
+        } catch { directoryExists = false }
+        const markerExists = directoryExists && existsSync(bootstrapMarkerFile(project.directory))
+        if (!directoryExists) {
+          if (state.status !== 'source_missing') {
+            state.status = 'source_missing'
+            state.observedSourceAt = null
+            project.updatedAt = nowIso()
+            changed = true
+          }
+          continue
+        }
+        if (markerExists) {
+          if (state.status !== 'ready') {
+            state.status = 'ready'
+            state.lastReadyAt = state.lastReadyAt || nowIso()
+            state.autoBlocked = false
+            state.observedSourceAt = null
+            project.updatedAt = nowIso()
+            changed = true
+          }
+          continue
+        }
+        if (state.status === 'ready' || state.status === 'source_missing') {
+          // The checkout was removed or the local environment was deleted.
+          state.status = 'script_ready'
+          state.observedSourceAt = nowIso()
+          project.updatedAt = nowIso()
+          changed = true
+        }
+        if (!state.auto || state.autoBlocked) continue
+        if (this.activeBootstrapRun(project.id)) continue
+        if (state.status === 'awaiting_login') continue
+        if (state.status === 'generating' || state.status === 'running') {
+          // A terminal transition always updates the project state. If no run is
+          // active here, the transition was interrupted; require user retry.
+          continue
+        }
+        if (!state.observedSourceAt) {
+          state.observedSourceAt = nowIso()
+          project.updatedAt = nowIso()
+          changed = true
+          continue
+        }
+        const observedAt = Date.parse(state.observedSourceAt)
+        if (!Number.isFinite(observedAt) || now - observedAt < 3000) continue
+        if (state.login.required) {
+          if (state.status !== 'awaiting_login') {
+            state.status = 'awaiting_login'
+            project.updatedAt = nowIso()
+            changed = true
+          }
+          continue
+        }
+        try {
+          this.queueBootstrapExecute({ projectId: project.id, trigger: 'auto' })
+        } catch (error) {
+          state.status = 'failed'
+          state.autoBlocked = true
+          state.lastError = errorMessage(error)
+          project.updatedAt = nowIso()
+          changed = true
+        }
+      }
+      if (changed) {
+        this.persist()
+      }
+    } finally {
+      this.bootstrapChecking = false
+    }
+  }
+
   queueVerify({ trigger = 'sidebar', type = 'unit', projectId = this.state.selectedProjectId } = {}) {
     const run = this.createRun({ mode: 'verify', type, trigger, projectId })
     this.persist()
@@ -1234,6 +1481,22 @@ export class AutoTesting {
     Object.assign(run, patch)
     if (!run.finishedAt) run.finishedAt = nowIso()
     if (this.state.activeRunId === runId) this.state.activeRunId = null
+    if (run.type === 'bootstrap') {
+      this.bootstrapCredentials.delete(runId)
+      const project = this.findProject(run.projectId)
+      const state = project ? this.bootstrapStateFor(project) : null
+      if (state && (run.status === 'failed' || run.status === 'error')) {
+        state.status = 'failed'
+        state.autoBlocked = true
+        state.lastError = run.error || run.summary || 'The project-loader task failed.'
+        state.lastRunId = run.id
+        state.lastRunMode = run.mode
+        state.lastRunAt = run.finishedAt
+        state.lastExitCode = run.exitCode ?? null
+        state.observedSourceAt = null
+        project.updatedAt = nowIso()
+      }
+    }
     try {
       const directory = this.runDir(runId)
       mkdirSync(directory, { recursive: true })
@@ -1502,7 +1765,8 @@ export class AutoTesting {
       ...(resultFile ? { resultFile } : {}),
     }
     let prompt
-    if (run.type === 'regression') prompt = buildRegressionGeneratePrompt(common)
+    if (run.type === 'bootstrap') return buildBootstrapPrompt(common)
+    else if (run.type === 'regression') prompt = buildRegressionGeneratePrompt(common)
     else if (run.type === 'integration') prompt = buildIntegrationPrompt(common)
     else if (run.type === 'api_e2e') prompt = buildApiE2ePrompt(common)
     else if (run.type === 'browser_e2e') prompt = buildBrowserE2ePrompt(common)
@@ -1787,6 +2051,24 @@ export class AutoTesting {
     const directory = this.runDir(runId)
     const resultPath = join(directory, 'result.json')
     const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    if (run.type === 'bootstrap') {
+      if (this.finalizing.has(runId)) return
+      if (!existsSync(sourceFile)) {
+        if (attempt < 2) { this.scheduleGenerateFinalize(runId, 750, attempt + 1); return }
+        const watch = this.watches.get(runId)
+        const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The project-loader conversation ended without a result.',
+          error: `The session finished without writing ${sourceFile}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+        })
+        return
+      }
+      void this.finalizeBootstrapGenerate(runId)
+      return
+    }
     if (run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark') {
       if (this.finalizing.has(runId)) return
       if (!existsSync(sourceFile)) {
@@ -1938,6 +2220,137 @@ export class AutoTesting {
         summary: `The ${suiteRunLabel(run.type)} conversation returned an invalid result.`,
         error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
       })
+    }
+  }
+
+  async finalizeBootstrapGenerate(runId) {
+    const run = this.findRun(runId)
+    if (!run || isTerminal(run) || this.stopped || this.finalizing.has(runId)) return
+    this.finalizing.add(runId)
+    const directory = this.runDir(runId)
+    const resultPath = join(directory, 'result.json')
+    try {
+      const value = validateBootstrapResult(readFileSync(resultPath, 'utf8'))
+      if (run.sourceBeforePath && existsSync(run.sourceBeforePath)) {
+        let changed
+        try {
+          const before = JSON.parse(readFileSync(run.sourceBeforePath, 'utf8'))
+          const current = productionSourceSnapshot(run.project.directory)
+          changed = Object.keys(before).filter(file => current[file] !== before[file])
+        } catch (error) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: 'The production source snapshot could not be verified.',
+            error: errorMessage(error),
+          })
+          return
+        }
+        if (changed.length) {
+          this.unwatchGenerate(runId)
+          this.cleanupInlineResultSource(run)
+          this.finishRun(runId, {
+            status: 'error',
+            summary: 'Production source files changed during project-loader generation.',
+            error: `The generated loader task changed existing production source files: ${changed.slice(0, 20).join(', ')}`,
+          })
+          return
+        }
+      }
+      const project = this.findProject(run.projectId)
+      if (!project) throw new Error('The project for this project-loader run no longer exists.')
+      const state = this.bootstrapStateFor(project)
+      if (value.status === 'passed') {
+        if (value.script.platform !== process.platform) {
+          throw new Error(`The generated script targets ${value.script.platform}, but this host is ${process.platform}.`)
+        }
+        if (process.platform === 'win32' && value.script.shell !== 'powershell') {
+          throw new Error('Windows project-loader scripts must use PowerShell.')
+        }
+        if (process.platform !== 'win32' && !['bash', 'sh'].includes(value.script.shell)) {
+          throw new Error('POSIX project-loader scripts must use bash or sh.')
+        }
+        const scriptFile = resolveInside(project.directory, value.script.path)
+        if (!existsSync(scriptFile) || !statSync(scriptFile).isFile()) {
+          throw new Error(`The generated bootstrap script does not exist in the project: ${scriptFile}`)
+        }
+        const bytes = readFileSync(scriptFile)
+        if (!bytes.length) throw new Error('The generated bootstrap script is empty.')
+        if (bytes.length > 2 * 1024 * 1024) throw new Error('The generated bootstrap script is larger than 2 MiB.')
+        const scriptStatePath = bootstrapScriptStatePath(this.config.stateDir, project.id, value.script.name)
+        mkdirSync(dirname(scriptStatePath), { recursive: true })
+        writeFileSync(scriptStatePath, bytes)
+        state.script = {
+          name: value.script.name,
+          path: value.script.path,
+          platform: value.script.platform,
+          shell: value.script.shell,
+          hash: createHash('sha256').update(bytes).digest('hex'),
+          size: bytes.length,
+          generatedAt: nowIso(),
+        }
+        state.login = value.login
+        state.status = value.login.required ? 'awaiting_login' : 'script_ready'
+        state.auto = true
+        state.autoBlocked = false
+        state.lastGeneratedAt = nowIso()
+        state.lastReadyAt = null
+        state.lastRunId = run.id
+        state.lastRunMode = 'generate'
+        state.lastRunAt = nowIso()
+        state.lastExitCode = null
+        state.lastError = ''
+        state.lastSummary = value.summary
+        state.notes = value.notes
+        state.observedSourceAt = null
+        try { rmSync(bootstrapMarkerFile(project.directory), { force: true }) } catch { /* The marker may not exist. */ }
+        project.updatedAt = nowIso()
+      } else {
+        state.status = 'failed'
+        state.autoBlocked = true
+        state.lastRunId = run.id
+        state.lastRunMode = 'generate'
+        state.lastRunAt = nowIso()
+        state.lastExitCode = null
+        state.lastError = value.error || value.summary
+        state.lastSummary = value.summary
+        state.notes = value.notes
+        state.observedSourceAt = null
+        project.updatedAt = nowIso()
+      }
+      this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
+      this.finishRun(runId, {
+        status: value.status,
+        summary: value.summary,
+        error: value.error,
+        resultPath,
+      })
+      if (value.status === 'passed' && !value.login.required) {
+        try {
+          this.queueBootstrapExecute({ projectId: project.id, trigger: 'auto' })
+        } catch (error) {
+          const current = this.bootstrapStateFor(project)
+          current.status = 'failed'
+          current.autoBlocked = true
+          current.lastError = errorMessage(error)
+          project.updatedAt = nowIso()
+          this.persist()
+        }
+      }
+    } catch (error) {
+      const watch = this.watches.get(runId)
+      const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+      this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
+      this.finishRun(runId, {
+        status: 'error',
+        summary: 'The project-loader result could not be verified.',
+        error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+      })
+    } finally {
+      this.finalizing.delete(runId)
     }
   }
 
@@ -2852,7 +3265,173 @@ export class AutoTesting {
     }
   }
 
+  async verifyBootstrapRun(run) {
+    const directory = this.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    const resultPath = join(directory, 'result.json')
+    const started = Date.now()
+    const credential = this.bootstrapCredentials.get(run.id) ?? { env: {}, secrets: [] }
+    this.bootstrapCredentials.delete(run.id)
+    const project = this.findProject(run.projectId)
+    const state = project ? this.bootstrapStateFor(project) : null
+    let stdout = ''
+    let stderr = ''
+    let exitCode = null
+    let timedOut = false
+    let spawnError = ''
+    let markerExists = false
+    let sourceChanged = []
+    let command = ''
+    let executionStarted = false
+    let outcome = null
+    try {
+      if (!project) throw new Error('The project for this project-loader run no longer exists.')
+      if (!state || !state.script) throw new Error('No project-loader script exists for this project.')
+      if (state.script.platform !== process.platform) {
+        throw new Error(`The saved script targets ${state.script.platform}, but this host is ${process.platform}.`)
+      }
+      if (state.login.required) {
+        const missing = state.login.fields.filter(field =>
+          typeof credential.env[field.env] !== 'string' || credential.env[field.env].length === 0)
+        if (missing.length) {
+          throw new Error(`Credentials are missing for: ${missing.map(field => field.label).join(', ')}. Enter them again to run the loader.`)
+        }
+      }
+      let scriptPath = bootstrapScriptStatePath(this.config.stateDir, project.id, state.script.name)
+      if (!existsSync(scriptPath)) {
+        const projectCopy = resolveInside(project.directory, state.script.path)
+        if (existsSync(projectCopy) && statSync(projectCopy).isFile()) {
+          mkdirSync(dirname(scriptPath), { recursive: true })
+          copyFileSync(projectCopy, scriptPath)
+        } else {
+          throw new Error('The saved project-loader script asset is missing. Regenerate the project-loader script.')
+        }
+      }
+      const bytes = readFileSync(scriptPath)
+      if (state.script.hash && createHash('sha256').update(bytes).digest('hex') !== state.script.hash) {
+        throw new Error('The saved project-loader script no longer matches its recorded hash. Regenerate the project-loader script.')
+      }
+      let shellCommand
+      let args
+      if (state.script.platform === 'win32') {
+        if (state.script.shell !== 'powershell') throw new Error('Windows project-loader scripts must use PowerShell.')
+        shellCommand = 'powershell.exe'
+        args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-ProjectRoot', project.directory]
+      } else {
+        if (!['bash', 'sh'].includes(state.script.shell)) throw new Error('POSIX project-loader scripts must use bash or sh.')
+        shellCommand = state.script.shell
+        args = [scriptPath, '--project-root', project.directory]
+      }
+      command = displayCommand(shellCommand, args)
+      const before = productionSourceSnapshot(project.directory)
+      try { rmSync(bootstrapMarkerFile(project.directory), { force: true }) } catch { /* The marker may not exist. */ }
+      executionStarted = true
+      const env = { ...process.env, ...credential.env }
+      const result = await this.runCommand(shellCommand, project.directory, env, BOOTSTRAP_TIMEOUT_MS, { args })
+      stdout = redactBootstrapSecrets(result.stdout, credential.secrets)
+      stderr = redactBootstrapSecrets(result.stderr, credential.secrets)
+      exitCode = Number.isInteger(result.code) ? result.code : null
+      timedOut = result.timedOut === true
+      spawnError = result.spawnError ? redactBootstrapSecrets(result.spawnError, credential.secrets) : ''
+      markerExists = existsSync(bootstrapMarkerFile(project.directory))
+      const after = productionSourceSnapshot(project.directory)
+      sourceChanged = Object.keys(before).filter(file => after[file] !== before[file])
+      let status = 'passed'
+      let summary = `The project-loader script ${state.script.name} completed successfully and wrote the readiness marker.`
+      let error = ''
+      if (timedOut) {
+        status = 'failed'
+        error = 'The project-loader script did not finish within 60 minutes.'
+      } else if (spawnError) {
+        status = 'failed'
+        error = `The project-loader script could not start: ${spawnError}`
+      } else if (exitCode !== 0) {
+        status = 'failed'
+        error = `The project-loader script exited with code ${exitCode ?? 'unknown'}.`
+      } else if (sourceChanged.length) {
+        status = 'failed'
+        error = `The project-loader script changed existing production source files: ${sourceChanged.slice(0, 20).join(', ')}`
+      } else if (!markerExists) {
+        status = 'failed'
+        error = `The project-loader script exited successfully but did not write ${BOOTSTRAP_MARKER_PATH}.`
+      }
+      if (status === 'failed') {
+        summary = 'The project-loader script did not complete successfully.'
+        if (stderr.trim()) error += `\n\n${tail(stderr, 3000)}`
+      }
+      outcome = { status, summary, error, durationMs: Date.now() - started }
+    } catch (error) {
+      outcome = {
+        status: 'failed',
+        summary: 'The project-loader script could not complete.',
+        error: redactBootstrapSecrets(errorMessage(error), credential.secrets),
+        durationMs: Date.now() - started,
+      }
+    }
+    const stdoutLogPath = join(directory, 'stdout.log')
+    const stderrLogPath = join(directory, 'stderr.log')
+    try {
+      writeFileSync(stdoutLogPath, stdout, 'utf8')
+      writeFileSync(stderrLogPath, stderr, 'utf8')
+    } catch { /* Best-effort diagnostics. */ }
+    if (executionStarted && outcome.status !== 'passed') {
+      try { rmSync(bootstrapMarkerFile(project.directory || ''), { force: true }) } catch { /* The marker may not exist. */ }
+      markerExists = false
+    }
+    if (project && state) {
+      state.status = outcome.status === 'passed' ? 'ready' : 'failed'
+      if (outcome.status === 'passed') state.auto = true
+      state.autoBlocked = outcome.status !== 'passed'
+      state.lastRunId = run.id
+      state.lastRunMode = 'verify'
+      state.lastRunAt = nowIso()
+      state.lastExitCode = exitCode
+      state.lastError = outcome.error
+      state.lastSummary = outcome.summary
+      if (outcome.status === 'passed') state.lastReadyAt = state.lastRunAt
+      state.observedSourceAt = null
+      project.updatedAt = nowIso()
+    }
+    const finalResult = {
+      version: 1,
+      status: outcome.status,
+      summary: outcome.summary,
+      error: outcome.error,
+      script: state?.script ?? null,
+      login: state?.login ?? null,
+      command,
+      exitCode,
+      timedOut,
+      markerPath: BOOTSTRAP_MARKER_PATH,
+      markerExists,
+      sourceChanged,
+      durationMs: outcome.durationMs,
+      stdoutTail: tail(stdout, 4000),
+      stderrTail: tail(stderr, 4000),
+    }
+    try { writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8') } catch { /* Best-effort. */ }
+    this.finishRun(run.id, {
+      status: outcome.status,
+      summary: outcome.summary,
+      error: outcome.error,
+      command,
+      resultPath,
+      stdoutLogPath,
+      stderrLogPath,
+      stdoutTail: tail(stdout, 4000),
+      stderrTail: tail(stderr, 4000),
+      exitCode,
+      timedOut,
+      durationMs: outcome.durationMs,
+      testFiles: [],
+    })
+  }
+
   async verifyRun(run) {
+    if (run.type === 'bootstrap') {
+      await this.verifyBootstrapRun(run)
+      return
+    }
     if (run.type === 'regression') {
       await this.verifyRegressionRun(run)
       return
@@ -3253,7 +3832,7 @@ export class AutoTesting {
     return runtime
   }
 
-  runCommand(command, cwd, env, timeoutMs) {
+  runCommand(command, cwd, env, timeoutMs, options = {}) {
     return new Promise((resolvePromise) => {
       const isWindows = process.platform === 'win32'
       const started = Date.now()
@@ -3277,7 +3856,10 @@ export class AutoTesting {
       }
       try {
         // Node builds the platform shell invocation and quotes the command correctly for cmd.exe.
-        child = spawn(command, { cwd, env, shell: true, windowsHide: true, detached: !isWindows, stdio: ['ignore', 'pipe', 'pipe'] })
+        // The args form bypasses the shell for scripts that already have a fixed argv.
+        child = Array.isArray(options.args)
+          ? spawn(command, options.args, { cwd, env, shell: false, windowsHide: true, detached: !isWindows, stdio: ['ignore', 'pipe', 'pipe'] })
+          : spawn(command, { cwd, env, shell: true, windowsHide: true, detached: !isWindows, stdio: ['ignore', 'pipe', 'pipe'] })
       } catch (error) {
         resolvePromise({ code: null, signal: null, spawnError: errorMessage(error), timedOut: false, stdout: '', stderr: '', durationMs: 0 })
         return
@@ -3301,7 +3883,9 @@ export class AutoTesting {
 
   reportMarkdown(run) {
     const reportName = suiteReportName(run.type)
-    const mode = run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark'
+    const mode = run.type === 'bootstrap'
+      ? (run.mode === 'generate' ? 'generate the project-loader script' : 'run the saved project-loader script')
+      : run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark'
       ? run.mode === 'generate'
         ? (run.inline
             ? `generate ${reportName} tests in the current conversation`

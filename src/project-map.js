@@ -541,6 +541,38 @@ function areaCovers(areaPath, modulePaths) {
   return modulePaths.some(path => path === areaPath || path.startsWith(`${areaPath}/`) || areaPath.startsWith(`${path}/`))
 }
 
+export function createMapModuleResolver(modules = []) {
+  const mapModules = Array.isArray(modules) ? modules.filter(module => module && typeof module.name === 'string' && module.name) : []
+  const byName = new Map(mapModules.map(module => [module.name.toLowerCase(), module]))
+  const pathEntries = []
+  for (const module of mapModules) {
+    for (const path of Array.isArray(module.paths) ? module.paths : []) {
+      if (typeof path === 'string' && path) pathEntries.push({ module, path: path.replace(/\\/g, '/') })
+    }
+  }
+  pathEntries.sort((left, right) => right.path.length - left.path.length)
+  const prefixMatches = [...mapModules].sort((left, right) => right.name.length - left.name.length)
+  return item => {
+    const name = typeof item?.module === 'string' ? item.module.trim() : ''
+    let target = name ? (byName.get(name.toLowerCase()) ?? null) : null
+    if (target || item?.catalog !== false) return target
+    if (typeof item?.file === 'string' && item.file) {
+      const normalized = item.file.replace(/\\/g, '/').replace(/^\.\//, '')
+      for (const entry of pathEntries) {
+        const path = entry.path.replace(/\/+$/, '')
+        if (normalized === path || normalized.startsWith(`${path}/`)) return entry.module
+      }
+    }
+    if (!name) return null
+    const lower = name.toLowerCase()
+    for (const module of prefixMatches) {
+      const mapName = module.name.toLowerCase()
+      if (lower === mapName || lower.startsWith(`${mapName} / `)) return module
+    }
+    return null
+  }
+}
+
 export function buildProjectMapView({ map = null, testCaseView = null, stale = false, error = '' } = {}) {
   const cases = Array.isArray(testCaseView?.cases) ? testCaseView.cases : []
   const mapModules = (map?.modules ?? []).map(module => ({
@@ -550,39 +582,12 @@ export function buildProjectMapView({ map = null, testCaseView = null, stale = f
     discoveredCases: 0,
     caseCount: 0,
   }))
-  const mapByName = new Map(mapModules.map(module => [module.name, module]))
-  const pathEntries = []
-  for (const module of mapModules) {
-    for (const path of Array.isArray(module.paths) ? module.paths : []) {
-      if (typeof path === 'string' && path) pathEntries.push({ module, path: path.replace(/\\/g, '/') })
-    }
-  }
-  pathEntries.sort((left, right) => right.path.length - left.path.length)
-  const matchDiscoveredByPrefix = name => {
-    if (!name) return null
-    let match = null
-    for (const module of mapModules) {
-      if (name === module.name || name.startsWith(`${module.name} / `)) {
-        if (!match || module.name.length > match.name.length) match = module
-      }
-    }
-    return match
-  }
-  const matchDiscoveredByPath = file => {
-    if (typeof file !== 'string' || !file) return null
-    const normalized = file.replace(/\\/g, '/').replace(/^\.\//, '')
-    for (const entry of pathEntries) {
-      const path = entry.path.replace(/\/+$/, '')
-      if (normalized === path || normalized.startsWith(`${path}/`)) return entry.module
-    }
-    return null
-  }
+  const resolveMapModule = createMapModuleResolver(mapModules)
   const caseOnlyByModule = new Map()
   for (const item of cases) {
     const name = typeof item.module === 'string' ? item.module.trim() : ''
     const discovered = item.catalog === false
-    let target = name ? (mapByName.get(name) ?? null) : null
-    if (!target && discovered) target = matchDiscoveredByPath(item.file) ?? matchDiscoveredByPrefix(name)
+    const target = resolveMapModule(item)
     if (target) {
       if (discovered) target.discoveredCases++
       else target.catalogCases++

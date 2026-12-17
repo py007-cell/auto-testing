@@ -2334,14 +2334,14 @@ window.__ModuleLoader__.load({
 
       const caseData = project && caseView.data && caseView.data.projectId === project.id ? caseView.data : null
       const caseItems = Array.isArray(caseData?.cases) ? caseData.cases : []
+      const caseModuleOf = item => item.mapModule || item.module || ''
       const projectMap = caseData?.projectMap ?? null
       const caseModuleOptions = Array.isArray(caseData?.modules)
         ? caseData.modules
         : (Array.isArray(projectMap?.moduleOptions) ? projectMap.moduleOptions : [])
-      const caseModuleNames = [...new Set([
-        ...caseModuleOptions.map(item => item.name),
-        ...caseItems.map(item => item.module),
-      ].filter(Boolean))]
+      const caseModuleNames = caseModuleOptions.length
+        ? [...new Set(caseModuleOptions.map(item => item.name).filter(Boolean))]
+        : [...new Set(caseItems.map(caseModuleOf).filter(Boolean))].sort((left, right) => left.localeCompare(right))
       const hasMapModuleOptions = caseModuleOptions.some(item => item.inMap === true)
       const caseMapModuleNames = hasMapModuleOptions
         ? caseModuleOptions.filter(item => item.inMap !== false).map(item => item.name).filter(Boolean)
@@ -2370,12 +2370,12 @@ window.__ModuleLoader__.load({
       ]
       const caseSearchNeedle = caseSearch.trim().toLowerCase()
       const caseSearchableText = item => [
-        item.title, item.description, item.testName, item.module, item.file, item.expected, item.notes,
+        item.title, item.description, item.testName, item.module, item.mapModule, item.file, item.expected, item.notes,
         ...(Array.isArray(item.tags) ? item.tags : []),
       ].filter(Boolean).join('\n').toLowerCase()
       const visibleCaseItems = caseItems.filter(item =>
         (caseActiveFilter === 'all' || item.suite === caseActiveFilter)
-        && (caseActiveModule === 'all' || item.module === caseActiveModule)
+        && (caseActiveModule === 'all' || caseModuleOf(item) === caseActiveModule)
         && (!caseSearchNeedle || caseSearchableText(item).includes(caseSearchNeedle)))
       const caseModuleOrder = (left, right) => {
         if (left === right) return 0
@@ -2390,7 +2390,7 @@ window.__ModuleLoader__.load({
             if (!suiteItems.length) return null
             const byModule = new Map()
             for (const item of suiteItems) {
-              const key = item.module || ''
+              const key = caseModuleOf(item)
               if (!byModule.has(key)) byModule.set(key, [])
               byModule.get(key).push(item)
             }
@@ -2411,7 +2411,7 @@ window.__ModuleLoader__.load({
         }
         const byModule = new Map()
         for (const item of items) {
-          const key = item.module || ''
+          const key = caseModuleOf(item)
           if (!byModule.has(key)) byModule.set(key, [])
           byModule.get(key).push(item)
         }
@@ -2436,8 +2436,8 @@ window.__ModuleLoader__.load({
       const caseAiNeedle = caseAiSearch.trim().toLowerCase()
       const caseAiCases = caseItems
         .filter(item => item.suite === caseAiSuite)
-        .filter(item => !caseAiNeedle || [item.title, item.testName, item.module, item.file].filter(Boolean).join('\n').toLowerCase().includes(caseAiNeedle))
-        .sort((left, right) => caseModuleOrder(left.module || '', right.module || '') || String(left.title).localeCompare(String(right.title)))
+        .filter(item => !caseAiNeedle || [item.title, item.testName, item.module, item.mapModule, item.file].filter(Boolean).join('\n').toLowerCase().includes(caseAiNeedle))
+        .sort((left, right) => caseModuleOrder(caseModuleOf(left), caseModuleOf(right)) || String(left.title).localeCompare(String(right.title)))
       const caseAiModules = caseModuleNames
       const activeCaseTasks = runs.filter(run => run.testCaseTask && (run.status === 'queued' || run.status === 'running'))
       const caseLoading = caseView.loading && !caseData
@@ -2756,7 +2756,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'at-case-detail-value' },
             h('code', { className: 'at-mono at-code' }, item.testName || t('cases.missingValue'))),
           h('span', { className: 'at-case-detail-label' }, t('cases.module')),
-          h('div', { className: 'at-case-detail-value' }, item.module || t('cases.uncategorized')),
+          h('div', { className: 'at-case-detail-value' }, caseModuleOf(item) || t('cases.uncategorized')),
           h('span', { className: 'at-case-detail-label' }, t('cases.source')),
           h('div', { className: 'at-case-detail-value' }, t(`cases.source.${sourceKey}`))),
         warnings.length ? h('div', { className: 'at-case-detail-block' },

@@ -92,6 +92,7 @@ import {
   buildProjectMapPrompt,
   buildProjectMapSeed,
   buildProjectMapView,
+  createMapModuleResolver,
   emptyProjectMapState,
   projectSourceStamp,
   readProjectMap,
@@ -784,9 +785,14 @@ export class AutoTesting {
       const cached = readTestCaseCache(this.config.stateDir, record.id)
       if (cached) {
         const projectMap = this.projectMapViewFor(record, cached)
+        const resolveMapModule = createMapModuleResolver(projectMap.modules)
         return {
           projectId: record.id,
           ...cached,
+          cases: (cached.cases ?? []).map(item => {
+            const module = resolveMapModule(item)
+            return module ? { ...item, mapModule: module.name, mapModuleId: module.id } : item
+          }),
           stale: true,
           error: cached.error || `The local directory no longer exists: ${project.directory}`,
           projectMap,
@@ -810,7 +816,16 @@ export class AutoTesting {
       knownFiles: [...knownFiles], knownSuites,
     })
     const projectMap = this.projectMapViewFor(record, view)
-    const fullView = { ...view, projectMap, modules: projectMap.moduleOptions }
+    const resolveMapModule = createMapModuleResolver(projectMap.modules)
+    const fullView = {
+      ...view,
+      cases: (view.cases ?? []).map(item => {
+        const module = resolveMapModule(item)
+        return module ? { ...item, mapModule: module.name, mapModuleId: module.id } : item
+      }),
+      projectMap,
+      modules: projectMap.moduleOptions,
+    }
     try {
       writeTestCaseCache(this.config.stateDir, record.id, fullView)
     } catch (error) {

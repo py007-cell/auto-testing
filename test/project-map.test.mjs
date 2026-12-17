@@ -239,6 +239,28 @@ test('project map view assigns discovered tests by name, test path and hierarchy
   assert.equal(view.moduleOptions.filter(item => item.name === 'agents / tools').length, 0)
 })
 
+test('test-case views annotate discovered tests with their functional map module', async () => {
+  const root = tempDirectory('auto-testing-project-map-case-link-')
+  try {
+    const { service, projectDir } = createService({ root, serviceClass: QueueOnly })
+    writeFile(projectDir, 'src/app.js', 'export const app = true\n')
+    writeFile(projectDir, 'tests/unit/agents/tools/test_tools.py', 'def test_runs_tool():\n    assert True\n')
+    writeFile(projectDir, PROJECT_MAP_PATH, `${JSON.stringify(makeMap([
+      makeModule({ id: 'agent-tools', name: 'Agent Tools', paths: ['tests/unit/agents/tools'] }),
+    ], [{ id: 'tests', name: 'Tests', path: 'tests', summary: '', parentId: null }]), null, 2)}\n`)
+    await configureProject(service, { directory: projectDir, repo: '' })
+    const view = service.getTestCases(service.getSelectedProject().id)
+    const discovered = view.cases.find(item => item.file === 'tests/unit/agents/tools/test_tools.py')
+    assert.ok(discovered)
+    assert.equal(discovered.mapModule, 'Agent Tools')
+    assert.equal(discovered.mapModuleId, 'agent-tools')
+    assert.ok(view.projectMap.modules.some(item => item.id === 'agent-tools' && item.discoveredCases === 1))
+    assert.ok(view.modules.some(item => item.name === 'Agent Tools' && item.inMap === true && item.discoveredCases === 1))
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('project map prompt includes the output path, existing modules, test modules and the user focus', () => {
   const prompt = buildProjectMapPrompt({
     project: { name: 'Demo' },

@@ -759,6 +759,10 @@ test('the project-map card shows map modules and gaps, filters the catalog and p
   const cases = [
     makeTestCase({ id: 'case-config', module: 'config', title: 'rejects invalid threshold' }),
     makeTestCase({ id: 'case-http', module: 'http', title: 'retries a timeout', file: 'test/http.test.js' }),
+    makeTestCase({
+      id: 'case-agent-tools', module: 'agents / tools', mapModule: 'agent tools', title: 'runs a tool',
+      file: 'tests/unit/agents/tools/test_tools.py', catalog: false, source: 'discovered', metadataMissing: true,
+    }),
   ]
   const mapModules = [
     {
@@ -771,17 +775,23 @@ test('the project-map card shows map modules and gaps, filters the catalog and p
       parentId: null, paths: ['src/new-conversation.js'], entryPoints: [], docs: [],
       testSuites: [], inMap: true, catalogCases: 0, discoveredCases: 0, caseCount: 0,
     },
+    {
+      id: 'agent-tools', name: 'agent tools', description: 'Agent tools module.',
+      parentId: null, paths: ['tests/unit/agents/tools'], entryPoints: [], docs: [],
+      testSuites: ['unit'], inMap: true, catalogCases: 0, discoveredCases: 1, caseCount: 1,
+    },
   ]
   const moduleOptions = [
     { id: 'config', name: 'config', parentId: null, inMap: true, catalogCases: 1, discoveredCases: 0, caseCount: 1 },
     { id: 'new-conversation', name: 'new-conversation', parentId: null, inMap: true, catalogCases: 0, discoveredCases: 0, caseCount: 0 },
+    { id: 'agent-tools', name: 'agent tools', parentId: null, inMap: true, catalogCases: 0, discoveredCases: 1, caseCount: 1 },
     { id: '', name: 'http', parentId: null, inMap: false, catalogCases: 1, discoveredCases: 0, caseCount: 1 },
   ]
   const projectMap = makeProjectMapView({
     modules: mapModules,
     moduleOptions,
     gaps: {
-      modulesWithoutCatalogCases: ['new-conversation'],
+      modulesWithoutCatalogCases: ['new-conversation', 'agent tools'],
       modulesWithoutAnyCases: ['new-conversation'],
       unmappedModules: ['http'],
       unmappedAreas: ['docs'],
@@ -823,7 +833,8 @@ test('the project-map card shows map modules and gaps, filters the catalog and p
   assert.ok(moduleNames.includes('config'))
   assert.ok(moduleNames.includes('new-conversation'))
   assert.ok(moduleNames.includes('http'))
-  assert.deepEqual(moduleNames.filter(name => name !== 'all'), ['config', 'new-conversation', 'http'])
+  assert.deepEqual(moduleNames.filter(name => name !== 'all'), ['config', 'new-conversation', 'agent tools', 'http'])
+  assert.equal(moduleNames.includes('agents / tools'), false)
   assert.deepEqual(
     findAll(moduleSelect, node => node.type === 'optgroup').map(node => node.props.label),
     ['cases.mapModulesGroup', 'cases.otherModulesGroup'],
@@ -834,6 +845,11 @@ test('the project-map card shows map modules and gaps, filters the catalog and p
   assert.ok(hasText(harness, 'cases.moduleEmpty'))
   byId(harness, 'at-case-module-filter').props.onChange({ target: { value: 'all' } })
   await harness.settle()
+  byId(harness, 'at-case-module-filter').props.onChange({ target: { value: 'agent tools' } })
+  await harness.settle()
+  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).map(textOf), ['runs a tool'])
+  byId(harness, 'at-case-module-filter').props.onChange({ target: { value: 'all' } })
+  await harness.settle()
 
   harness.click(buttonWithText(harness, 'cases.ai'))
   await harness.settle()
@@ -842,7 +858,9 @@ test('the project-map card shows map modules and gaps, filters the catalog and p
   const datalistValues = findAll(datalist, node => node.type === 'option').map(node => node.props.value)
   assert.ok(datalistValues.includes('config'))
   assert.ok(datalistValues.includes('new-conversation'))
+  assert.ok(datalistValues.includes('agent tools'))
   assert.ok(datalistValues.includes('http'))
+  assert.equal(datalistValues.includes('agents / tools'), false)
 
   byId(harness, 'at-case-map-prompt').props.onChange({ target: { value: 'focus on settings' } })
   await harness.settle()

@@ -165,7 +165,7 @@
 - **状态与入口**：`publicProject`/`sanitizeProjectRecord` 用 `sanitizeProjectMapState` 投影 `projectMap`（状态、路径、哈希、时间、源码指纹、模块/区域/缺口计数、最近运行和错误）。`GET /auto-testing/api/project-map` 返回地图视图；`POST /auto-testing/api/project-map/run` 和 `auto_testing` 的 `project_map` 动作调用 `queueProjectMap`，创建 `type=project_map, mode=generate` 运行并新开对话。`maybeQueueProjectMapAfterLoad` 在装载验证成功后按需排队 `trigger=load` 地图运行；`projectMapAuto`（测试辅助默认关闭）或项目 `projectMap.auto=false` 可关闭自动建图。当前源码指纹未变时，缓存地图可直接恢复到仓库而不调用模型。
 - **提示词与快照**：`generationPrompt` 对 `project_map` 提前返回：从 `getTestCases` 汇总目录和已发现测试模块（含计数），从源码/测试/文档/清单构造结构种子，附带已有地图模块和用户补充说明，并明确要求把关联测试路径写入模块 `paths`。`startGenerate` 调用 `snapshotProjectMapInputs` 保存已有地图快照和源码指纹。
 - **校验与收尾**：`finalizeGenerate` 先分派 `project_map` 到 `finalizeProjectMapGenerate`。该路径不要求 `result.json`，而是要求 `docs/testing/project-map.json`；缺失时重试，检查源码指纹、模块 ID/名称保留、路径存在性/安全约束和父级层级，然后写入 `source`、运行产物、状态缓存和项目地图状态，并计算模块/区域缺口（已发现测试数单独报告，不计入该缺口）。通过后更新运行地图摘要并写结果；失败时恢复运行前地图、标记项目地图失败并返回可操作错误。地图运行不执行测试命令。
-- **视图与侧边栏**：`getTestCases` 返回 `projectMap` 和 `modules`。视图将目录用例按模块名精确匹配；已发现测试先按模块名精确匹配，再按包含测试文件的最长模块路径匹配，最后按模块名的层级前缀匹配；未能归入地图的模块保留为 case-only。`moduleOptions` 先列地图模块再列 case-only 模块。客户端地图卡片显示状态、模块/区域/缺口、模块树与区域、补充说明表单；测试用例模块筛选按两组展示，AI composer 使用同一并集（含零用例地图模块）和完整 datalist。
+- **视图与侧边栏**：`getTestCases` 返回 `projectMap` 和 `modules`。视图将目录用例按模块名精确匹配（大小写不敏感）；已发现测试先按模块名精确匹配，再按包含测试文件的最长模块路径匹配，最后按模块名的层级前缀匹配；未能归入地图的模块保留为 case-only。归入地图的用例条目附带 `mapModule`/`mapModuleId`，客户端用它对用例分组、筛选和显示功能模块；模块筛选使用服务端 `modules`（地图模块优先，再列 case-only），不回填原始发现目录模块。`moduleOptions` 先列地图模块再列 case-only 模块。客户端地图卡片显示状态、模块/区域/缺口、模块树与区域、补充说明表单；测试用例模块筛选按两组展示，AI composer 使用同一并集（含零用例地图模块）和完整 datalist。
 - **失败与缓存**：没有地图或源码变化时自动排队；地图无效是错误而不是静默复用；源码目录不存在时使用状态缓存并在卡片标记；重新下载后若指纹一致，恢复地图。地图卡片和运行摘要不使用“覆盖率”措辞，避免把模块映射误读为行覆盖率。
 
 ## 3. 测试用例与边界
@@ -241,7 +241,7 @@
 | `test/client-ui.test.mjs` | `a saved loader script is a project asset and asks for local login credentials` | 已保存脚本显示“装载脚本”分类和路径；`awaiting_login` 时自动显示用户名/密码字段，密码输入为 password 类型；提交只发送声明的字段到 `POST /bootstrap/run` 的 `credentials`；可从卡片查看保存的脚本内容 |
 | `test/client-ui.test.mjs` | `test cases group by suite or module and reveal code location, logic and expected output` | 默认按套件→模块分组；切换为模块→套件后组标题变化；搜索按功能/期望等字段过滤；展开用例显示 `test/config.test.js:12`、前置条件、步骤、期望输出，且 `aria-expanded` 正确 |
 | `test/client-ui.test.mjs` | `the test-case AI composer submits explicit or model-resolved generation and selected-case modification` | 打开 composer；生成模式提交显式模块或空模块（由模型定位）；关闭后再次打开并切换修改模式，选择用例后提交 `mode=modify` 与 `caseIds`；请求路径为 `POST /test-cases/run`，带同源请求头 |
-| `test/client-ui.test.mjs` | `the project-map card shows map modules and gaps, filters the catalog and posts a focused map request` | 地图卡片显示标题、状态、模块/区域/缺口；模块树；模块筛选包含地图中零用例的模块并显示空态；AI 模块输入使用完整模块 datalist；提交 `POST /project-map/run` 携带 `projectId` 和 `focus` |
+| `test/client-ui.test.mjs` | `the project-map card shows map modules and gaps, filters the catalog and posts a focused map request` | 地图卡片显示标题、状态、模块/区域/缺口；模块树；模块筛选按地图模块/未收录两组展示，包含地图中零用例的模块并显示空态；带 `mapModule` 的发现用例按功能模块筛选；AI 模块输入使用完整模块 datalist；提交 `POST /project-map/run` 携带 `projectId` 和 `focus` |
 | `test/client-ui.test.mjs` | `a running project-map task is shown as generating and disables another map request` | 活动地图运行显示 `cases.mapStatus.generating`、按钮 `cases.mapReading`，并禁用地图输入与再次提交 |
 | `test/client-ui.test.mjs` | `overview shows attention items and routes them to timing and settings` | 代码检查错误触发 `overview.attention` 并跳转到时机页，代码检查开关与 5 分钟间隔正确回填；修改目录后概览出现 `overview.unsaved`，点击去设置保留未保存值 |
 | `test/client-ui.test.mjs` | `overview lists three recent runs and opening one routes to its expanded history entry` | 概览只显示最近三次运行；“查看全部历史”按钮存在；点击最近运行跳到历史页并展开对应运行，历史列出全部五次运行 |
@@ -301,7 +301,7 @@
 | `test/advanced-suites.test.mjs` | 14 个三套件用例 | 项目设置/命令识别；全跳过计数解析；API/浏览器计划、suite 文档与场景覆盖；基准计划、指标预算与比较；提示词约束；API/浏览器 E2E 生成与宿主复跑；browser 入口约束；全跳过拒绝；基准生成与指标合并；基准宿主失败覆盖声称通过；API 环境变量预检；三套件直接验证与覆盖率隔离；生产源码保护 |
 | `test/bootstrap.test.mjs` | 7 个用例 | 登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约、脚本路径、依赖目录和重复字段的拒绝；临时凭据文件接受 UTF-8 BOM 并拒绝非对象/非字符串值；提示词固定 PowerShell/bash 调用参数、登录字段契约、全局 PATH/注册表不残留、Windows 脚本 UTF-8 BOM/长路径暂存/低完整性 TEMP 约束、重新生成时原地替换的路径约定和生产源码保护要求；重新生成仅豁免已记录的装载脚本路径、仍拒绝其他既有源码变化；生成结果校验并把脚本副本保存为项目资产；`awaiting_login` 时缺凭据拒绝、成功后凭据只在环境变量中且日志/结果/状态脱敏；退出码 0 且标记存在才通过；删除并重建源码目录后自动检测并排队 `trigger=auto` 的复用运行；装载命令在脚本进程退出后结算，不等待常驻服务持有的继承 stdio 管道 |
 | `test/test-cases.test.mjs` | 10 个用例 | 目录 schema（必填字段、唯一 id、安全路径、行号/版本校验）；JS/pytest/Go/Rust/已知文件发现与套件/模块推断；目录/发现合并、匹配行号、missing/unverified/metadataMissing；损坏/缺失目录错误；状态目录缓存；`getTestCases` 与已知运行文件；作用域任务参数、所选用例解析、显式模块与自动定位提示词；目录保留/目标审计（生成/修改、目录/发现目标）；无模块生成从新增/修改条目推断模块、拒绝多模块和空变更；单元生成 `finalizeGenerate` 记录目录、复制快照并拒绝删除其他套件；模块推断结果的 `moduleAuto` 持久化 |
-| `test/project-map.test.mjs` | 14 个用例 | 地图 schema、唯一 ID/名称、层级/环、已有路径、忽略目录/隐藏路径/套件校验；刷新保留模块 ID/名称；源码/测试/文档指纹与地图/依赖/密钥排除；结构种子；地图与用例模块并集、未纳入用例库模块、未收录模块、未覆盖区域和发现测试缺口；已发现测试按模块名/测试路径/层级前缀归并、目录用例保留显式模块；地图提示词（含目录和已发现测试模块）；地图任务入队与去重；最终校验、路径解析、缓存/产物/侧边栏状态；删除/重命名已有模块、运行期间源码变化、缺失地图时的失败与旧地图恢复；自动装载排队与当前缓存恢复；地图生成提示词集成 |
+| `test/project-map.test.mjs` | 15 个用例 | 地图 schema、唯一 ID/名称、层级/环、已有路径、忽略目录/隐藏路径/套件校验；刷新保留模块 ID/名称；源码/测试/文档指纹与地图/依赖/密钥排除；结构种子；地图与用例模块并集、未纳入用例库模块、未收录模块、未覆盖区域和发现测试缺口；已发现测试按模块名/测试路径/层级前缀归并、目录用例保留显式模块；测试用例视图为归入地图的发现用例附加 `mapModule`/`mapModuleId`；地图提示词（含目录和已发现测试模块）；地图任务入队与去重；最终校验、路径解析、缓存/产物/侧边栏状态；删除/重命名已有模块、运行期间源码变化、缺失地图时的失败与旧地图恢复；自动装载排队与当前缓存恢复；地图生成提示词集成 |
 | `test/api.test.mjs` | `the management API lists test cases and queues scoped test-case tasks` | Web API 返回目录/发现视图；`POST /test-cases/run` 入队生成和修改任务并保存 `testCaseTask`；不填 module 也可入队并记录空 module |
 | `test/api.test.mjs` | `the management API exposes the project map and queues a focused map run` | `GET /project-map` 返回地图存在性和模块；`GET /test-cases` 携带地图模块；`POST /project-map/run` 入队 `project_map` 生成任务并更新项目地图状态 |
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments`（扩展 test_cases） | `test_cases` 的 suite/focus/module/caseIds 解析；缺 suite/focus 与超过 30 个用例的拒绝；`wait` 默认 false |
@@ -347,17 +347,17 @@ node --test
 最近一次真实运行（2026-12-17，本地工作树 `auto-testing-cases` 的 `feat/project-map`，Node.js v24.22.3，win32，`node --test`，退出码 0）：
 
 ```text
-ℹ tests 242
+ℹ tests 243
 ℹ suites 0
-ℹ pass 242
+ℹ pass 243
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 22523.2755
+ℹ duration_ms 24221.038
 ```
 
-即：242 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 28 个通过、0 个失败，`test/test-cases.test.mjs` 为 10 个通过、0 个失败，`test/bootstrap.test.mjs` 为 7 个通过、0 个失败，`test/project-map.test.mjs` 为 14 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
+即：243 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 28 个通过、0 个失败，`test/test-cases.test.mjs` 为 10 个通过、0 个失败，`test/bootstrap.test.mjs` 为 7 个通过、0 个失败，`test/project-map.test.mjs` 为 15 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
 
 ```text
 test/core.test.mjs

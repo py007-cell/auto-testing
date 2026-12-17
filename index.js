@@ -698,6 +698,10 @@ export async function apply(ctx, rawConfig = {}) {
           const view = service.getTestCases(projectId)
           json(res, 200, { projectId: view.projectId, summary: view.summary, scan: view.scan, inventory: buildTestInventory(view.cases) }); return
         }
+        if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'workflows') {
+          const projectId = url.searchParams.get('projectId')?.trim() || undefined
+          json(res, 200, { workflows: service.getWorkflows(projectId) }); return
+        }
         if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'test-cases' && tailPath[1] === 'run') {
           const body = await readBody(req)
           const suite = typeof body?.suite === 'string' ? body.suite.trim() : 'unit'

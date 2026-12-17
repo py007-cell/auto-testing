@@ -317,7 +317,9 @@ window.__ModuleLoader__.load({
       'cases.missingValue': '未提供',
       'cases.expand': '查看详情',
       'cases.collapse': '收起详情',
-      'cases.aiRunning': 'AI 正在处理：{title}',
+      'cases.aiRunning': 'AI 正在处理：{title}', 
+      'workflow.history': '功能验证文档历史',
+      'workflow.sourceConversation': '来源对话：{session}#{seq}',
       'live.active': 'Auto testing：{title}，状态：{status}。',
       'live.finished': 'Auto testing：{title} 已结束，状态：{status}。',
       'api.badResponse': 'Auto testing 返回了无法识别的响应。请刷新页面后重试。',
@@ -709,6 +711,8 @@ window.__ModuleLoader__.load({
       'cases.expand': 'Show details',
       'cases.collapse': 'Hide details',
       'cases.aiRunning': 'AI is working: {title}',
+      'workflow.history': 'Feature verification document history',
+      'workflow.sourceConversation': 'Source conversation: {session}#{seq}',
       'live.active': 'Auto testing: {title} is {status}.',
       'live.finished': 'Auto testing: {title} finished with status {status}.',
       'api.badResponse': 'Auto testing returned an unexpected response. Reload the page and try again.',
@@ -2462,7 +2466,22 @@ window.__ModuleLoader__.load({
                 caseToolbar,
                 visibleCaseItems.length === 0
                   ? h('p', { className: 'at-empty' }, t('cases.filteredEmpty'))
-                  : caseGroupsView))
+                  : caseGroupsView),
+        Array.isArray(data?.workflows) && data.workflows.some(item => !project || item.projectId === project.id)
+          ? h('section', { className: 'at-card', 'aria-label': t('workflow.history') },
+            h('h2', null, t('workflow.history')),
+            h('ul', { className: 'at-asset-list' }, data.workflows
+              .filter(item => !project || item.projectId === project.id)
+              .map(item => h('li', { key: item.id },
+                h('strong', null, item.title), ` · ${item.status} · ${item.createdAt ?? ''}`,
+                item.documents ? h('div', { className: 'at-actions' },
+                  Object.values(item.documents).filter(Boolean).map(path =>
+                    h('code', { key: path, className: 'at-mono at-code' }, path))) : null,
+                h('p', { className: 'at-footnote' },
+                  t('workflow.sourceConversation', { session: item.sessionId ?? '', seq: item.turnSeq ?? '' })),
+                Array.isArray(item.suites) && item.suites.length
+                  ? h('p', { className: 'at-footnote' }, item.suites.map(suite => `${suite.type}: ${suite.status}`).join(' · '))
+                  : null)))) : null)
 
       const directoryField = h('div', { className: 'at-field' },
         h('label', { htmlFor: 'at-directory' }, t('directory.label')),

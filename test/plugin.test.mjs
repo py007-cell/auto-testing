@@ -116,6 +116,18 @@ test('the tool refuses recursive calls and rejects invalid arguments', async () 
     assert.equal(parsed.codeIntervalMinutes, 5)
     const parsedCoverage = parseToolArgs({ action: 'configure', coverage: { enabled: true, threshold: 80 } })
     assert.deepEqual(parsedCoverage.coverage, { enabled: true, threshold: 80 })
+    const parsedCases = parseToolArgs({
+      action: 'test_cases', suite: 'unit', module: 'config', focus: 'Add boundary cases', caseIds: ['unit-1'],
+    })
+    assert.equal(parsedCases.wait, false)
+    assert.equal(parsedCases.suite, 'unit')
+    assert.equal(parsedCases.module, 'config')
+    assert.deepEqual(parsedCases.caseIds, ['unit-1'])
+    assert.throws(() => parseToolArgs({ action: 'test_cases', focus: 'Add cases' }), /suite is required/i)
+    assert.throws(() => parseToolArgs({ action: 'test_cases', suite: 'unit' }), /focus must contain/i)
+    assert.throws(() => parseToolArgs({
+      action: 'test_cases', suite: 'unit', focus: 'Add cases', caseIds: Array.from({ length: 31 }, () => 'id'),
+    }), /caseIds/)
     await assert.rejects(tool.execute({ action: 'configure', coverage: 'yes' }), /coverage must be an object/i)
     await assert.rejects(tool.execute({ action: 'configure', codeWatch: 'yes' }), /codeWatch must be true or false/i)
     await assert.rejects(tool.execute({ action: 'configure', codeIntervalMinutes: 0 }), /codeIntervalMinutes/i)

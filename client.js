@@ -12,6 +12,8 @@ window.__ModuleLoader__.load({
     const HISTORY_FILTERS = ['all', 'passed', 'failed', 'active']
     const ROUTE_KEY = 'auto-testing/route'
     const DEFAULT_ROUTE = { page: 'overview', group: 'project' }
+    const CASE_SUITES = ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression']
+    const CASE_AI_MAX = 30
 
     const zh = {
       panel: 'Auto testing',
@@ -232,9 +234,9 @@ window.__ModuleLoader__.load({
       'run.stderr': '错误输出',
       'run.reportPath': '运行报告',
       'assets.title': '测试资产',
-      'assets.description': '当前项目的测试文件、测试文档、测试计划、运行报告和覆盖率数据。点击查看文件内容。',
-      'assets.empty': '当前项目还没有生成测试资产。生成或验证测试后，这里会列出测试文件、测试文档、测试计划、报告和覆盖率数据。',
-      'assets.testFiles': '测试文件',
+      'assets.description': '当前项目的测试用例、测试文档、测试计划、运行报告和覆盖率数据。用例按测试流程和功能模块管理。',
+      'assets.empty': '当前项目还没有测试资产。生成或验证测试后，这里会列出测试用例、测试文档、测试计划、报告和覆盖率数据。',
+      'assets.testCases': '测试用例',
       'assets.testDocs': '测试文档',
       'assets.reports': '运行报告',
       'assets.coverage': '覆盖率数据',
@@ -246,6 +248,74 @@ window.__ModuleLoader__.load({
       'assets.loading': '加载中…',
       'assets.truncated': '文件较大，仅显示前 512 KB。',
       'assets.file': '文件',
+      'cases.managerTitle': '测试用例库',
+      'cases.searchLabel': '搜索测试用例',
+      'cases.searchPlaceholder': '搜索功能、模块、代码位置或期望输出',
+      'cases.groupBy': '分组方式',
+      'cases.bySuite': '按测试流程',
+      'cases.byModule': '按功能模块',
+      'cases.filterLabel': '按测试流程筛选',
+      'cases.all': '全部',
+      'cases.uncategorized': '未分类',
+      'cases.count': '{count} 个用例',
+      'cases.empty': '还没有测试用例。可以使用 AI 为某个模块生成，或先运行测试来发现已有用例。',
+      'cases.filteredEmpty': '没有符合筛选条件的测试用例。',
+      'cases.loading': '正在加载测试用例…',
+      'cases.refresh': '刷新',
+      'cases.catalogPath': '用例目录：{path}',
+      'cases.catalogMissing': '尚未创建 docs/testing/test-cases.json；下面显示自动发现的测试用例，可用 AI 补全功能说明和期望输出。',
+      'cases.activeTask': 'AI 正在处理测试用例：{title}',
+      'cases.ai': 'AI 生成 / 修改用例',
+      'cases.aiTitle': 'AI 生成 / 修改测试用例',
+      'cases.aiDescription': '复用现有生成流程更新测试代码、测试文档和用例目录，不会修改生产代码。',
+      'cases.aiMode': '操作',
+      'cases.aiModeGenerate': '为模块生成 / 补充用例',
+      'cases.aiModeModify': '修改选中的用例',
+      'cases.aiSuite': '测试流程',
+      'cases.aiModule': '功能模块',
+      'cases.aiModulePlaceholder': '例如：配置校验',
+      'cases.aiModuleHint': '可输入已有模块，也可以新建模块。',
+      'cases.aiCases': '选择要修改的用例',
+      'cases.aiCaseSearch': '搜索要修改的用例',
+      'cases.aiCasesEmpty': '该测试流程下没有可选择的用例。',
+      'cases.aiPrompt': '给大模型的指令',
+      'cases.aiPromptPlaceholder': '例如：为这个模块补充边界和错误分支用例；把断言改为验证返回的 JSON。',
+      'cases.aiSubmit': '提交',
+      'cases.aiWorking': '提交中…',
+      'cases.aiCancel': '取消',
+      'cases.aiQueued': '已提交，AI 将在新对话中处理。完成后测试用例会自动刷新。',
+      'cases.aiNeedPrompt': '请先输入给大模型的指令。',
+      'cases.aiNeedModule': '请填写功能模块。',
+      'cases.aiNeedCases': '请至少选择一个要修改的用例。',
+      'cases.aiLimit': '一次最多修改 {count} 个用例。',
+      'cases.aiSelected': '已选择 {count} 个',
+      'cases.aiSelectMissing': '选择待补全用例',
+      'cases.aiNoMissing': '当前列表中没有说明待补全的用例。',
+      'cases.aiMissingPrompt': '为选中的用例补充功能说明、前置条件/步骤和期望输出，并更新 docs/testing/test-cases.json。',
+      'cases.codeLocation': '代码位置',
+      'cases.testName': '测试名',
+      'cases.module': '功能模块',
+      'cases.source': '来源',
+      'cases.source.generated': '生成',
+      'cases.source.manual': '手工',
+      'cases.source.imported': '导入',
+      'cases.source.discovered': '自动发现',
+      'cases.description': '功能说明',
+      'cases.logic': '用例逻辑',
+      'cases.preconditions': '前置条件',
+      'cases.steps': '步骤',
+      'cases.expected': '期望输出',
+      'cases.tags': '标签',
+      'cases.notes': '备注',
+      'cases.missingDescription': '尚未填写功能说明，可在 AI 生成 / 修改时补全。',
+      'cases.noLogic': '尚未记录用例逻辑、步骤或期望输出。',
+      'cases.metadataMissing': '说明待补全',
+      'cases.codeMissing': '测试文件不存在',
+      'cases.codeUnverified': '未能自动匹配测试声明',
+      'cases.missingValue': '未提供',
+      'cases.expand': '查看详情',
+      'cases.collapse': '收起详情',
+      'cases.aiRunning': 'AI 正在处理：{title}',
       'live.active': 'Auto testing：{title}，状态：{status}。',
       'live.finished': 'Auto testing：{title} 已结束，状态：{status}。',
       'api.badResponse': 'Auto testing 返回了无法识别的响应。请刷新页面后重试。',
@@ -553,9 +623,9 @@ window.__ModuleLoader__.load({
       'run.stderr': 'Error output',
       'run.reportPath': 'Run report',
       'assets.title': 'Test assets',
-      'assets.description': 'Test files, test documents, test plans, run reports and coverage data for this project. Select one to read it.',
-      'assets.empty': 'This project has no generated test assets yet. Test files, documents, test plans, reports and coverage data will appear here after generation or verification.',
-      'assets.testFiles': 'Test files',
+      'assets.description': 'Test cases, documents, plans, run reports and coverage data for this project. Cases are managed by test suite and functional module.',
+      'assets.empty': 'This project has no test assets yet. Test cases, documents, plans, reports and coverage data will appear here after generation or verification.',
+      'assets.testCases': 'Test cases',
       'assets.testDocs': 'Test documents',
       'assets.reports': 'Run reports',
       'assets.coverage': 'Coverage data',
@@ -567,6 +637,74 @@ window.__ModuleLoader__.load({
       'assets.loading': 'Loading…',
       'assets.truncated': 'The file is large; only the first 512 KB is shown.',
       'assets.file': 'File',
+      'cases.managerTitle': 'Test-case library',
+      'cases.searchLabel': 'Search test cases',
+      'cases.searchPlaceholder': 'Search descriptions, modules, code locations or expected results',
+      'cases.groupBy': 'Group by',
+      'cases.bySuite': 'By test suite',
+      'cases.byModule': 'By functional module',
+      'cases.filterLabel': 'Filter by test suite',
+      'cases.all': 'All',
+      'cases.uncategorized': 'Uncategorized',
+      'cases.count': '{count} cases',
+      'cases.empty': 'No test cases yet. Ask AI to generate some for a module, or run tests to discover existing cases.',
+      'cases.filteredEmpty': 'No test cases match the current filter.',
+      'cases.loading': 'Loading test cases…',
+      'cases.refresh': 'Refresh',
+      'cases.catalogPath': 'Catalog: {path}',
+      'cases.catalogMissing': 'docs/testing/test-cases.json has not been created yet; discovered tests are shown below. Use AI to add descriptions and expected results.',
+      'cases.activeTask': 'AI is working on test cases: {title}',
+      'cases.ai': 'Generate / modify with AI',
+      'cases.aiTitle': 'Generate or modify test cases with AI',
+      'cases.aiDescription': 'Uses the existing generation flow to update tests, docs and the catalog; production code is protected.',
+      'cases.aiMode': 'Action',
+      'cases.aiModeGenerate': 'Generate / enrich for a module',
+      'cases.aiModeModify': 'Modify selected cases',
+      'cases.aiSuite': 'Test suite',
+      'cases.aiModule': 'Functional module',
+      'cases.aiModulePlaceholder': 'For example: config validation',
+      'cases.aiModuleHint': 'Enter an existing module or a new module name.',
+      'cases.aiCases': 'Select cases to modify',
+      'cases.aiCaseSearch': 'Search cases to modify',
+      'cases.aiCasesEmpty': 'This suite has no selectable cases.',
+      'cases.aiPrompt': 'Instruction for the model',
+      'cases.aiPromptPlaceholder': 'For example: add boundary and error cases for this module; change the assertion to check the returned JSON.',
+      'cases.aiSubmit': 'Submit',
+      'cases.aiWorking': 'Submitting…',
+      'cases.aiCancel': 'Cancel',
+      'cases.aiQueued': 'Submitted; AI will work in a new conversation. Cases refresh automatically when it finishes.',
+      'cases.aiNeedPrompt': 'Enter an instruction for the model first.',
+      'cases.aiNeedModule': 'Enter a functional module.',
+      'cases.aiNeedCases': 'Select at least one case to modify.',
+      'cases.aiLimit': 'A task can modify at most {count} cases.',
+      'cases.aiSelected': '{count} selected',
+      'cases.aiSelectMissing': 'Select missing-case metadata',
+      'cases.aiNoMissing': 'No cases in this list are missing descriptions.',
+      'cases.aiMissingPrompt': 'Add function descriptions, preconditions/steps and expected results to the selected cases, and update docs/testing/test-cases.json.',
+      'cases.codeLocation': 'Code location',
+      'cases.testName': 'Test name',
+      'cases.module': 'Functional module',
+      'cases.source': 'Source',
+      'cases.source.generated': 'Generated',
+      'cases.source.manual': 'Manual',
+      'cases.source.imported': 'Imported',
+      'cases.source.discovered': 'Discovered',
+      'cases.description': 'What it protects',
+      'cases.logic': 'Test logic',
+      'cases.preconditions': 'Preconditions',
+      'cases.steps': 'Steps',
+      'cases.expected': 'Expected result',
+      'cases.tags': 'Tags',
+      'cases.notes': 'Notes',
+      'cases.missingDescription': 'No description yet; ask AI to add one.',
+      'cases.noLogic': 'Test logic, steps and expected result are not recorded yet.',
+      'cases.metadataMissing': 'Description missing',
+      'cases.codeMissing': 'Test file not found',
+      'cases.codeUnverified': 'Could not match a test declaration',
+      'cases.missingValue': 'Not provided',
+      'cases.expand': 'Show details',
+      'cases.collapse': 'Hide details',
+      'cases.aiRunning': 'AI is working: {title}',
       'live.active': 'Auto testing: {title} is {status}.',
       'live.finished': 'Auto testing: {title} finished with status {status}.',
       'api.badResponse': 'Auto testing returned an unexpected response. Reload the page and try again.',
@@ -853,6 +991,74 @@ window.__ModuleLoader__.load({
   .at-settings { grid-template-columns: 1fr; gap: 12px; }
   .at-settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }
 }
+/* Managed test-case library. */
+.at-case-manager { gap: 12px; }
+.at-case-manager-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.at-case-manager-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.at-case-manager-title h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.at-case-manager-title p { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.at-case-body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.at-case-toolbar { display: flex; flex-direction: column; gap: 10px; }
+.at-case-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.at-case-filter { min-height: 28px; padding: 0 10px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 18px; white-space: nowrap; cursor: pointer; }
+.at-case-filter:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.at-case-filter[aria-pressed='true'] { color: var(--dsw-alias-brand-primary); border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); }
+.at-case-filter:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.at-case-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.at-case-search { flex: 1 1 230px; max-width: 360px; height: 34px; }
+.at-case-tools .at-segments { align-self: center; }
+.at-case-groups { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.at-case-group { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.at-case-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 5px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
+.at-case-group-head h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.at-case-group-head span, .at-case-subgroup-head span { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; line-height: 18px; }
+.at-case-subgroup { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.at-case-subgroup-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 2px 0; }
+.at-case-subgroup-head h4 { margin: 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.at-case-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-width: 0; }
+.at-case-item { min-width: 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.at-case-item:first-child { border-top: 0; }
+.at-case-toggle { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 2px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.at-case-toggle:hover { background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.at-case-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.at-case-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.at-case-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.at-case-name { font-size: 13px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.at-case-summary { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.at-case-chevron { flex: none; margin-top: 3px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); transition: transform 120ms ease; }
+.at-case-chevron[data-open='true'] { transform: rotate(90deg); }
+.at-case-badge { display: inline-flex; align-items: center; padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 18px; white-space: nowrap; }
+.at-case-badge-warn { color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary)); background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); }
+.at-case-detail { display: flex; flex-direction: column; gap: 11px; margin: 0 0 10px 26px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
+.at-case-detail-grid { display: grid; grid-template-columns: minmax(76px, 104px) minmax(0, 1fr); gap: 5px 12px; align-items: baseline; min-width: 0; }
+.at-case-detail-label { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 12px; line-height: 18px; }
+.at-case-detail-value { min-width: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.at-case-detail-block { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.at-case-detail-block p { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; white-space: pre-wrap; }
+.at-case-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.at-case-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.at-case-warning { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary)); }
+.at-case-ai { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
+.at-case-ai-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.at-case-ai-head h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+.at-case-ai-head p { margin: 3px 0 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.at-case-ai-form { display: flex; flex-direction: column; gap: 12px; }
+.at-case-ai-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.at-case-ai-cases { display: flex; flex-direction: column; gap: 5px; max-height: 230px; overflow: auto; padding: 8px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-base); }
+.at-case-ai-case { display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 18px; cursor: pointer; }
+.at-case-ai-case input { flex: none; margin-top: 2px; }
+.at-case-ai-case-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; overflow-wrap: anywhere; }
+.at-case-ai-case-file { color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); font-size: 11px; line-height: 16px; }
+.at-case-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.at-case-chip { min-height: 24px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 18px; cursor: pointer; }
+.at-case-chip:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
+.at-case-ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 640px) {
+  .at-case-ai-row { grid-template-columns: 1fr; }
+  .at-case-detail { margin-left: 0; }
+  .at-case-search { max-width: none; }
+  .at-case-detail-grid { grid-template-columns: 1fr; gap: 2px; }
+}
 `
 
     function Glyph({ size }) {
@@ -875,6 +1081,14 @@ window.__ModuleLoader__.load({
       h('path', { d: 'M10 3.5v5.8l-4 8.2a1.9 1.9 0 0 0 1.7 2.7h8.6a1.9 1.9 0 0 0 1.7-2.7l-4-8.2V3.5' }),
       h('path', { d: 'M8.3 15.1h7.4' }),
       h('path', { d: 'M11.9 17.5l.9.9 2-2.1' }))
+    }
+
+    function ChevronIcon({ open }) {
+      return h('svg', {
+        width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+        className: 'at-case-chevron', 'data-open': open ? 'true' : 'false', 'aria-hidden': 'true',
+      }, h('path', { d: 'M9 6l6 6-6 6' }))
     }
 
     async function api(path, method, body) {
@@ -1159,7 +1373,24 @@ window.__ModuleLoader__.load({
       const [viewer, setViewer] = useState(null)
       const [historyFilter, setHistoryFilter] = useState('all')
       const [expandedRunId, setExpandedRunId] = useState('')
-      const [assetCategory, setAssetCategory] = useState('tests')
+      const [assetCategory, setAssetCategory] = useState('cases')
+      const [caseView, setCaseView] = useState({ data: null, error: '', loading: false })
+      const [caseGroupBy, setCaseGroupBy] = useState('suite')
+      const [caseSuiteFilter, setCaseSuiteFilter] = useState('all')
+      const [caseSearch, setCaseSearch] = useState('')
+      const [expandedCaseId, setExpandedCaseId] = useState('')
+      const [caseReload, setCaseReload] = useState(0)
+      const [caseAiOpen, setCaseAiOpen] = useState(false)
+      const [caseAiMode, setCaseAiMode] = useState('generate')
+      const [caseAiSuite, setCaseAiSuite] = useState('unit')
+      const [caseAiModule, setCaseAiModule] = useState('')
+      const [caseAiIds, setCaseAiIds] = useState([])
+      const [caseAiPrompt, setCaseAiPrompt] = useState('')
+      const [caseAiSearch, setCaseAiSearch] = useState('')
+      const [caseAiError, setCaseAiError] = useState('')
+      const [caseAiBusy, setCaseAiBusy] = useState(false)
+      const caseIdRef = useRef('')
+      const caseRequestRef = useRef(0)
       const viewerRef = useRef(null)
       const viewerTitleRef = useRef(null)
       const scrollRef = useRef(null)
@@ -1198,6 +1429,21 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { setFocus('') }, [form.id])
       useEffect(() => { setPendingRegression('') }, [form.id])
+      useEffect(() => {
+        caseIdRef.current = ''
+        setCaseView({ data: null, error: '', loading: false })
+        setExpandedCaseId('')
+        setCaseAiOpen(false)
+        setCaseAiError('')
+        setCaseAiBusy(false)
+        setCaseAiIds([])
+        setCaseAiPrompt('')
+        setCaseAiSearch('')
+        setCaseAiModule('')
+        setCaseSuiteFilter('all')
+        setCaseSearch('')
+        setCaseAiSuite('unit')
+      }, [form.id])
 
       const update = patch => {
         const change = { ...patch }
@@ -1462,6 +1708,27 @@ window.__ModuleLoader__.load({
       const ghMissing = !!watcher && !watcher.ghFound
       const checkDisabled = !project || !!project.local || !watcher?.ghFound || !!busy || dirty
       const canRun = !!project && !dirty
+      const caseRunSignature = runs.map(run => `${run.id}:${run.status}`).join('|')
+      useEffect(() => {
+        if (!project || route.page !== 'assets' || assetCategory !== 'cases' || viewer) return
+        const requestId = caseRequestRef.current + 1
+        caseRequestRef.current = requestId
+        caseIdRef.current = project.id
+        setCaseView(previous => ({ ...previous, loading: true, error: '' }))
+        void (async () => {
+          try {
+            const value = await api(`test-cases?projectId=${encodeURIComponent(project.id)}`, 'GET')
+            if (caseRequestRef.current !== requestId || caseIdRef.current !== project.id) return
+            setCaseView({ data: value, error: '', loading: false })
+          } catch (error) {
+            if (caseRequestRef.current !== requestId || caseIdRef.current !== project.id) return
+            setCaseView(previous => ({
+              data: previous.data && previous.data.projectId === project.id ? previous.data : null,
+              error: messageOf(error, t), loading: false,
+            }))
+          }
+        })()
+      }, [project?.id, route.page, assetCategory, caseRunSignature, caseReload, viewer?.runId, viewer?.path])
       const regression = project?.regression ?? null
       const regressionConfigured = !!regression?.replayCommand
       const regressionVerified = !!project?.regressionState?.verifiedAt
@@ -1739,11 +2006,164 @@ window.__ModuleLoader__.load({
             session ? h('div', { className: 'at-actions' }, session) : null) : null)
       }
 
-      const testAssets = collectAssets(
-        runs,
-        run => [...(run.testFiles ?? []), ...(run.harnessFiles ?? [])],
-        (_run, path) => baseName(path),
-      )
+      const caseData = project && caseView.data && caseView.data.projectId === project.id ? caseView.data : null
+      const caseItems = Array.isArray(caseData?.cases) ? caseData.cases : []
+      const caseSuitesPresent = CASE_SUITES.filter(suite => caseItems.some(item => item.suite === suite))
+      const caseSuiteCounts = Object.fromEntries(CASE_SUITES.map(suite => [suite, caseItems.filter(item => item.suite === suite).length]))
+      const caseActiveFilter = caseSuiteFilter !== 'all' && caseSuiteCounts[caseSuiteFilter] > 0 ? caseSuiteFilter : 'all'
+      const caseFilterOptions = [
+        { key: 'all', title: t('cases.all'), count: caseItems.length },
+        ...caseSuitesPresent.map(suite => ({ key: suite, title: t(`type.${suite}`), count: caseSuiteCounts[suite] })),
+      ]
+      const caseSearchNeedle = caseSearch.trim().toLowerCase()
+      const caseSearchableText = item => [
+        item.title, item.description, item.testName, item.module, item.file, item.expected, item.notes,
+        ...(Array.isArray(item.tags) ? item.tags : []),
+      ].filter(Boolean).join('\n').toLowerCase()
+      const visibleCaseItems = caseItems.filter(item =>
+        (caseActiveFilter === 'all' || item.suite === caseActiveFilter)
+        && (!caseSearchNeedle || caseSearchableText(item).includes(caseSearchNeedle)))
+      const caseModuleOrder = (left, right) => {
+        if (left === right) return 0
+        if (!left) return 1
+        if (!right) return -1
+        return left.localeCompare(right)
+      }
+      const groupCases = items => {
+        if (caseGroupBy === 'suite') {
+          return CASE_SUITES.map(suite => {
+            const suiteItems = items.filter(item => item.suite === suite)
+            if (!suiteItems.length) return null
+            const byModule = new Map()
+            for (const item of suiteItems) {
+              const key = item.module || ''
+              if (!byModule.has(key)) byModule.set(key, [])
+              byModule.get(key).push(item)
+            }
+            return {
+              key: `suite-${suite}`,
+              title: t(`type.${suite}`),
+              count: suiteItems.length,
+              subgroups: [...byModule.entries()]
+                .sort(([left], [right]) => caseModuleOrder(left, right))
+                .map(([module, cases]) => ({
+                  key: `suite-${suite}-module-${module || 'none'}`,
+                  title: module || t('cases.uncategorized'),
+                  count: cases.length,
+                  cases,
+                })),
+            }
+          }).filter(Boolean)
+        }
+        const byModule = new Map()
+        for (const item of items) {
+          const key = item.module || ''
+          if (!byModule.has(key)) byModule.set(key, [])
+          byModule.get(key).push(item)
+        }
+        return [...byModule.entries()]
+          .sort(([left], [right]) => caseModuleOrder(left, right))
+          .map(([module, moduleItems]) => ({
+            key: `module-${module || 'none'}`,
+            title: module || t('cases.uncategorized'),
+            count: moduleItems.length,
+            subgroups: CASE_SUITES.map(suite => {
+              const suiteItems = moduleItems.filter(item => item.suite === suite)
+              return suiteItems.length ? {
+                key: `module-${module || 'none'}-suite-${suite}`,
+                title: t(`type.${suite}`),
+                count: suiteItems.length,
+                cases: suiteItems,
+              } : null
+            }).filter(Boolean),
+          }))
+      }
+      const caseGroups = groupCases(visibleCaseItems)
+      const caseAiNeedle = caseAiSearch.trim().toLowerCase()
+      const caseAiCases = caseItems
+        .filter(item => item.suite === caseAiSuite)
+        .filter(item => !caseAiNeedle || [item.title, item.testName, item.module, item.file].filter(Boolean).join('\n').toLowerCase().includes(caseAiNeedle))
+        .sort((left, right) => caseModuleOrder(left.module || '', right.module || '') || String(left.title).localeCompare(String(right.title)))
+      const caseAiModules = [...new Set(caseItems
+        .filter(item => item.suite === caseAiSuite && item.module)
+        .map(item => item.module))]
+        .sort((left, right) => left.localeCompare(right))
+      const activeCaseTasks = runs.filter(run => run.testCaseTask && (run.status === 'queued' || run.status === 'running'))
+      const caseLoading = caseView.loading && !caseData
+
+      const openCaseAi = () => {
+        setCaseAiOpen(true)
+        setCaseAiError('')
+        setCaseAiMode('generate')
+        setCaseAiIds([])
+        setCaseAiSearch('')
+        setCaseAiModule('')
+        setCaseAiPrompt('')
+        if (caseActiveFilter !== 'all') setCaseAiSuite(caseActiveFilter)
+      }
+
+      const toggleCaseAiCase = (id, checked) => {
+        if (checked && caseAiIds.length >= CASE_AI_MAX) {
+          setCaseAiError(t('cases.aiLimit', { count: CASE_AI_MAX }))
+          return
+        }
+        setCaseAiError('')
+        setCaseAiIds(previous => checked
+          ? (previous.includes(id) ? previous : [...previous, id])
+          : previous.filter(item => item !== id))
+      }
+
+      const selectMissingCaseMetadata = () => {
+        const missing = caseAiCases.filter(item => item.metadataMissing)
+        if (!missing.length) {
+          setCaseAiError(t('cases.aiNoMissing'))
+          return
+        }
+        setCaseAiIds(missing.slice(0, CASE_AI_MAX).map(item => item.id))
+        setCaseAiError(missing.length > CASE_AI_MAX ? t('cases.aiLimit', { count: CASE_AI_MAX }) : '')
+        setCaseAiPrompt(current => current.trim() ? current : t('cases.aiMissingPrompt'))
+      }
+
+      const submitCaseAi = async () => {
+        if (caseAiBusy || !project) return
+        const prompt = caseAiPrompt.trim()
+        if (!prompt) { setCaseAiError(t('cases.aiNeedPrompt')); return }
+        if (caseAiMode === 'generate' && !caseAiModule.trim()) {
+          setCaseAiError(t('cases.aiNeedModule'))
+          return
+        }
+        const selectedIds = caseAiIds.filter(id => caseItems.some(item => item.id === id && item.suite === caseAiSuite))
+        if (caseAiMode === 'modify' && !selectedIds.length) {
+          setCaseAiError(t('cases.aiNeedCases'))
+          return
+        }
+        setCaseAiBusy(true)
+        setCaseAiError('')
+        try {
+          await api('test-cases/run', 'POST', {
+            projectId: project.id,
+            suite: caseAiSuite,
+            mode: caseAiMode,
+            module: caseAiMode === 'generate' ? caseAiModule.trim() : '',
+            caseIds: caseAiMode === 'modify' ? selectedIds : [],
+            prompt,
+          })
+          setCaseAiOpen(false)
+          setCaseAiIds([])
+          setCaseAiPrompt('')
+          setCaseAiModule('')
+          setCaseAiSearch('')
+          setCaseAiError('')
+          setNotice(t('cases.aiQueued'))
+          state.refresh()
+          setCaseReload(value => value + 1)
+        } catch (error) {
+          setCaseAiError(messageOf(error, t))
+        } finally {
+          setCaseAiBusy(false)
+        }
+      }
+
       const docAssets = collectAssets(
         runs,
         run => [
@@ -1772,13 +2192,12 @@ window.__ModuleLoader__.load({
         (run, path) => `${run.title || baseName(path)} · ${t('coverage.details')}`,
       )
       const assetGroups = [
-        { key: 'tests', title: t('assets.testFiles'), items: testAssets },
+        { key: 'cases', title: t('assets.testCases'), items: [], count: caseItems.length },
         { key: 'docs', title: t('assets.testDocs'), items: docAssets },
         { key: 'plans', title: t('assets.plan'), items: planAssets },
         { key: 'reports', title: t('assets.reports'), items: reportAssets },
         { key: 'coverage', title: t('assets.coverage'), items: coverageAssets },
       ]
-      const totalAssetCount = assetGroups.reduce((total, group) => total + group.items.length, 0)
       const selectedAssetGroup = assetGroups.find(group => group.key === assetCategory) ?? assetGroups[0]
 
       const assetItem = asset => h('li', { className: 'at-asset-item', key: asset.path },
@@ -1809,6 +2228,231 @@ window.__ModuleLoader__.load({
         : viewer.error ? h('p', { className: 'at-alert', role: 'alert' }, viewer.error)
         : h('pre', { className: 'at-pre' }, viewer.content),
       viewer.truncated ? h('p', { className: 'at-footnote' }, t('assets.truncated')) : null) : null
+
+      const caseDetailId = item => `at-case-detail-${String(item.id).replace(/[^A-Za-z0-9_-]/g, '-')}`
+      const caseDetail = item => {
+        const title = item.title || item.testName || item.id
+        const location = item.file ? `${item.file}${item.line ? `:${item.line}` : ''}` : t('cases.missingValue')
+        const steps = Array.isArray(item.steps) ? item.steps.filter(Boolean) : []
+        const tags = Array.isArray(item.tags) ? item.tags.filter(Boolean) : []
+        const logicPresent = !!item.preconditions || steps.length > 0 || !!item.expected
+        const sourceKey = ['generated', 'manual', 'imported', 'discovered'].includes(item.source) ? item.source : 'manual'
+        const warnings = []
+        if (item.metadataMissing) warnings.push(t('cases.missingDescription'))
+        if (item.codeStatus === 'missing') warnings.push(t('cases.codeMissing'))
+        else if (item.codeStatus === 'unverified') warnings.push(t('cases.codeUnverified'))
+        return h('div', {
+          className: 'at-case-detail', id: caseDetailId(item), role: 'region', 'aria-label': title,
+        },
+        h('div', { className: 'at-case-detail-grid' },
+          h('span', { className: 'at-case-detail-label' }, t('cases.codeLocation')),
+          h('div', { className: 'at-case-detail-value' },
+            h('code', { className: 'at-mono at-code' }, location)),
+          h('span', { className: 'at-case-detail-label' }, t('cases.testName')),
+          h('div', { className: 'at-case-detail-value' },
+            h('code', { className: 'at-mono at-code' }, item.testName || t('cases.missingValue'))),
+          h('span', { className: 'at-case-detail-label' }, t('cases.module')),
+          h('div', { className: 'at-case-detail-value' }, item.module || t('cases.uncategorized')),
+          h('span', { className: 'at-case-detail-label' }, t('cases.source')),
+          h('div', { className: 'at-case-detail-value' }, t(`cases.source.${sourceKey}`))),
+        warnings.length ? h('div', { className: 'at-case-detail-block' },
+          warnings.map((warning, index) => h('p', { className: 'at-case-warning', key: index }, warning))) : null,
+        h('div', { className: 'at-case-detail-block' },
+          h('p', { className: 'at-case-detail-label' }, t('cases.logic')),
+          item.preconditions ? h('p', null,
+            h('strong', null, `${t('cases.preconditions')}: `), item.preconditions) : null,
+          steps.length ? h('div', { className: 'at-case-detail-block' },
+            h('p', { className: 'at-case-detail-label' }, t('cases.steps')),
+            h('ol', { className: 'at-case-steps' },
+              steps.map((step, index) => h('li', { key: index }, step)))) : null,
+          item.expected ? h('p', null,
+            h('strong', null, `${t('cases.expected')}: `), item.expected) : null,
+          logicPresent ? null : h('p', null, t('cases.noLogic'))),
+        tags.length ? h('div', { className: 'at-case-detail-block' },
+          h('p', { className: 'at-case-detail-label' }, t('cases.tags')),
+          h('div', { className: 'at-case-tags' },
+            tags.map(tag => h('span', { className: 'at-tag', key: tag }, tag)))) : null,
+        item.notes ? h('div', { className: 'at-case-detail-block' },
+          h('p', { className: 'at-case-detail-label' }, t('cases.notes')),
+          h('p', null, item.notes)) : null)
+      }
+
+      const caseRow = item => {
+        const title = item.title || item.testName || item.id
+        const expanded = expandedCaseId === item.id
+        const detailId = caseDetailId(item)
+        return h('li', { className: 'at-case-item', key: item.id },
+          h('button', {
+            type: 'button', className: 'at-case-toggle',
+            'aria-expanded': expanded, 'aria-controls': detailId,
+            onClick: () => setExpandedCaseId(current => current === item.id ? '' : item.id),
+          },
+          h('span', { className: 'at-case-main' },
+            h('span', { className: 'at-case-title-row' },
+              h('span', { className: 'at-case-name' }, title),
+              item.metadataMissing ? h('span', { className: 'at-case-badge at-case-badge-warn' }, t('cases.metadataMissing')) : null,
+              item.codeStatus === 'missing' ? h('span', { className: 'at-case-badge at-case-badge-warn' }, t('cases.codeMissing')) : null),
+            h('span', { className: 'at-case-summary' }, item.description || t('cases.missingDescription'))),
+          h(ChevronIcon, { open: expanded })),
+          expanded ? caseDetail(item) : null)
+      }
+
+      const caseToolbar = h('div', { className: 'at-case-toolbar' },
+        h('div', { className: 'at-case-filters', role: 'group', 'aria-label': t('cases.filterLabel') },
+          caseFilterOptions.map(option => h('button', {
+            key: option.key, type: 'button', className: 'at-case-filter',
+            'aria-pressed': caseActiveFilter === option.key,
+            onClick: () => { setCaseSuiteFilter(option.key); setExpandedCaseId('') },
+          }, `${option.title} ${option.count}`))),
+        h('div', { className: 'at-case-tools' },
+          h('input', {
+            id: 'at-case-search', type: 'search', className: 'at-input at-case-search',
+            'aria-label': t('cases.searchLabel'), placeholder: t('cases.searchPlaceholder'),
+            value: caseSearch,
+            onChange: event => { setCaseSearch(event.target.value); setExpandedCaseId('') },
+          }),
+          h('div', { className: 'at-segments', role: 'group', 'aria-label': t('cases.groupBy') },
+            h('button', {
+              type: 'button', className: 'at-segment', 'aria-pressed': caseGroupBy === 'suite',
+              onClick: () => { setCaseGroupBy('suite'); setExpandedCaseId('') },
+            }, t('cases.bySuite')),
+            h('button', {
+              type: 'button', className: 'at-segment', 'aria-pressed': caseGroupBy === 'module',
+              onClick: () => { setCaseGroupBy('module'); setExpandedCaseId('') },
+            }, t('cases.byModule')))))
+
+      const caseGroupsView = h('div', { className: 'at-case-groups' },
+        caseGroups.map(group => h('section', { className: 'at-case-group', key: group.key },
+          h('div', { className: 'at-case-group-head' },
+            h('h3', null, group.title),
+            h('span', null, t('cases.count', { count: group.count }))),
+          group.subgroups.map(subgroup => h('div', { className: 'at-case-subgroup', key: subgroup.key },
+            h('div', { className: 'at-case-subgroup-head' },
+              h('h4', null, subgroup.title),
+              h('span', null, t('cases.count', { count: subgroup.count }))),
+            h('ul', { className: 'at-case-list' }, subgroup.cases.map(caseRow)))))))
+
+      const caseAiComposer = caseAiOpen ? h('section', { className: 'at-case-ai', 'aria-label': t('cases.aiTitle') },
+        h('div', { className: 'at-case-ai-head' },
+          h('div', null,
+            h('h3', null, t('cases.aiTitle')),
+            h('p', null, t('cases.aiDescription'))),
+          h('button', {
+            type: 'button', className: 'at-button at-outline', 'aria-label': t('cases.aiCancel'),
+            onClick: () => setCaseAiOpen(false),
+          }, '×')),
+        h('form', {
+          className: 'at-case-ai-form',
+          onSubmit: event => { event.preventDefault(); void submitCaseAi() },
+        },
+        h('div', { className: 'at-field' },
+          h('label', null, t('cases.aiMode')),
+          h('div', { className: 'at-segments', role: 'group', 'aria-label': t('cases.aiMode') },
+            h('button', {
+              type: 'button', className: 'at-segment', 'aria-pressed': caseAiMode === 'generate',
+              onClick: () => { setCaseAiMode('generate'); setCaseAiError('') },
+            }, t('cases.aiModeGenerate')),
+            h('button', {
+              type: 'button', className: 'at-segment', 'aria-pressed': caseAiMode === 'modify',
+              onClick: () => { setCaseAiMode('modify'); setCaseAiError('') },
+            }, t('cases.aiModeModify')))),
+        h('div', { className: 'at-case-ai-row' },
+          h('div', { className: 'at-field' },
+            h('label', { htmlFor: 'at-case-ai-suite' }, t('cases.aiSuite')),
+            h('select', {
+              id: 'at-case-ai-suite', className: 'at-input at-select', value: caseAiSuite,
+              onChange: event => {
+                setCaseAiSuite(event.target.value)
+                setCaseAiIds([])
+                setCaseAiSearch('')
+                setCaseAiError('')
+              },
+            }, CASE_SUITES.map(suite => h('option', { key: suite, value: suite }, t(`type.${suite}`))))),
+          caseAiMode === 'generate' ? h('div', { className: 'at-field' },
+            h('label', { htmlFor: 'at-case-ai-module' }, t('cases.aiModule')),
+            h('input', {
+              id: 'at-case-ai-module', type: 'text', className: 'at-input',
+              placeholder: t('cases.aiModulePlaceholder'), value: caseAiModule,
+              onChange: event => setCaseAiModule(event.target.value),
+            }),
+            h('small', null, t('cases.aiModuleHint')),
+            caseAiModules.length ? h('div', { className: 'at-case-chips' },
+              caseAiModules.slice(0, 12).map(module => h('button', {
+                key: module, type: 'button', className: 'at-case-chip',
+                onClick: () => setCaseAiModule(module),
+              }, module))) : null) : null),
+        caseAiMode === 'modify' ? h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-case-ai-search' }, t('cases.aiCases')),
+          h('input', {
+            id: 'at-case-ai-search', type: 'search', className: 'at-input',
+            placeholder: t('cases.aiCaseSearch'), value: caseAiSearch,
+            onChange: event => setCaseAiSearch(event.target.value),
+          }),
+          caseAiCases.some(item => item.metadataMissing) ? h('div', { className: 'at-case-ai-actions' },
+            h('button', {
+              type: 'button', className: 'at-case-chip',
+              onClick: selectMissingCaseMetadata,
+            }, t('cases.aiSelectMissing'))) : null,
+          h('div', { className: 'at-case-ai-cases' },
+            caseAiCases.length
+              ? caseAiCases.map(item => h('label', { className: 'at-case-ai-case', key: item.id },
+                h('input', {
+                  type: 'checkbox', checked: caseAiIds.includes(item.id),
+                  onChange: event => toggleCaseAiCase(item.id, event.target.checked),
+                }),
+                h('span', { className: 'at-case-ai-case-text' },
+                  h('span', null, item.title || item.testName),
+                  h('code', { className: 'at-mono at-case-ai-case-file' },
+                    `${item.file}${item.line ? `:${item.line}` : ''}`))))
+              : h('p', { className: 'at-empty' }, t('cases.aiCasesEmpty'))),
+          h('small', null, t('cases.aiSelected', { count: caseAiIds.length }))) : null,
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-case-ai-prompt' }, t('cases.aiPrompt')),
+          h('textarea', {
+            id: 'at-case-ai-prompt', className: 'at-textarea', rows: 3, maxLength: 4000,
+            placeholder: t('cases.aiPromptPlaceholder'), value: caseAiPrompt,
+            onChange: event => setCaseAiPrompt(event.target.value),
+          })),
+        caseAiError ? h('p', { className: 'at-alert', role: 'alert' }, caseAiError) : null,
+        h('div', { className: 'at-case-ai-actions' },
+          h('button', {
+            type: 'submit', className: 'at-button at-primary', disabled: caseAiBusy,
+          }, caseAiBusy ? t('cases.aiWorking') : t('cases.aiSubmit')),
+          h('button', {
+            type: 'button', className: 'at-button at-outline',
+            onClick: () => setCaseAiOpen(false),
+          }, t('cases.aiCancel'))))) : null
+
+      const caseManager = h('section', { className: 'at-card at-case-manager' },
+        h('div', { className: 'at-case-manager-head' },
+          h('div', { className: 'at-case-manager-title' },
+            h('h2', null, t('cases.managerTitle')),
+            h('p', null, t('cases.catalogPath', { path: caseData?.path || 'docs/testing/test-cases.json' }))),
+          h('div', { className: 'at-actions' },
+            h('button', {
+              type: 'button', className: 'at-button at-outline', disabled: caseView.loading,
+              onClick: () => setCaseReload(value => value + 1),
+            }, t('cases.refresh')),
+            h('button', {
+              type: 'button', className: 'at-button at-primary',
+              'aria-expanded': caseAiOpen,
+              onClick: () => { if (caseAiOpen) setCaseAiOpen(false); else openCaseAi() },
+            }, t('cases.ai')))),
+        activeCaseTasks.length ? h('p', { className: 'at-banner' },
+          t('cases.activeTask', { title: activeCaseTasks[0].title })) : null,
+        caseView.error ? h('p', { className: 'at-alert', role: 'alert' }, caseView.error) : null,
+        caseData?.error ? h('p', { className: 'at-alert', role: 'alert' }, caseData.error) : null,
+        caseData && !caseData.hasCatalog && caseItems.length
+          ? h('p', { className: 'at-banner' }, t('cases.catalogMissing')) : null,
+        caseAiComposer,
+        caseLoading ? h('p', { className: 'at-empty', role: 'status' }, h(Spin), t('cases.loading'))
+          : !caseData && caseView.error ? null
+            : caseItems.length === 0 ? h('p', { className: 'at-empty' }, t('cases.empty'))
+              : h('div', { className: 'at-case-body' },
+                caseToolbar,
+                visibleCaseItems.length === 0
+                  ? h('p', { className: 'at-empty' }, t('cases.filteredEmpty'))
+                  : caseGroupsView))
 
       const directoryField = h('div', { className: 'at-field' },
         h('label', { htmlFor: 'at-directory' }, t('directory.label')),
@@ -2364,21 +3008,26 @@ window.__ModuleLoader__.load({
           : historyFiltered.length === 0 ? h('p', { className: 'at-empty' }, t('history.filteredEmpty'))
           : h('ul', { className: 'at-runs' }, historyFiltered.map(historyItem)))
 
+      const selectedAssetBody = selectedAssetGroup.key === 'cases'
+        ? caseManager
+        : selectedAssetGroup.items.length
+          ? h('ul', { className: 'at-asset-list' }, selectedAssetGroup.items.map(assetItem))
+          : h('p', { className: 'at-empty' }, t('assets.categoryEmpty'))
       const assetsBody = viewer ? assetViewer
         : !project ? h('p', { className: 'at-empty' }, t('run.noProject'))
-        : totalAssetCount === 0 ? h('p', { className: 'at-empty' }, t('assets.empty'))
-        : [
+        : h('div', { className: 'at-assets' },
           h('div', {
-            className: 'at-segments', role: 'group', 'aria-label': t('assets.tabsLabel'), key: 'segments',
+            className: 'at-segments', role: 'group', 'aria-label': t('assets.tabsLabel'),
           }, assetGroups.map(group => h('button', {
             key: group.key, type: 'button', className: 'at-segment',
             'aria-pressed': assetCategory === group.key,
-            onClick: () => { setAssetCategory(group.key); setViewer(null) },
-          }, `${group.title} ${group.items.length}`))),
-          selectedAssetGroup.items.length
-            ? h('ul', { className: 'at-asset-list', key: 'list' }, selectedAssetGroup.items.map(assetItem))
-            : h('p', { className: 'at-empty', key: 'empty' }, t('assets.categoryEmpty')),
-        ]
+            onClick: () => {
+              setAssetCategory(group.key)
+              setViewer(null)
+              if (group.key !== 'cases') setCaseAiOpen(false)
+            },
+          }, `${group.title} ${group.count ?? group.items.length}`))),
+          selectedAssetBody)
       const assetsPage = h('div', { className: 'at-page-content' },
         h(PageHeader, { title: t('assets.title'), description: t('assets.description') }),
         assetsBody)

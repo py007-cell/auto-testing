@@ -65,6 +65,18 @@ import {
   validateBenchmarkPlanCoverage,
   validateBenchmarkResult,
 } from './benchmark.js'
+import {
+  MAX_TEST_CASE_TARGETS,
+  TEST_CASE_CATALOG_PATH,
+  appendTestCaseInstructions,
+  auditTestCaseCatalogUpdate,
+  buildTestCaseView,
+  projectRelativeFile,
+  readTestCaseCache,
+  readTestCaseCatalog,
+  validateTestCaseCatalog,
+  writeTestCaseCache,
+} from './test-cases.js'
 
 const nowIso = () => new Date().toISOString()
 const LOG_CAPTURE = 4 * 1024 * 1024
@@ -564,6 +576,8 @@ export class AutoTesting {
       benchmark: run.benchmark ?? null,
       harnessFiles: Array.isArray(run.harnessFiles) ? run.harnessFiles : [],
       hostVerified: run.hostVerified === true,
+      testCaseTask: run.testCaseTask ?? null,
+      testCaseCatalog: run.testCaseCatalog ?? null,
       scenarios: Array.isArray(run.scenarios) ? run.scenarios : [],
       testFiles: run.testFiles ?? [],
       unitDoc: run.unitDoc ?? null,
@@ -624,6 +638,44 @@ export class AutoTesting {
     }
   }
 
+  getTestCases(projectId = this.state.selectedProjectId) {
+    const record = projectId ? this.findProject(projectId) : this.getSelectedProject()
+    if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    const project = publicProject(record)
+    if (!existsSync(project.directory)) {
+      const cached = readTestCaseCache(this.config.stateDir, record.id)
+      if (cached) {
+        return {
+          projectId: record.id,
+          ...cached,
+          stale: true,
+          error: cached.error || `The local directory no longer exists: ${project.directory}`,
+        }
+      }
+      throw new Error(`The local directory no longer exists: ${project.directory}`)
+    }
+    const knownSuites = new Map()
+    const knownFiles = new Set()
+    for (const run of this.state.runs) {
+      if (run.projectId !== record.id) continue
+      for (const file of run.testFiles ?? []) {
+        const relativeFile = projectRelativeFile(project.directory, file)
+        if (!relativeFile) continue
+        knownFiles.add(relativeFile)
+        if (!knownSuites.has(relativeFile) && SUITE_TYPES.has(run.type)) knownSuites.set(relativeFile, run.type)
+      }
+    }
+    const view = buildTestCaseView(project.directory, {
+      knownFiles: [...knownFiles], knownSuites,
+    })
+    try {
+      writeTestCaseCache(this.config.stateDir, record.id, view)
+    } catch (error) {
+      this.logger?.warn?.('auto-testing could not cache the test-case catalog: %s', errorMessage(error))
+    }
+    return { projectId: record.id, ...view }
+  }
+
   getRunAsset(runId, filePath) {
     const run = this.findRun(runId)
     if (!run) throw new Error(`No auto-testing run named ${runId}`)
@@ -641,6 +693,7 @@ export class AutoTesting {
     add(run.stdoutLogPath)
     add(run.stderrLogPath)
     add(run.coveragePath)
+    add(run.testCaseCatalog?.artifactPath)
     for (const file of run.testFiles ?? []) {
       try { allowed.add(resolveInside(run.project.directory, file)) } catch { /* The assistant may have returned an escaped path. */ }
     }
@@ -910,7 +963,7 @@ export class AutoTesting {
 
   createRun({
     mode, type = 'unit', trigger, focus = '', pr = null, projectId = this.state.selectedProjectId,
-    inline = false, sessionId = null, changeSummary = '', changeFiles = [],
+    inline = false, sessionId = null, changeSummary = '', changeFiles = [], testCaseTask = null,
   }) {
     const record = this.findProject(projectId)
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
@@ -925,6 +978,7 @@ export class AutoTesting {
     if (pr) title = meta.title
       ? `auto-testing · ${meta.title} · PR #${pr.number} · ${label}`
       : `auto-testing · PR #${pr.number} · ${label}`
+    else if (testCaseTask) title = `auto-testing · ${label} · ${meta.title ? `${meta.title} cases` : 'test cases'} · ${id.slice(-6)}`
     else title = meta.title
       ? `auto-testing · ${label} · ${meta.title} · ${id.slice(-6)}`
       : `auto-testing · ${label} · ${id.slice(-6)}`
@@ -961,6 +1015,10 @@ export class AutoTesting {
       integrationDoc: null, integrationDocPath: null, suiteDoc: null, suiteDocPath: null,
       benchmark: null, hostVerified: false, scenarios: [],
       harnessFiles: [], sourceBeforePath: null,
+      testCaseTask,
+      testCasesBeforePath: null,
+      testCasesBeforeExisted: false,
+      testCaseCatalog: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
       stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
     }
@@ -990,6 +1048,75 @@ export class AutoTesting {
       throw new Error(`An inline ${suiteRunLabel(type)} run needs the current conversation session`)
     }
     const run = this.createRun({ mode: 'generate', type, trigger, focus, projectId, inline, sessionId, changeSummary, changeFiles })
+    this.persist()
+    this.pump()
+    return this.getRun(run.id)
+  }
+
+  queueTestCaseTask({
+    projectId = this.state.selectedProjectId, suite = 'unit', mode, module = '', caseIds = [], prompt = '',
+    trigger = 'sidebar', inline = false, sessionId = null,
+  } = {}) {
+    if (inline && !(typeof sessionId === 'string' && sessionId)) {
+      throw new Error(`An inline test-case task needs the current conversation session`)
+    }
+    const record = projectId ? this.findProject(projectId) : this.getSelectedProject()
+    if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    if (!SUITE_TYPES.has(suite)) throw new Error(`Unsupported suite type: ${suite}`)
+    if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('A prompt is required for a test-case task')
+    const promptText = prompt.trim()
+    if (promptText.length > 4000) throw new Error('The test-case prompt is limited to 4000 characters')
+    if (caseIds !== undefined && !Array.isArray(caseIds)) throw new Error('caseIds must be an array of test-case ids')
+    if (Array.isArray(caseIds) && caseIds.some(item => typeof item !== 'string')) {
+      throw new Error('caseIds must be an array of test-case ids')
+    }
+    const normalizedIds = Array.isArray(caseIds)
+      ? [...new Set(caseIds.map(item => item.trim()).filter(Boolean))]
+      : []
+    if (normalizedIds.length > MAX_TEST_CASE_TARGETS) {
+      throw new Error(`A test-case task can modify at most ${MAX_TEST_CASE_TARGETS} cases`)
+    }
+    const taskMode = mode === undefined ? (normalizedIds.length ? 'modify' : 'generate') : mode
+    if (!['generate', 'modify'].includes(taskMode)) throw new Error('Test-case mode must be generate or modify')
+    let task
+    if (taskMode === 'generate') {
+      if (normalizedIds.length) throw new Error('caseIds are only used when modifying existing test cases')
+      const moduleName = typeof module === 'string' ? module.trim() : ''
+      if (!moduleName) throw new Error('A module is required when generating test cases for a module')
+      if (moduleName.length > 200) throw new Error('module is limited to 200 characters')
+      task = { kind: 'generate', suite, module: moduleName, caseIds: [], prompt: promptText, targets: [] }
+    } else {
+      if (!normalizedIds.length) throw new Error('Select at least one test case to modify')
+      const view = this.getTestCases(record.id)
+      const byId = new Map((view.cases ?? []).map(item => [item.id, item]))
+      const targets = normalizedIds.map(id => {
+        const found = byId.get(id)
+        if (!found) throw new Error(`Test case not found: ${id}`)
+        if (found.suite !== suite) {
+          throw new Error(`Test case "${id}" belongs to ${found.suite}, not ${suite}`)
+        }
+        return {
+          id: found.id,
+          suite: found.suite,
+          module: found.module || '',
+          title: found.title,
+          file: found.file,
+          testName: found.testName,
+          catalog: found.catalog === true,
+        }
+      })
+      const providedModule = typeof module === 'string' ? module.trim().slice(0, 200) : ''
+      const modules = new Set(targets.map(item => item.module).filter(Boolean))
+      const targetModule = providedModule || (modules.size === 1 ? [...modules][0] : '')
+      task = {
+        kind: 'modify', suite, module: targetModule, caseIds: normalizedIds,
+        prompt: promptText, targets,
+      }
+    }
+    const run = this.createRun({
+      mode: 'generate', type: suite, trigger, focus: promptText, projectId: record.id,
+      inline, sessionId, testCaseTask: task,
+    })
     this.persist()
     this.pump()
     return this.getRun(run.id)
@@ -1374,15 +1501,19 @@ export class AutoTesting {
       inline,
       ...(resultFile ? { resultFile } : {}),
     }
-    if (run.type === 'regression') return buildRegressionGeneratePrompt(common)
-    if (run.type === 'integration') return buildIntegrationPrompt(common)
-    if (run.type === 'api_e2e') return buildApiE2ePrompt(common)
-    if (run.type === 'browser_e2e') return buildBrowserE2ePrompt(common)
-    if (run.type === 'benchmark') return buildBenchmarkPrompt(common)
-    return buildGeneratePrompt({
-      ...common, configCommand: project.testCommand,
-      changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
-    })
+    let prompt
+    if (run.type === 'regression') prompt = buildRegressionGeneratePrompt(common)
+    else if (run.type === 'integration') prompt = buildIntegrationPrompt(common)
+    else if (run.type === 'api_e2e') prompt = buildApiE2ePrompt(common)
+    else if (run.type === 'browser_e2e') prompt = buildBrowserE2ePrompt(common)
+    else if (run.type === 'benchmark') prompt = buildBenchmarkPrompt(common)
+    else {
+      prompt = buildGeneratePrompt({
+        ...common, configCommand: project.testCommand,
+        changeSummary: run.changeSummary ?? '', allowSkip: run.trigger === 'change',
+      })
+    }
+    return appendTestCaseInstructions(prompt, run)
   }
 
   async startGenerate(run) {
@@ -1407,6 +1538,20 @@ export class AutoTesting {
     run.coverageBefore = run.type === 'unit' && coverageSettings?.enabled === true
       ? snapshotCoverageReports(project.directory, coverageSettings.report)
       : null
+    run.testCasesBeforeExisted = false
+    run.testCasesBeforePath = null
+    try {
+      const catalogFile = resolveInside(project.directory, TEST_CASE_CATALOG_PATH)
+      run.testCasesBeforeExisted = existsSync(catalogFile)
+      const catalog = readTestCaseCatalog(project.directory)
+      if (catalog) {
+        run.testCasesBeforePath = join(directory, 'test-cases-before.json')
+        writeFileSync(run.testCasesBeforePath, catalog.bytes)
+      }
+    } catch (error) {
+      try { run.testCasesBeforeExisted = existsSync(resolveInside(project.directory, TEST_CASE_CATALOG_PATH)) } catch { run.testCasesBeforeExisted = false }
+      this.logger?.warn?.('auto-testing could not snapshot the test-case catalog for the %s run: %s', run.type, errorMessage(error))
+    }
     if (SOURCE_GUARD_TYPES.has(run.type)) {
       try {
         const snapshot = productionSourceSnapshot(project.directory)
@@ -1588,6 +1733,54 @@ export class AutoTesting {
     this.finalizeTimers.add(timer)
   }
 
+  finalizeTestCaseCatalog(run, resultStatus = 'passed') {
+    const projectDir = run.project.directory
+    let before = null
+    if (run.testCasesBeforePath && existsSync(run.testCasesBeforePath)) {
+      try {
+        before = validateTestCaseCatalog(readFileSync(run.testCasesBeforePath, 'utf8'))
+      } catch (error) {
+        throw new Error(`The test-case catalog snapshot could not be verified: ${errorMessage(error)}`)
+      }
+    }
+    let after = null
+    let afterBytes = null
+    let hash = null
+    const catalogFile = resolveInside(projectDir, TEST_CASE_CATALOG_PATH)
+    if (existsSync(catalogFile)) {
+      try {
+        const record = readTestCaseCatalog(projectDir)
+        after = record.catalog
+        afterBytes = record.bytes
+        hash = record.hash
+      } catch (error) {
+        throw new Error(`The test-case catalog is invalid after this run: ${errorMessage(error)}`)
+      }
+    }
+    auditTestCaseCatalogUpdate({
+      before,
+      beforeExisted: run.testCasesBeforeExisted === true,
+      after,
+      type: run.type,
+      resultStatus,
+      caseTask: run.testCaseTask ?? null,
+    })
+    if (!after) {
+      run.testCaseCatalog = null
+      return null
+    }
+    const artifactPath = join(this.runDir(run.id), 'test-cases.json')
+    writeFileSync(artifactPath, afterBytes)
+    const info = {
+      path: TEST_CASE_CATALOG_PATH,
+      hash,
+      count: after.cases.length,
+      artifactPath,
+    }
+    run.testCaseCatalog = info
+    return info
+  }
+
   finalizeGenerate(runId, attempt = 0) {
     const run = this.findRun(runId)
     if (!run || isTerminal(run) || this.stopped) return
@@ -1660,6 +1853,19 @@ export class AutoTesting {
       const testFiles = value.testFiles.map(file => {
         try { return resolveInside(run.project.directory, file) } catch { return file }
       })
+      let testCaseCatalog = null
+      try {
+        testCaseCatalog = this.finalizeTestCaseCatalog(run, value.status)
+      } catch (error) {
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The test-case catalog could not be verified.',
+          error: errorMessage(error),
+        })
+        return
+      }
       let status = value.status
       let summary = value.summary
       let error = value.error
@@ -1717,6 +1923,7 @@ export class AutoTesting {
         resultPath,
         coverage,
         coveragePath,
+        testCaseCatalog,
       })
     } catch (error) {
       const watch = this.watches.get(runId)
@@ -1834,6 +2041,20 @@ export class AutoTesting {
         }
       }
 
+      let testCaseCatalog = null
+      try {
+        testCaseCatalog = this.finalizeTestCaseCatalog(run, value.status)
+      } catch (error) {
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The test-case catalog could not be verified.',
+          error: errorMessage(error),
+        })
+        return
+      }
+
       const command = configuredSuiteCommand(run.type, run.project) || plan.command || value.command
       let hostOutcome
       try {
@@ -1889,6 +2110,7 @@ export class AutoTesting {
         planHash,
         planCoverage,
         hostVerification,
+        testCaseCatalog,
       }
       writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8')
       this.unwatchGenerate(runId)
@@ -1908,6 +2130,7 @@ export class AutoTesting {
         scenarios: value.scenarios,
         harnessFiles: plan.harness,
         hostVerified: true,
+        testCaseCatalog,
         codeFlow: value.codeFlow,
         summary,
         error,
@@ -2018,6 +2241,20 @@ export class AutoTesting {
         }
       }
 
+      let testCaseCatalog = null
+      try {
+        testCaseCatalog = this.finalizeTestCaseCatalog(run, value.status)
+      } catch (error) {
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The test-case catalog could not be verified.',
+          error: errorMessage(error),
+        })
+        return
+      }
+
       const command = configuredSuiteCommand(run.type, run.project) || plan.command || value.command
       let hostOutcome
       try {
@@ -2078,6 +2315,7 @@ export class AutoTesting {
         planCoverage,
         benchmark,
         hostVerification,
+        testCaseCatalog,
       }
       writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8')
       this.unwatchGenerate(runId)
@@ -2096,6 +2334,7 @@ export class AutoTesting {
         suiteDocPath,
         benchmark,
         hostVerified: true,
+        testCaseCatalog,
         codeFlow: value.codeFlow,
         summary,
         error,
@@ -2206,6 +2445,20 @@ export class AutoTesting {
         }
       }
 
+      let testCaseCatalog = null
+      try {
+        testCaseCatalog = this.finalizeTestCaseCatalog(run, value.status)
+      } catch (error) {
+        this.unwatchGenerate(runId)
+        this.cleanupInlineResultSource(run)
+        this.finishRun(runId, {
+          status: 'error',
+          summary: 'The test-case catalog could not be verified.',
+          error: errorMessage(error),
+        })
+        return
+      }
+
       const command = run.project.integrationCommand || plan.command || value.command
       let hostOutcome
       try {
@@ -2261,6 +2514,7 @@ export class AutoTesting {
         planHash,
         planCoverage,
         hostVerification,
+        testCaseCatalog,
       }
       writeFileSync(resultPath, `${JSON.stringify(finalResult, null, 2)}\n`, 'utf8')
       this.unwatchGenerate(runId)
@@ -2280,6 +2534,7 @@ export class AutoTesting {
         scenarios: value.scenarios,
         harnessFiles: plan.harness,
         hostVerified: true,
+        testCaseCatalog,
         codeFlow: value.codeFlow,
         summary,
         error,

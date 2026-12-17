@@ -17,11 +17,11 @@ const SKIP_DIRS = new Set([
   '.dsh', '.auto-testing', 'tmp', 'temp', '.idea', '.vscode', '.tox', '.mypy_cache', '.ruff_cache',
 ])
 const TEST_DIRS = new Set([
-  'test', 'tests', '__tests__', 'spec', 'specs', 'e2e', 'unit', 'integration',
+  'test', 'tests', '__tests__', 'spec', 'specs', 'e2e', 'unit', 'contract', 'integration',
   'api-e2e', 'api_e2e', 'browser-e2e', 'browser_e2e', 'benchmark', 'benchmarks', 'regression',
 ])
 const GENERIC_PATH_ROOTS = new Set([
-  'test', 'tests', '__tests__', 'spec', 'specs', 'e2e', 'unit', 'integration', 'api-e2e', 'api_e2e',
+  'test', 'tests', '__tests__', 'spec', 'specs', 'e2e', 'unit', 'contract', 'integration', 'api-e2e', 'api_e2e',
   'browser-e2e', 'browser_e2e', 'benchmark', 'benchmarks', 'regression', 'src', 'lib',
 ])
 const JS_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx'])
@@ -177,12 +177,20 @@ function inferSuite(relativeFile, testName, knownSuites) {
   const parts = lower.split('/')
   const name = parts.at(-1) ?? ''
   if (/(?:^|\.)bench\./.test(name) || parts.includes('benchmark') || parts.includes('benchmarks')) return 'benchmark'
-  if (parts.some(part => /(?:api[-_]?e2e|e2e[-_]?api)/.test(part))) return 'api_e2e'
-  if (parts.some(part => /(?:browser[-_]?e2e|e2e[-_]?browser)/.test(part))) return 'browser_e2e'
-  if (parts.includes('playwright') || parts.includes('cypress')) return 'browser_e2e'
-  if (parts.includes('integration')) return 'integration'
-  if (parts.includes('regression')) return 'regression'
-  if (parts.some(part => part === 'e2e' || part === 'browser' || part === 'web')) return 'browser_e2e'
+  const directories = parts.slice(0, -1)
+  // Suite directories are structural: the outermost explicit suite marker wins,
+  // so a module directory such as tests/unit/browser (or a framework package
+  // such as tests/unit/playwright) cannot promote a unit test to browser_e2e.
+  for (const part of directories) {
+    if (/(?:api[-_]?e2e|e2e[-_]?api)/.test(part)) return 'api_e2e'
+    if (/(?:browser[-_]?e2e|e2e[-_]?browser)/.test(part)) return 'browser_e2e'
+    if (part === 'unit' || part === 'contract') return 'unit'
+    if (part === 'integration') return 'integration'
+    if (part === 'regression') return 'regression'
+    if (part === 'playwright' || part === 'cypress') return 'browser_e2e'
+    if (part === 'e2e') return 'browser_e2e'
+  }
+  if (directories.some(part => part === 'browser' || part === 'web')) return 'browser_e2e'
   return 'unit'
 }
 

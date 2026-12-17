@@ -222,6 +222,7 @@ PR 检查的具体行为：
 - **仓库目录**：`docs/testing/test-cases.json`，顶层 `version: 1` 和 `cases` 数组。每个条目包含 `id`、`suite`、`module`、`title`、`description`、`file`、`testName`、`expected`，以及可选的 `line`、`preconditions`、`steps`、`tags`、`source`、`notes`。`description` 说明功能，`expected` 说明可观察的期望输出；`id` 稳定且唯一，`file` 必须是项目相对路径。
 - **侧边栏**：资产页首个分类是“测试用例”，默认按测试流程（单元、集成、API E2E、浏览器 E2E、性能基准、回归）分组，组内再按功能模块分组；顶部可切换为“按功能模块”分组。支持搜索、测试流程筛选和刷新。用例行显示功能说明，展开详情显示代码位置（`file:line`）、测试名、模块、来源、前置条件、步骤、期望输出、标签和备注。
 - **目录校验与发现**：Host 读取并校验目录结构、必填字段、唯一 ID 和路径安全。没有目录或目录未覆盖手工测试时，静态发现常见测试框架中的测试声明（JavaScript/TypeScript 的 `test`/`it`、pytest 的 `test_*`、Go 的 `Test*`/`Benchmark*`/`Fuzz*`、Rust 的 `#[test]`），并关联文件与行号。找不到说明的用例标记为“说明待补全”；目录文件缺失或测试声明无法匹配时在详情中提示。
+- **套件推断**：未出现在已知运行记录中的文件按目录结构推断测试流程，最外层的显式套件目录优先：`unit`/`contract` → unit，`integration` → integration，`regression` → regression，`api-e2e`/`api_e2e` → api_e2e，`browser-e2e`/`browser_e2e` → browser_e2e，`e2e`、`playwright`、`cypress` → browser_e2e；`benchmark`/`benchmarks` 或 `*.bench.*` 仍归为 benchmark。只有路径中没有显式套件目录时，才把 `browser` 或 `web` 目录当作 browser_e2e 线索。因此 `tests/unit/browser/...`、`tests/contract/browser/...`、`tests/unit/playwright/...` 不会被模块目录名提升为 browser_e2e；`tests/browser/...` 等既有浏览器目录约定仍保持 browser_e2e。
 - **代码位置**：已匹配的目录条目使用从实际测试文件解析出的行号；目录里的旧行号会被当前解析结果覆盖。`file` 不存在或测试名无法匹配时分别标记 `missing` / `unverified`，不会冒充已定位。
 - **状态缓存**：Host 会把每个项目最后一次解析结果写入状态目录的 `test-cases/<project-id>.json`，用于缓存和目录暂时不可用时的只读回退。仓库目录仍是唯一长期来源。
 - **AI 生成与修改**：资产页的提示词入口有两种操作：

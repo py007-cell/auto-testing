@@ -6,6 +6,7 @@ import { AutoTesting } from '../src/runner.js'
 import {
   TEST_CASE_CATALOG_PATH,
   auditTestCaseCatalogUpdate,
+  buildTestInventory,
   buildTestCaseView,
   readTestCaseCache,
   validateTestCaseCatalog,
@@ -232,6 +233,16 @@ test('Python discovery ignores fixtures, docstrings and local helpers while reco
     assert.equal(byName('test_plain').inferredSuite, true)
     assert.equal(view.summary.incomplete, false)
     assert.equal(view.scan.complete, true)
+    const inventory = buildTestInventory(view.cases)
+    assert.equal(inventory.kind, 'project')
+    assert.equal(inventory.count, 4)
+    const moduleNode = inventory.children.find(node => node.kind === 'module' && node.title === 'example')
+    assert.ok(moduleNode)
+    const classNode = moduleNode.children[0].children.find(node => node.kind === 'class')
+    assert.equal(classNode.title, 'TestWidget')
+    assert.equal(classNode.count, 2)
+    assert.deepEqual(classNode.children.map(node => node.testName), ['test_renders', 'test_scales'])
+    assert.equal(classNode.children[1].parametrized, true)
   } finally {
     removeDirectory(root)
   }
@@ -251,7 +262,9 @@ test('suite inference prefers an explicit test tier and retains usable module na
     assert.equal(suiteOf('test_contract_browser_surface'), 'unit')
     assert.equal(suiteOf('test_integration_browser_journey'), 'integration')
     assert.equal(suiteOf('test_checkout_flow'), 'browser_e2e')
-    assert.equal(view.cases.find(item => item.testName === 'test_route_contract').module, 'plugins / demo / backend')
+    // Keep the historical module value used by the existing sidebar grouping;
+    // richer hierarchy is exposed separately as inventory rather than renaming modules.
+    assert.equal(view.cases.find(item => item.testName === 'test_route_contract').module, 'plugins / demo / backend / tests / api')
   } finally {
     removeDirectory(root)
   }

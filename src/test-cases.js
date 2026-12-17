@@ -185,11 +185,6 @@ const MARKER_SUITES = new Map([
   ['benchmark', 'benchmark'],
   ['regression', 'regression'],
 ])
-const TEST_LAYOUT_SEGMENTS = new Set([
-  'test', 'tests', '__tests__', 'spec', 'specs', 'unit', 'integration', 'contract', 'e2e',
-  'api-e2e', 'api_e2e', 'api', 'browser-e2e', 'browser_e2e', 'benchmark', 'benchmarks', 'regression',
-])
-
 function suiteFromMarkers(markers) {
   for (const marker of markers ?? []) {
     const suite = MARKER_SUITES.get(String(marker).toLowerCase())
@@ -232,9 +227,6 @@ function inferModule(relativeFile) {
   let index = 0
   while (index < parts.length && GENERIC_PATH_ROOTS.has(parts[index].toLowerCase())) index += 1
   const names = parts.slice(index).filter(Boolean)
-  // Drop trailing runner/tier folders (for example plugins/x/backend/tests/api)
-  // but keep the last meaningful name for paths such as tests/unit/utils.
-  while (names.length > 1 && TEST_LAYOUT_SEGMENTS.has(names.at(-1).toLowerCase())) names.pop()
   return names.join(' / ')
 }
 
@@ -668,6 +660,61 @@ export function buildTestCaseView(projectDir, { knownFiles = [], knownSuites = n
     discoveryError,
     loadedAt: new Date().toISOString(),
   }
+}
+
+/**
+ * Build a selectable project > functional module > file > class/describe > test
+ * tree for the sidebar. This is a view derived from the structured declarations;
+ * it never mutates the existing `module` grouping values.
+ */
+export function buildTestInventory(cases = []) {
+  const root = { id: 'inventory:project', kind: 'project', title: '', count: 0, children: [] }
+  const moduleNodes = new Map()
+  const ensure = (parent, key, make) => {
+    if (!parent._nodes) parent._nodes = new Map()
+    let node = parent._nodes.get(key)
+    if (!node) { node = make(); parent._nodes.set(key, node); parent.children.push(node) }
+    return node
+  }
+  for (const item of cases) {
+    if (!item || typeof item !== 'object') continue
+    const moduleTitle = String(item.module || '').trim() || '未归类'
+    const moduleNode = ensure(root, `module:${moduleTitle}`, () => ({
+      id: `inventory:module:${moduleTitle}`, kind: 'module', title: moduleTitle, count: 0, children: [],
+    }))
+    const file = String(item.file || '').trim()
+    const fileNode = ensure(moduleNode, `file:${file}`, () => ({
+      id: `inventory:file:${file}`, kind: 'file', title: file || '未知文件', file, count: 0, children: [],
+    }))
+    const qualified = typeof item.qualifiedName === 'string' ? item.qualifiedName : ''
+    const classNames = qualified.includes('::') ? qualified.split('::').slice(0, -1) : []
+    let parent = fileNode
+    for (const className of classNames) {
+      parent = ensure(parent, `class:${className}`, () => ({
+        id: `inventory:class:${file}:${className}`, kind: 'class', title: className, file, count: 0, children: [],
+      }))
+    }
+    const testName = item.testName || item.title || item.id
+    const leaf = {
+      id: `inventory:test:${item.id}`, kind: 'test', title: item.title || testName, testName,
+      caseId: item.id, suite: item.suite || 'unit', file, line: item.line ?? null,
+      parametrized: item.parametrized === true, catalog: item.catalog === true,
+      metadataMissing: item.metadataMissing === true, codeStatus: item.codeStatus || 'resolved', children: [],
+    }
+    parent.children.push(leaf)
+  }
+  const finalize = node => {
+    delete node._nodes
+    if (node.kind === 'test') { node.count = 1; return 1 }
+    node.children.sort((left, right) => {
+      if (left.kind === 'test' && right.kind === 'test') return (left.line ?? 0) - (right.line ?? 0) || left.title.localeCompare(right.title)
+      return left.title.localeCompare(right.title)
+    })
+    node.count = node.children.reduce((sum, child) => sum + finalize(child), 0)
+    return node.count
+  }
+  finalize(root)
+  return root
 }
 
 function cacheFile(stateDir, projectId) {

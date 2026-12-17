@@ -618,7 +618,7 @@ test('test cases group by suite or module and reveal code location, logic and ex
   ])
 })
 
-test('the test-case AI composer submits module generation and selected-case modification', async t => {
+test('the test-case AI composer submits explicit or model-resolved generation and selected-case modification', async t => {
   const requests = []
   const cases = [
     makeTestCase({ id: 'case-1' }),
@@ -674,6 +674,24 @@ test('the test-case AI composer submits module generation and selected-case modi
 
   harness.click(buttonWithText(harness, 'cases.ai'))
   await harness.settle()
+  byId(harness, 'at-case-ai-prompt').props.onChange({
+    target: { value: 'Locate the new conversation module and add browser tests.' },
+  })
+  await harness.settle()
+  findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-case-ai-form'))
+    .props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+  assert.deepEqual(requests[1], {
+    projectId: 'project-1',
+    suite: 'unit',
+    mode: 'generate',
+    module: '',
+    caseIds: [],
+    prompt: 'Locate the new conversation module and add browser tests.',
+  })
+
+  harness.click(buttonWithText(harness, 'cases.ai'))
+  await harness.settle()
   harness.click(buttonWithText(harness, 'cases.aiModeModify'))
   await harness.settle()
   harness.click(buttonWithText(harness, 'cases.aiSelectMissing'))
@@ -683,8 +701,8 @@ test('the test-case AI composer submits module generation and selected-case modi
   findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-case-ai-form'))
     .props.onSubmit({ preventDefault() {} })
   await harness.settle()
-  assert.equal(requests.length, 2)
-  assert.deepEqual(requests[1], {
+  assert.equal(requests.length, 3)
+  assert.deepEqual(requests[2], {
     projectId: 'project-1',
     suite: 'unit',
     mode: 'modify',

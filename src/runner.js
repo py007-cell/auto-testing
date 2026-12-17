@@ -1174,7 +1174,6 @@ export class AutoTesting {
     if (taskMode === 'generate') {
       if (normalizedIds.length) throw new Error('caseIds are only used when modifying existing test cases')
       const moduleName = typeof module === 'string' ? module.trim() : ''
-      if (!moduleName) throw new Error('A module is required when generating test cases for a module')
       if (moduleName.length > 200) throw new Error('module is limited to 200 characters')
       task = { kind: 'generate', suite, module: moduleName, caseIds: [], prompt: promptText, targets: [] }
     } else {
@@ -2021,7 +2020,7 @@ export class AutoTesting {
         throw new Error(`The test-case catalog is invalid after this run: ${errorMessage(error)}`)
       }
     }
-    auditTestCaseCatalogUpdate({
+    const resolvedModule = auditTestCaseCatalogUpdate({
       before,
       beforeExisted: run.testCasesBeforeExisted === true,
       after,
@@ -2029,6 +2028,10 @@ export class AutoTesting {
       resultStatus,
       caseTask: run.testCaseTask ?? null,
     })
+    if (run.testCaseTask?.kind === 'generate' && !run.testCaseTask.module && resolvedModule) {
+      run.testCaseTask.module = resolvedModule
+      run.testCaseTask.moduleAuto = true
+    }
     if (!after) {
       run.testCaseCatalog = null
       return null

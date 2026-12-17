@@ -68,7 +68,7 @@ All routes are under `/auto-testing` and require:
 | `POST /auto-testing/api/project/select` | Select one registered project for the sidebar. |
 | `POST /auto-testing/api/run` | Queue `generate`/`verify` for the selected or specified `projectId`; `type` selects `unit`, `integration`, `api_e2e`, `browser_e2e` or `benchmark`; `type: "regression"` additionally accepts `record`/`refresh` with `confirm: true`. |
 | `GET /auto-testing/api/test-cases` | Return the selected project's merged test-case view: catalog metadata, discovered tests, suite/module information, code-location status, summary and catalog error. The Host also writes the parsed view to the state cache. |
-| `POST /auto-testing/api/test-cases/run` | Queue a scoped test-case task with `suite`, `prompt`, and either `module` (generate/enrich) or `caseIds` (modify); `projectId` is optional. The task runs through the normal suite generation and validation path. |
+| `POST /auto-testing/api/test-cases/run` | Queue a scoped test-case task with `suite`, `prompt`, and either an optional `module` (generate/enrich; when omitted the model resolves one) or `caseIds` (modify); `projectId` is optional. The task runs through the normal suite generation and validation path. |
 | `POST /auto-testing/api/pr/check` | Run one PR check immediately for a GitHub project. |
 | `GET /auto-testing/api/runs/:id` | Read one run summary. |
 | `GET /auto-testing/api/runs/:id/asset?path=...` | Read a text asset recorded for that run (test file, test document, report, result, stdout/stderr log), capped at 512 KiB. |
@@ -86,7 +86,7 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 | `api_e2e` | Same target resolution; queue an inline generation task with `type: "api_e2e"`. The Host preflights configured API environment names. |
 | `browser_e2e` | Same target resolution; queue an inline generation task with `type: "browser_e2e"`. |
 | `benchmark` | Same target resolution; queue an inline generation task with `type: "benchmark"`. |
-| `test_cases` | Same target resolution; pass `suite`, `focus`, and `module` or `caseIds`; queue an inline generation task whose `testCaseTask` records the scope and whose prompt requires tests, docs and `docs/testing/test-cases.json` to be updated. |
+| `test_cases` | Same target resolution; pass `suite`, `focus`, and optional `module` or `caseIds`; queue an inline generation task whose `testCaseTask` records the scope and whose prompt requires tests, docs and `docs/testing/test-cases.json` to be updated. Without `module`, the model chooses one from the source and catalog; the Host infers and records it. |
 | `verify` | Same target resolution; `queueVerify` with optional `type` (default `unit`), then optionally `waitForRun`. |
 | `regression` | Same target resolution; `mode: generate` queues an inline test-suite conversation, `verify` queues replay, and `record`/`refresh` require explicit confirmation. Omitted mode selects `verify` when a replay command exists, otherwise `generate`. |
 | `status` | `getState`/`getRun`. |
@@ -162,10 +162,10 @@ The long-lived test-case catalog is `docs/testing/test-cases.json` (version 1). 
 
 Scoped AI test-case tasks reuse the ordinary generation queue with `run.testCaseTask`:
 
-- `generate` has a target suite and module and no selected ids;
+- `generate` has a target suite and an optional module and no selected ids;
 - `modify` has selected ids and resolved targets marking whether each id came from the catalog or was discovered.
 
-Every generation prompt appends catalog instructions. Scoped tasks additionally include the user prompt, target suite/module, selected cases and strict preservation rules. Host finalization snapshots any valid catalog before the run (`test-cases-before.json`), validates the catalog afterwards, and requires the run asset snapshot (`test-cases.json`). Existing cases from other suites must remain on standard generation. On scoped tasks, all existing catalog cases must remain, selected catalog ids must remain, selected discovered cases must gain matching catalog entries, and a generated module must have at least one case after a passing run. The catalog may be created by a standard generation from a project that had none; once a catalog exists, removing it or deleting unrelated suites fails the run.
+Every generation prompt appends catalog instructions. Scoped tasks additionally include the user prompt, target suite/module (when supplied), selected cases and strict preservation rules. When the module is omitted, the prompt instructs the model to inspect the relevant production code, test layout and existing catalog, choose one functional module, and put all added or updated cases under it. Host finalization snapshots any valid catalog before the run (`test-cases-before.json`), validates the catalog afterwards, and requires the run asset snapshot (`test-cases.json`). Existing cases from other suites must remain on standard generation. On scoped tasks, all existing catalog cases must remain, selected catalog ids must remain, selected discovered cases must gain matching catalog entries, and a generated module must have at least one case after a passing run. For a module-less generation, the Host infers the module from cases whose catalog content was added or changed (ignoring line-only updates), requires all of them to share one module, and records the resolved module and `moduleAuto` on the run task. The catalog may be created by a standard generation from a project that had none; once a catalog exists, removing it or deleting unrelated suites fails the run.
 
 ## Queue
 
@@ -371,7 +371,7 @@ It uses only React from the module table and no Harness Client component package
 - opens the generated conversation through the Client Session catalog and `ctx.uiWorkspace.openSession`;
 - shows active progress in Overview and Suites and only the selected project's recent runs, test counts, errors, document paths, inline/code-change trigger labels, skipped outcomes and PR links in History;
 - uses the Assets tab's default “Test cases” category to fetch `GET /test-cases`, showing a searchable, suite-filterable library grouped by test suite → module (default) or by module → suite. Each case row shows its description; expanding a row reveals file:line, test name, module, source, preconditions, steps, expected result, tags and notes, plus missing/unverified indicators;
-- provides an AI composer in the test-case library: generate/enrich for a module or modify selected cases, with an instruction prompt. Submission posts to `/test-cases/run` and queues a scoped generation conversation; a refresh button, run-driven reload and active scoped-task banner keep the view current;
+- provides an AI composer in the test-case library: generate/enrich with an optional module (leave it blank to let the model locate one) or modify selected cases, with an instruction prompt. Submission posts to `/test-cases/run` and queues a scoped generation conversation; a refresh button, run-driven reload and active scoped-task banner keep the view current;
 - keeps test documents, test plans, run reports and coverage data behind the remaining asset-category tabs, reads them through `GET /runs/:id/asset`, and opens the viewer in place; run details also open full stdout/stderr logs and report contents;
 - shows plan/suite-document paths, benchmark metrics and Host rerun status with per-run suite labels in History and Overview;
 - configures coverage settings (enable, command, report path, threshold and per-file mode), shows coverage metrics and gate state on runs, lists low-coverage files and uncovered locations, and exposes the normalized `coverage.json` as a run asset;

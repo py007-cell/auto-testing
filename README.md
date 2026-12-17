@@ -14,7 +14,7 @@
 - **本地代码变化检查（可选）**：每个项目可以设置 1–1440 分钟的检查间隔；首次启用只建立快照基线，之后发现本地源码新增、修改或删除时，新开一个测试对话并在提示词中附上变更摘要，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化继续由 PR 监听处理。
 - **测试用例资产**：每个项目维护 `docs/testing/test-cases.json`（version 1）作为用例目录。每个用例记录测试流程、功能模块、标题、功能说明、代码位置（文件 + 稳定测试名 + 行号）、前置条件/步骤、期望输出、标签和来源。侧边栏“资产”页把“测试文件”改为“测试用例”，默认按 **测试流程 → 功能模块** 分组，也可切换为 **功能模块 → 测试流程**；用例行显示功能说明，展开后显示代码位置和用例逻辑/期望输出。
 - **手工测试自动发现**：目录不存在或缺少条目时，Host 会静态发现 Node/Vitest/Jest/Mocha、pytest、Go 和 Rust 的测试声明，把用例与其文件/行号关联起来，并用 `说明待补全` 标记缺少说明的条目。代码位置会从实际测试文件重新匹配；文件不存在或无法匹配声明时在详情中标出。
-- **AI 生成/修改测试用例**：资产页提供提示词入口，可“为某个模块生成/补充用例”，也可选中已有用例后“AI 修改所选用例”。任务复用现有的测试生成队列，新开测试对话，并更新测试代码、测试文档和用例目录；Host 会校验用例目录、禁止删除未授权用例、保持跨套件用例，并独立复跑对应套件。
+- **AI 生成/修改测试用例**：资产页提供提示词入口，可通过提示词自动定位功能模块并生成/补充用例，也可选中已有用例后“AI 修改所选用例”。任务复用现有的测试生成队列，新开测试对话，并更新测试代码、测试文档和用例目录；Host 会校验用例目录、禁止删除未授权用例、保持跨套件用例，并独立复跑对应套件。
 - **测试资产与日志**：侧边栏按项目显示测试文档、测试计划、运行报告和覆盖率数据，并支持打开查看；运行记录按项目展示命令、错误、完整测试输出和完整错误日志。
 - **结构化覆盖率门禁**：可选测量行覆盖率、statements、branches 和 functions，设置总阈值或按文件阈值；运行记录保存结构化覆盖率、低覆盖文件列表和精确的未覆盖 `file:line:column` 位置，侧边栏可查看，门禁失败时运行标记为 `failed`。
 - **直接验证**：`verify` 动作或侧边栏按钮直接在当前本地工作树运行已配置/自动识别的测试命令，不新建对话；`type` 选择 unit、integration、api_e2e、browser_e2e 或 benchmark。
@@ -67,7 +67,7 @@
 | `browser_e2e` | 生成真实浏览器 E2E，写 browser 场景计划、suite 文档和结果；宿主追踪浏览器入口并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
 | `benchmark` | 生成性能基准，写固定负载、采样和预算计划；宿主校验指标/预算并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
 | `bootstrap` | 首次生成项目装载脚本，或执行已保存的装载脚本；生成会新开装载对话，完成后宿主自动执行脚本；脚本保存为项目资产 | `mode`：`generate`（默认）或 `verify`；`directory`/`projectId`；`focus`；`verify` 时可用 `credentialFile` 指向临时凭据 JSON；`wait`（生成忽略；verify 默认不等待，传 `true` 才等待） |
-| `test_cases` | 为某个功能模块生成/补充用例，或修改选中的用例；更新测试、文档和 `docs/testing/test-cases.json`，宿主校验用例保留规则并复跑对应套件 | `suite`（必填）；`focus`（提示词，必填）；生成用 `module`；修改用 `caseIds`（最多 30 个）；`wait` 被忽略 |
+| `test_cases` | 自动定位功能模块并生成/补充用例，或修改选中的用例；更新测试、文档和 `docs/testing/test-cases.json`，宿主校验用例保留规则并复跑对应套件 | `suite`（必填）；`focus`（提示词，必填）；生成用可选 `module`，留空时由模型定位并由宿主校验回填；修改用 `caseIds`（最多 30 个）；`wait` 被忽略 |
 | `verify` | 在当前本地工作树直接运行现有测试命令；`type` 默认 `unit` | `type: "unit" \| "integration" \| "api_e2e" \| "browser_e2e" \| "benchmark"`；`directory` 可选；`wait`，`maxWaitSeconds` |
 | `regression` | 生成/回放/录制/刷新回归测试；`generate` 排队到当前对话，`verify` 运行只读回放，`record`/`refresh` 需要显式确认 | `mode`：`generate`/`verify`/`record`/`refresh`，省略时已有回放命令则 `verify`，否则 `generate`；`confirm`；`focus` |
 | `status` | 查询运行；省略 `runId` 时列出项目和最近运行 | `runId` |
@@ -291,11 +291,11 @@ PR 检查的具体行为：
 - **代码位置**：已匹配的目录条目使用从实际测试文件解析出的行号；目录里的旧行号会被当前解析结果覆盖。`file` 不存在或测试名无法匹配时分别标记 `missing` / `unverified`，不会冒充已定位。
 - **状态缓存**：Host 会把每个项目最后一次解析结果写入状态目录的 `test-cases/<project-id>.json`，用于缓存和目录暂时不可用时的只读回退。仓库目录仍是唯一长期来源。
 - **AI 生成与修改**：资产页的提示词入口有两种操作：
-  - 为某个功能模块生成/补充用例（`suite` + `module` + prompt）；
+- 自动定位功能模块并生成/补充用例（`suite` + prompt；可选 `module`，留空时由模型定位后回填）；
   - 选择已有用例后修改（`suite` + `caseIds` + prompt）。
 
   任务复用现有生成流程：在测试对话中修改测试代码、测试文档和用例目录，Host 继续执行生产源码保护、对应套件的计划/结果校验、独立复跑和用例目录校验。Host 会拒绝删除未授权用例：普通测试生成只能更新本套件用例并保留其他套件；作用域任务必须保留作用域内已存在的用例和选中的目录条目，发现到的用例被修改时必须补入目录。
-- API：`GET /auto-testing/api/test-cases?projectId=...` 返回用例视图；`POST /auto-testing/api/test-cases/run` 排队生成/修改任务，正文为 `suite`、`mode`（`generate`/`modify`）、`module` 或 `caseIds`、`prompt`。
+- API：`GET /auto-testing/api/test-cases?projectId=...` 返回用例视图；`POST /auto-testing/api/test-cases/run` 排队生成/修改任务，正文为 `suite`、`mode`（`generate`/`modify`）、可选 `module` 或 `caseIds`、`prompt`。
 
 ## 回归测试
 

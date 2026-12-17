@@ -520,11 +520,11 @@ test('the management API lists test cases and queues scoped test-case tasks', as
     assert.equal(generated.json.run.testCaseTask.module, 'config')
     assert.equal(generated.json.run.testCaseTask.prompt, 'Add boundary cases.')
 
-    const invalid = await call(route, 'POST', '/auto-testing/api/test-cases/run', {
-      suite: 'unit', prompt: 'Missing module',
+    const unmoduled = await call(route, 'POST', '/auto-testing/api/test-cases/run', {
+      suite: 'unit', prompt: 'Locate the functional module and add tests.',
     })
-    assert.equal(invalid.status, 400)
-    assert.match(invalid.json.error, /module is required/i)
+    assert.equal(unmoduled.status, 200)
+    assert.equal(unmoduled.json.run.testCaseTask.module, '')
 
     const caseId = listed.json.cases.find(item => item.id === 'unit-config-threshold').id
     const modified = await call(route, 'POST', '/auto-testing/api/test-cases/run', {

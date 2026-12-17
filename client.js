@@ -324,23 +324,22 @@ window.__ModuleLoader__.load({
       'cases.aiTitle': 'AI 生成 / 修改测试用例',
       'cases.aiDescription': '复用现有生成流程更新测试代码、测试文档和用例目录，不会修改生产代码。',
       'cases.aiMode': '操作',
-      'cases.aiModeGenerate': '为模块生成 / 补充用例',
+      'cases.aiModeGenerate': '生成 / 补充用例',
       'cases.aiModeModify': '修改选中的用例',
       'cases.aiSuite': '测试流程',
-      'cases.aiModule': '功能模块',
-      'cases.aiModulePlaceholder': '例如：配置校验',
-      'cases.aiModuleHint': '可输入已有模块，也可以新建模块。',
+      'cases.aiModule': '功能模块（可选）',
+      'cases.aiModulePlaceholder': '可留空，由模型根据代码定位',
+      'cases.aiModuleHint': '可输入已有模块或新建模块；留空时由模型查看源码和现有用例后确定。',
       'cases.aiCases': '选择要修改的用例',
       'cases.aiCaseSearch': '搜索要修改的用例',
       'cases.aiCasesEmpty': '该测试流程下没有可选择的用例。',
       'cases.aiPrompt': '给大模型的指令',
-      'cases.aiPromptPlaceholder': '例如：为这个模块补充边界和错误分支用例；把断言改为验证返回的 JSON。',
+      'cases.aiPromptPlaceholder': '例如：测试新建对话功能的浏览器端到端流程；把断言改为验证返回的 JSON。',
       'cases.aiSubmit': '提交',
       'cases.aiWorking': '提交中…',
       'cases.aiCancel': '取消',
       'cases.aiQueued': '已提交，AI 将在新对话中处理。完成后测试用例会自动刷新。',
       'cases.aiNeedPrompt': '请先输入给大模型的指令。',
-      'cases.aiNeedModule': '请填写功能模块。',
       'cases.aiNeedCases': '请至少选择一个要修改的用例。',
       'cases.aiLimit': '一次最多修改 {count} 个用例。',
       'cases.aiSelected': '已选择 {count} 个',
@@ -768,23 +767,22 @@ window.__ModuleLoader__.load({
       'cases.aiTitle': 'Generate or modify test cases with AI',
       'cases.aiDescription': 'Uses the existing generation flow to update tests, docs and the catalog; production code is protected.',
       'cases.aiMode': 'Action',
-      'cases.aiModeGenerate': 'Generate / enrich for a module',
+      'cases.aiModeGenerate': 'Generate / enrich',
       'cases.aiModeModify': 'Modify selected cases',
       'cases.aiSuite': 'Test suite',
-      'cases.aiModule': 'Functional module',
-      'cases.aiModulePlaceholder': 'For example: config validation',
-      'cases.aiModuleHint': 'Enter an existing module or a new module name.',
+      'cases.aiModule': 'Functional module (optional)',
+      'cases.aiModulePlaceholder': 'Leave blank for the model to locate it',
+      'cases.aiModuleHint': 'Enter an existing or new module, or leave blank for the model to infer it from the source and existing cases.',
       'cases.aiCases': 'Select cases to modify',
       'cases.aiCaseSearch': 'Search cases to modify',
       'cases.aiCasesEmpty': 'This suite has no selectable cases.',
       'cases.aiPrompt': 'Instruction for the model',
-      'cases.aiPromptPlaceholder': 'For example: add boundary and error cases for this module; change the assertion to check the returned JSON.',
+      'cases.aiPromptPlaceholder': 'For example: test the browser flow for a new conversation; change the assertion to check the returned JSON.',
       'cases.aiSubmit': 'Submit',
       'cases.aiWorking': 'Submitting…',
       'cases.aiCancel': 'Cancel',
       'cases.aiQueued': 'Submitted; AI will work in a new conversation. Cases refresh automatically when it finishes.',
       'cases.aiNeedPrompt': 'Enter an instruction for the model first.',
-      'cases.aiNeedModule': 'Enter a functional module.',
       'cases.aiNeedCases': 'Select at least one case to modify.',
       'cases.aiLimit': 'A task can modify at most {count} cases.',
       'cases.aiSelected': '{count} selected',
@@ -2346,10 +2344,6 @@ window.__ModuleLoader__.load({
         if (caseAiBusy || !project) return
         const prompt = caseAiPrompt.trim()
         if (!prompt) { setCaseAiError(t('cases.aiNeedPrompt')); return }
-        if (caseAiMode === 'generate' && !caseAiModule.trim()) {
-          setCaseAiError(t('cases.aiNeedModule'))
-          return
-        }
         const selectedIds = caseAiIds.filter(id => caseItems.some(item => item.id === id && item.suite === caseAiSuite))
         if (caseAiMode === 'modify' && !selectedIds.length) {
           setCaseAiError(t('cases.aiNeedCases'))

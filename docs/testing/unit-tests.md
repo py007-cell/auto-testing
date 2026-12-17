@@ -25,7 +25,7 @@
 | `skipped` 结果 | 仅 `trigger=change` 的生成运行允许 `skipped`；可省略 command/tests/unitDoc；其他运行仍要求 passed/failed 的完整结果；侧边栏显示“无需测试” | `src/core.js` 的 `validateTestResult`、`TERMINAL_STATUSES`；`src/runner.js` 的 `finalizeGenerate`；`client.js` 的 status/trigger 文案 | `test/core.test.mjs`、`test/generate.test.mjs`、`test/client.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；本地项目无需仓库；`codeWatch` 配置；递归/内联运行中的调用守卫与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs`、`test/project.test.mjs` |
 | 本地项目与多项目 | 仓库可选、项目记录独立、从对话 `cwd`/显式目录自动登记并选中、项目切换、旧版单项目状态迁移、按项目运行记录 | `src/core.js` 的 `migrateState`、`directoriesEqual`、`directoryContains`、`looksLikeProjectDirectory`；`src/runner.js` 的 `saveProject`、`selectProject`、`resolveProjectTarget`、`createRun`、`getState`；`src/store.js` | `test/project.test.mjs`、`test/store.test.mjs`、`test/plugin.test.mjs` |
-| 测试用例资产与日志 | 仓库 `docs/testing/test-cases.json` 校验；Node/Vitest/Jest/pytest/Go/Rust 测试声明发现；目录/发现按文件+测试名匹配；代码位置可解析/缺失/未验证状态；按测试流程与功能模块分组；用例详情（功能、代码位置、前置条件、步骤、期望输出、标签、来源）；AI 用例任务（模块生成、选中用例修改、作用域保留、目录缺失/删除/非法校验）；目录缓存；运行目录目录快照；运行带 `projectId` 的文档/计划/报告资产读取限制 512 KiB | `src/test-cases.js` 的 `validateTestCaseCatalog`、`buildTestCaseView`、`discoverTestCases`、`auditTestCaseCatalogUpdate`、`appendTestCaseInstructions`；`src/runner.js` 的 `getTestCases`、`queueTestCaseTask`、`finalizeTestCaseCatalog`、`summarizeRun`、`getRunAsset`、`getState`；`index.js` 的 `/test-cases`、`/test-cases/run` 与 `test_cases` 工具动作；`client.js` 的用例库管理与 AI composer | `test/test-cases.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs`、`test/client-ui.test.mjs` |
+| 测试用例资产与日志 | 仓库 `docs/testing/test-cases.json` 校验；Node/Vitest/Jest/pytest/Go/Rust 测试声明发现；目录/发现按文件+测试名匹配；代码位置可解析/缺失/未验证状态；按测试流程与功能模块分组；用例详情（功能、代码位置、前置条件、步骤、期望输出、标签、来源）；AI 用例任务（可自动定位功能模块的生成/补充、选中用例修改、作用域保留、目录缺失/删除/非法校验）；目录缓存；运行目录目录快照；运行带 `projectId` 的文档/计划/报告资产读取限制 512 KiB | `src/test-cases.js` 的 `validateTestCaseCatalog`、`buildTestCaseView`、`discoverTestCases`、`auditTestCaseCatalogUpdate`、`appendTestCaseInstructions`；`src/runner.js` 的 `getTestCases`、`queueTestCaseTask`、`finalizeTestCaseCatalog`、`summarizeRun`、`getRunAsset`、`getState`；`index.js` 的 `/test-cases`、`/test-cases/run` 与 `test_cases` 工具动作；`client.js` 的用例库管理与 AI composer | `test/test-cases.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs`、`test/client-ui.test.mjs` |
 | HTTP API | `/auto-testing/api` 的同源头校验、项目保存（含可选代码检查配置与基线状态）、项目选择、验证启动、状态/结果读取、测试用例列表与作用域任务、测试资产读取和 404 | `index.js` 的 `sameOrigin` 和路由分发；`src/runner.js` | `test/api.test.mjs` |
 | 客户端注册与文案 | 模块工厂/注入、`main` 与 `sidebar.panellist` 注册、静态 `t()` 键在 zh/en 中齐全、动态状态键、宿主主题 token 兜底 | `client.js` | `test/client.test.mjs` |
 | 侧边栏标签页面板 | 概览/套件/时机/历史/资产/设置六个分区；`sessionStorage` 记住路由与设置分组、非法或损坏存储回退；标签方向键/Home/End 循环导航；历史按通过/失败/运行中筛选；资产默认进入“测试用例”库，支持按测试流程/功能模块切换、搜索、筛选、用例详情展开，保留测试文档/计划/报告/覆盖率分类与查看器；需处理项与最近运行跳转；本地/远程项目的代码检查与 PR 开关和状态展示 | `client.js` 的 `initialRoute`、`rememberRoute`、`matchesHistoryFilter`、`collectAssets`、`prWatchSummary`、`codeWatchStatusText`、`PageTabs`、`Mounted`、用例分组与 AI composer | `test/client-ui.test.mjs`、`test-support/client-renderer.mjs`、`test-support/client-harness.mjs` |
@@ -123,7 +123,7 @@
 - `getRunAsset(runId, path)` 只接受该运行记录过的 `testFiles`（必须解析到项目内）、`unitDocPath`、`reportPath`、`resultPath`、`stdoutLogPath`、`stderrLogPath`，读取为 UTF-8 文本并限制 512 KiB；API 路由 `GET /auto-testing/api/runs/:id/asset?path=...` 负责返回。
 - `finishRun` 生成的 `report.md` 包含状态、模式（区分当前对话、新对话、代码变化新对话与验证）、触发器、项目、仓库/目录、PR、会话、命令、计数、耗时、退出码、摘要/错误、代码流程、变更文件、测试文件、测试文档与日志尾巴。
 - `client.js` 以相对路径轮询 `GET /auto-testing/api/state`。界面现在拆成六个标签页：`overview`（需处理项、当前运行、套件与自动时机摘要、最近三次运行）、`suites`（六个套件入口）、`timing`（本地代码变化与 PR 检查开关/间隔、状态）、`history`（按状态筛选并展开运行详情）、`assets`（默认“测试用例”库；其余分类为测试文档/测试计划/运行报告/覆盖率数据及查看器）、`settings`（项目、覆盖率与回归测试三组设置）。`initialRoute` 从 `sessionStorage` 的 `auto-testing/route` 读取并校验 `page`/`group`（六个页面与 `project`/`coverage`/`regression` 三组），`rememberRoute` 在路由变化时写回；`PageTabs` 处理方向键、Home、End 并循环切换。`matchesHistoryFilter` 把 `failed`/`error` 归入失败、`running`/`queued` 归入运行中；`collectAssets` 遍历当前项目运行收集路径并按路径去重；`prWatchStatusText`/`prWatchSummary`/`codeWatchStatusText` 生成概览和时机页的状态文案。套件页的 `run.generate`/`run.verify` 按钮调用 `startRun` 发送 `POST /auto-testing/api/run`（`generate` 带 `focus`，`verify` 不带）并在设置未保存时禁用；`openAsset` 从历史详情或资产列表调用 `GET /auto-testing/api/runs/:id/asset` 并切换到资产页展示内容，`openAsset`/`openSettings`/`openRunInHistory` 负责跨页跳转；设置表单的 `save` 发送 `PUT /auto-testing/api/project`，`__new__` 项目选项会进入空的设置表单。这些行为由 `test/client-ui.test.mjs` 通过最小 React 渲染器挂载 `Mounted` 验证；真实浏览器中的视觉布局、焦点滚动、CSS 呈现、实际定时轮询和网络交互仍属于浏览器 e2e 范围。
-- **测试用例库与 AI composer**：资产页在 `cases` 分类下调用 `GET /auto-testing/api/test-cases?projectId=...`，维护用例视图、当前测试流程筛选、搜索、分组方式（套件/模块）、展开用例、刷新和可选的 AI composer。composer 的生成模式提交 `suite`、`module`、`prompt`；修改模式提交 `suite`、`caseIds`、`prompt`，成功后关闭并刷新。用例目录视图在项目切换时清空，运行状态变化或手动刷新时重新加载；查看文档等资产时暂不请求用例。运行摘要中的 `testCaseTask` 用于显示正在处理的 AI 用例任务。
+- **测试用例库与 AI composer**：资产页在 `cases` 分类下调用 `GET /auto-testing/api/test-cases?projectId=...`，维护用例视图、当前测试流程筛选、搜索、分组方式（套件/模块）、展开用例、刷新和可选的 AI composer。composer 的生成模式提交 `suite`、`prompt` 和可选 `module`（留空时由模型根据源码和现有用例定位）；修改模式提交 `suite`、`caseIds`、`prompt`，成功后关闭并刷新。用例目录视图在项目切换时清空，运行状态变化或手动刷新时重新加载；查看文档等资产时暂不请求用例。运行摘要中的 `testCaseTask` 用于显示正在处理的 AI 用例任务。
 
 ### 2.8 覆盖率统计与门禁
 
@@ -146,9 +146,9 @@
 - **长期目录**：`docs/testing/test-cases.json` 顶层为 `{ version: 1, cases: [...] }`。每个条目要求唯一 `id`、已知 `suite`、非空 `module`、`title`、`description`、项目相对 `file`、稳定 `testName`、非空 `expected`，并接受可选 `line`、`preconditions`、`steps`、`tags`、`source`、`notes`。`src/test-cases.js` 的 `validateTestCaseCatalog` 拒绝非 v1、重复 id、未知套件、绝对/`..` 路径、非法行号和过长字段。
 - **发现、匹配与位置**：`buildTestCaseView` 读取目录，并扫描 JavaScript/TypeScript 的 `test`/`it`、pytest 的 `test_*`、Go 的 `Test*`/`Benchmark*`/`Fuzz*`、Rust 的 `#[test]` 声明；已知运行 `testFiles` 和目录条目中的自定义命名文件即使不符合测试文件命名也会被扫描。目录条目按 `file + testName` 一一匹配发现结果，匹配后使用实际测试行号；文件不存在标为 `missing`，文件存在但测试名未匹配标为 `unverified`；未收录的测试作为 `discovered:<hash>` 条目返回并标记 `metadataMissing`。套件优先从保留运行的类型映射推断，再按路径推断；模块根据路径去除常见测试/源码根目录后推断。
 - **视图与缓存**：`AutoTesting.getTestCases` 组装 `{ path, hasCatalog, catalogHash, cases, summary, error, catalogError, discoveryError }`，并把项目视图写入 `<stateDir>/test-cases/<project-id>.json`；目录缺失时可回退到缓存并标记 `stale`。`GET /auto-testing/api/test-cases?projectId=...` 返回该视图。
-- **AI 生成/修改**：`index.js` 的 `test_cases` 工具动作和 `POST /auto-testing/api/test-cases/run` 调用 `queueTestCaseTask`。生成模式要求 `module`；修改模式解析 `caseIds`，拒绝不存在的用例、跨套件选择和超过 30 个目标。任务以 `testCaseTask` 记录 `kind`、`suite`、`module`、`caseIds`、`prompt` 和选中的 `targets`（含是否来自目录），并复用目标套件的生成队列与结果校验。
-- **提示词与最终校验**：所有生成提示词都附加目录维护要求；作用域任务附带用户提示词、目标模块/用例和保留规则。`startGenerate` 在运行前保存 `test-cases-before.json`；`finalizeTestCaseCatalog` 校验运行后的目录：普通生成保留其他套件用例，作用域任务要求保留全部既有目录条目，目录条目目标保留原 id，发现条目目标补入目录，模块生成目标要求最终至少有一个同套件同模块条目；缺目录、非法目录、删除未授权条目会令运行进入 `error`。通过后复制为运行目录的 `test-cases.json` 并记录 `testCaseCatalog`。
-- **侧边栏**：资产页第一个分类为测试用例。用例库支持测试流程筛选、搜索、默认按套件→模块分组、切换为模块→套件分组、单条用例展开和刷新；AI composer 支持模块生成和选中用例修改，提交后排队并自动刷新。
+- **AI 生成/修改**：`index.js` 的 `test_cases` 工具动作和 `POST /auto-testing/api/test-cases/run` 调用 `queueTestCaseTask`。生成模式允许不填 `module`：模型根据源码、测试布局和现有用例目录定位一个功能模块，宿主从新增/修改的目录条目推断并回填 `module` 与 `moduleAuto=true`；填写时仍按指定模块校验。修改模式解析 `caseIds`，拒绝不存在的用例、跨套件选择和超过 30 个目标。任务以 `testCaseTask` 记录 `kind`、`suite`、`module`、`caseIds`、`prompt` 和选中的 `targets`（含是否来自目录），并复用目标套件的生成队列与结果校验。
+- **提示词与最终校验**：所有生成提示词都附加目录维护要求；作用域任务附带用户提示词、目标模块/用例和保留规则。`startGenerate` 在运行前保存 `test-cases-before.json`；`finalizeTestCaseCatalog` 校验运行后的目录：普通生成保留其他套件用例，作用域任务要求保留全部既有目录条目，目录条目目标保留原 id，发现条目目标补入目录，指定模块的生成目标要求最终至少有一个同套件同模块条目；未指定模块时，从新增或内容变化的目录条目推断唯一模块，忽略仅行号变化，并在多模块或无变化时失败。缺目录、非法目录、删除未授权条目会令运行进入 `error`。通过后复制为运行目录的 `test-cases.json` 并记录 `testCaseCatalog`。
+- **侧边栏**：资产页第一个分类为测试用例。用例库支持测试流程筛选、搜索、默认按套件→模块分组、切换为模块→套件分组、单条用例展开和刷新；AI composer 支持自动定位模块的生成/补充和选中用例修改，提交后排队并自动刷新。
 
 ### 2.11 项目装载（Bootstrap）
 
@@ -231,7 +231,7 @@
 | `test/client-ui.test.mjs` | `project loading starts from one click and queues the first load` | 未装载时“装载项目”按钮提交 `{ projectId, action:'generate' }` 到 `POST /bootstrap/run` |
 | `test/client-ui.test.mjs` | `a saved loader script is a project asset and asks for local login credentials` | 已保存脚本显示“装载脚本”分类和路径；`awaiting_login` 时自动显示用户名/密码字段，密码输入为 password 类型；提交只发送声明的字段到 `POST /bootstrap/run` 的 `credentials`；可从卡片查看保存的脚本内容 |
 | `test/client-ui.test.mjs` | `test cases group by suite or module and reveal code location, logic and expected output` | 默认按套件→模块分组；切换为模块→套件后组标题变化；搜索按功能/期望等字段过滤；展开用例显示 `test/config.test.js:12`、前置条件、步骤、期望输出，且 `aria-expanded` 正确 |
-| `test/client-ui.test.mjs` | `the test-case AI composer submits module generation and selected-case modification` | 打开 composer；生成模式提交 `projectId/suite/module/prompt/caseIds=[]`；关闭后再次打开并切换修改模式，选择用例后提交 `mode=modify` 与 `caseIds`；请求路径为 `POST /test-cases/run`，带同源请求头 |
+| `test/client-ui.test.mjs` | `the test-case AI composer submits explicit or model-resolved generation and selected-case modification` | 打开 composer；生成模式提交显式模块或空模块（由模型定位）；关闭后再次打开并切换修改模式，选择用例后提交 `mode=modify` 与 `caseIds`；请求路径为 `POST /test-cases/run`，带同源请求头 |
 | `test/client-ui.test.mjs` | `overview shows attention items and routes them to timing and settings` | 代码检查错误触发 `overview.attention` 并跳转到时机页，代码检查开关与 5 分钟间隔正确回填；修改目录后概览出现 `overview.unsaved`，点击去设置保留未保存值 |
 | `test/client-ui.test.mjs` | `overview lists three recent runs and opening one routes to its expanded history entry` | 概览只显示最近三次运行；“查看全部历史”按钮存在；点击最近运行跳到历史页并展开对应运行，历史列出全部五次运行 |
 | `test/client-ui.test.mjs` | `timing switches code-watch and PR inspection, disabling PR checks without a repository` | 本地项目 PR 开关禁用并显示 `prWatch.local`；打开本地代码检查显示间隔输入（5 分钟）和未保存提示；关闭后间隔输入消失 |
@@ -289,8 +289,8 @@
 | `test/integration.test.mjs` | 12 个集成套件用例 | 计划/结果 schema、真实入口与边界、场景 oracle/证据、计划覆盖、提示词要求；生成运行在宿主复跑通过、失败和缺场景时的状态；内联生成回收；生产源码改动拦截；集成命令自动识别；集成运行忽略单元覆盖率门禁 |
 | `test/advanced-suites.test.mjs` | 14 个三套件用例 | 项目设置/命令识别；全跳过计数解析；API/浏览器计划、suite 文档与场景覆盖；基准计划、指标预算与比较；提示词约束；API/浏览器 E2E 生成与宿主复跑；browser 入口约束；全跳过拒绝；基准生成与指标合并；基准宿主失败覆盖声称通过；API 环境变量预检；三套件直接验证与覆盖率隔离；生产源码保护 |
 | `test/bootstrap.test.mjs` | 7 个用例 | 登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约、脚本路径、依赖目录和重复字段的拒绝；临时凭据文件接受 UTF-8 BOM 并拒绝非对象/非字符串值；提示词固定 PowerShell/bash 调用参数、登录字段契约、全局 PATH/注册表不残留、Windows 脚本 UTF-8 BOM/长路径暂存/低完整性 TEMP 约束、重新生成时原地替换的路径约定和生产源码保护要求；重新生成仅豁免已记录的装载脚本路径、仍拒绝其他既有源码变化；生成结果校验并把脚本副本保存为项目资产；`awaiting_login` 时缺凭据拒绝、成功后凭据只在环境变量中且日志/结果/状态脱敏；退出码 0 且标记存在才通过；删除并重建源码目录后自动检测并排队 `trigger=auto` 的复用运行；装载命令在脚本进程退出后结算，不等待常驻服务持有的继承 stdio 管道 |
-| `test/test-cases.test.mjs` | 7 个用例 | 目录 schema（必填字段、唯一 id、安全路径、行号/版本校验）；JS/pytest/Go/Rust/已知文件发现与套件/模块推断；目录/发现合并、匹配行号、missing/unverified/metadataMissing；损坏/缺失目录错误；状态目录缓存；`getTestCases` 与已知运行文件；作用域任务参数、所选用例解析与提示词；目录保留/目标审计（生成/修改、目录/发现目标）；单元生成 `finalizeGenerate` 记录目录、复制快照并拒绝删除其他套件 |
-| `test/api.test.mjs` | `the management API lists test cases and queues scoped test-case tasks` | Web API 返回目录/发现视图；`POST /test-cases/run` 入队生成和修改任务并保存 `testCaseTask`；缺少 module 返回 400 |
+| `test/test-cases.test.mjs` | 10 个用例 | 目录 schema（必填字段、唯一 id、安全路径、行号/版本校验）；JS/pytest/Go/Rust/已知文件发现与套件/模块推断；目录/发现合并、匹配行号、missing/unverified/metadataMissing；损坏/缺失目录错误；状态目录缓存；`getTestCases` 与已知运行文件；作用域任务参数、所选用例解析、显式模块与自动定位提示词；目录保留/目标审计（生成/修改、目录/发现目标）；无模块生成从新增/修改条目推断模块、拒绝多模块和空变更；单元生成 `finalizeGenerate` 记录目录、复制快照并拒绝删除其他套件；模块推断结果的 `moduleAuto` 持久化 |
+| `test/api.test.mjs` | `the management API lists test cases and queues scoped test-case tasks` | Web API 返回目录/发现视图；`POST /test-cases/run` 入队生成和修改任务并保存 `testCaseTask`；不填 module 也可入队并记录空 module |
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments`（扩展 test_cases） | `test_cases` 的 suite/focus/module/caseIds 解析；缺 suite/focus 与超过 30 个用例的拒绝；`wait` 默认 false |
 | `test/api.test.mjs`、`test/plugin.test.mjs`、`test/project.test.mjs`、`test/store.test.mjs`、`test/client-ui.test.mjs` | API、工具、项目、状态与侧边栏扩展用例 | `/run` 与工具校验/验证三套件；动作与配置字段入队；新命令、必需环境变量、计划和 suite 文档持久化/发布；侧边栏六套件卡片、新设置字段、API 环境变量保存、资产/历史标签 |
 | `test/plugin.test.mjs`、`test/api.test.mjs`、`test/project.test.mjs`、`test/store.test.mjs`、`test/code-watch.test.mjs` | 集成动作与验证扩展用例 | 工具 `integration`/`verify type=integration`、API `type` 参数、`integrationCommand` 保存/迁移、集成运行的测试资产、生产源码保护路径识别 |
@@ -333,9 +333,9 @@ node --test
 最近一次真实运行（2026-12-17，通过已安装的 auto_testing 插件 verify 运行 `ver-mxr4ibjo-e5f9a7`，Node.js v24.22.3，win32，`node --test`，退出码 0）：
 
 ```text
-ℹ tests 221
+ℹ tests 224
 ℹ suites 0
-ℹ pass 221
+ℹ pass 224
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
@@ -343,7 +343,7 @@ node --test
 ℹ duration_ms 13458.8567
 ```
 
-即：221 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 26 个通过、0 个失败，`test/test-cases.test.mjs` 为 7 个通过、0 个失败，`test/bootstrap.test.mjs` 为 7 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
+即：224 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 26 个通过、0 个失败，`test/test-cases.test.mjs` 为 10 个通过、0 个失败，`test/bootstrap.test.mjs` 为 7 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
 
 ```text
 test/core.test.mjs

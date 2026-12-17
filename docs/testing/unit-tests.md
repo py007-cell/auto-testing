@@ -288,7 +288,7 @@
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments`（扩展） | 工具参数接受 `coverage` 对象并原样传给服务；`coverage: 'yes'` 被拒绝 |
 | `test/integration.test.mjs` | 12 个集成套件用例 | 计划/结果 schema、真实入口与边界、场景 oracle/证据、计划覆盖、提示词要求；生成运行在宿主复跑通过、失败和缺场景时的状态；内联生成回收；生产源码改动拦截；集成命令自动识别；集成运行忽略单元覆盖率门禁 |
 | `test/advanced-suites.test.mjs` | 14 个三套件用例 | 项目设置/命令识别；全跳过计数解析；API/浏览器计划、suite 文档与场景覆盖；基准计划、指标预算与比较；提示词约束；API/浏览器 E2E 生成与宿主复跑；browser 入口约束；全跳过拒绝；基准生成与指标合并；基准宿主失败覆盖声称通过；API 环境变量预检；三套件直接验证与覆盖率隔离；生产源码保护 |
-| `test/bootstrap.test.mjs` | 5 个用例 | 登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约、脚本路径、依赖目录和重复字段的拒绝；临时凭据文件接受 UTF-8 BOM 并拒绝非对象/非字符串值；提示词固定 PowerShell/bash 调用参数、登录字段契约、全局 PATH/注册表不残留和生产源码保护要求；生成结果校验并把脚本副本保存为项目资产；`awaiting_login` 时缺凭据拒绝、成功后凭据只在环境变量中且日志/结果/状态脱敏；退出码 0 且标记存在才通过；删除并重建源码目录后自动检测并排队 `trigger=auto` 的复用运行 |
+| `test/bootstrap.test.mjs` | 6 个用例 | 登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约、脚本路径、依赖目录和重复字段的拒绝；临时凭据文件接受 UTF-8 BOM 并拒绝非对象/非字符串值；提示词固定 PowerShell/bash 调用参数、登录字段契约、全局 PATH/注册表不残留、重新生成时原地替换的路径约定和生产源码保护要求；重新生成仅豁免已记录的装载脚本路径、仍拒绝其他既有源码变化；生成结果校验并把脚本副本保存为项目资产；`awaiting_login` 时缺凭据拒绝、成功后凭据只在环境变量中且日志/结果/状态脱敏；退出码 0 且标记存在才通过；删除并重建源码目录后自动检测并排队 `trigger=auto` 的复用运行 |
 | `test/test-cases.test.mjs` | 7 个用例 | 目录 schema（必填字段、唯一 id、安全路径、行号/版本校验）；JS/pytest/Go/Rust/已知文件发现与套件/模块推断；目录/发现合并、匹配行号、missing/unverified/metadataMissing；损坏/缺失目录错误；状态目录缓存；`getTestCases` 与已知运行文件；作用域任务参数、所选用例解析与提示词；目录保留/目标审计（生成/修改、目录/发现目标）；单元生成 `finalizeGenerate` 记录目录、复制快照并拒绝删除其他套件 |
 | `test/api.test.mjs` | `the management API lists test cases and queues scoped test-case tasks` | Web API 返回目录/发现视图；`POST /test-cases/run` 入队生成和修改任务并保存 `testCaseTask`；缺少 module 返回 400 |
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments`（扩展 test_cases） | `test_cases` 的 suite/focus/module/caseIds 解析；缺 suite/focus 与超过 30 个用例的拒绝；`wait` 默认 false |
@@ -330,20 +330,20 @@ node --test
 
 > 环境说明：本机 DSH 自带的 Node 目录只有 `node.exe`，没有 `npm`。因此本机直接运行验证使用等价的 `node --test`，退出码为 0；仓库的 GitHub Actions 也运行 `node --test`（由 `actions/setup-node` 提供 Node.js 24）。
 
-最近一次真实运行（2026-12-17，通过已安装的 auto_testing 插件 verify 运行 `ver-mxr0k3bo-9c9913`，Node.js v24.22.3，win32，`node --test`，退出码 0）：
+最近一次真实运行（2026-12-17，通过已安装的 auto_testing 插件 verify 运行 `ver-mxr1uwto-a2b375`，Node.js v24.22.3，win32，`node --test`，退出码 0）：
 
 ```text
-ℹ tests 219
+ℹ tests 220
 ℹ suites 0
-ℹ pass 219
+ℹ pass 220
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 18516
+ℹ duration_ms 10032
 ```
 
-即：219 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 26 个通过、0 个失败，`test/test-cases.test.mjs` 为 7 个通过、0 个失败，新增的 `test/bootstrap.test.mjs` 为 5 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
+即：220 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 26 个通过、0 个失败，`test/test-cases.test.mjs` 为 7 个通过、0 个失败，新增的 `test/bootstrap.test.mjs` 为 6 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
 
 ```text
 test/core.test.mjs

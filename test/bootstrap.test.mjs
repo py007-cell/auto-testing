@@ -13,6 +13,7 @@ import {
   validateBootstrapResult,
 } from '../src/bootstrap.js'
 import { buildBootstrapPrompt } from '../src/core.js'
+import { isProductionSource, scanCodeFiles } from '../src/code-watch.js'
 import { readTemporaryCredentials } from '../index.js'
 
 const isWindows = process.platform === 'win32'
@@ -189,6 +190,68 @@ test('bootstrap prompt fixes the invocation contract and forbids global state re
   assert.match(prompt, /Do not leave permanent global state behind/)
   assert.match(prompt, /Do not perform the full install\/start\/login in this conversation/)
   assert.match(prompt, /Enable the local web login\./)
+
+  const regeneration = buildBootstrapPrompt({
+    project: {
+      name: 'Demo', repoUrl: '', directory: 'C:\\demo',
+      bootstrap: { script: { path: 'scripts/auto-testing/bootstrap.ps1' } },
+    },
+    run: { id: 'bootgen-test-2' },
+    stateDir: 'C:\\state',
+    runtime: {},
+    platform: 'win32',
+  })
+  assert.match(regeneration, /Existing recorded loader script: scripts\/auto-testing\/bootstrap\.ps1/)
+  assert.match(regeneration, /Regenerate the self-contained, idempotent bootstrap script in place/)
+  assert.match(regeneration, /must be new unless it is the previously recorded loader script path/)
+})
+
+test('regeneration may replace the recorded loader script without tripping the source guard', async () => {
+  const root = tempDirectory('auto-testing-bootstrap-regenerate-')
+  const { service, projectDir } = createService({ root })
+  try {
+    const scriptFile = join(projectDir, ...scriptRelative.split('/'))
+    mkdirSync(join(scriptFile, '..'), { recursive: true })
+    writeFileSync(scriptFile, 'old bootstrap script', 'utf8')
+    const sourceFile = join(projectDir, 'src', 'app.py')
+    mkdirSync(join(sourceFile, '..'), { recursive: true })
+    writeFileSync(sourceFile, 'print("unchanged")\n', 'utf8')
+    await service.saveProject({ directory: projectDir, prWatch: { enabled: false } })
+    const project = service.getSelectedProject()
+    project.bootstrap.script = {
+      name: isWindows ? 'bootstrap.ps1' : 'bootstrap.sh',
+      path: scriptRelative, platform: process.platform, shell: scriptShell,
+      hash: 'old-hash', size: 20, generatedAt: new Date().toISOString(),
+    }
+    project.bootstrap.status = 'ready'
+    project.bootstrap.auto = true
+
+    const run = service.createRun({ mode: 'generate', type: 'bootstrap', trigger: 'sidebar' })
+    run.status = 'running'
+    service.state.activeRunId = run.id
+    const directory = service.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    const before = Object.fromEntries(scanCodeFiles(projectDir)
+      .filter(file => isProductionSource(file.path))
+      .map(file => [file.path, file.hash]))
+    run.sourceBeforePath = join(directory, 'source-before.json')
+    writeFileSync(run.sourceBeforePath, `${JSON.stringify(before, null, 2)}\n`, 'utf8')
+    writeFileSync(scriptFile, scriptFixture(), 'utf8')
+    writeFileSync(join(directory, 'result.json'), JSON.stringify(bootstrapResult({ loginRequired: true })), 'utf8')
+    service.persist()
+    service.finalizeGenerate(run.id)
+    const finished = (await service.waitForRun(run.id, { timeoutMs: 10_000 })).run
+
+    assert.equal(finished.status, 'passed')
+    const current = service.findProject(project.id)
+    assert.equal(current.bootstrap.script.path, scriptRelative)
+    assert.equal(current.bootstrap.status, 'awaiting_login')
+    assert.notEqual(current.bootstrap.script.hash, 'old-hash')
+    assert.equal(readFileSync(scriptFile, 'utf8'), scriptFixture())
+  } finally {
+    service.dispose()
+    removeDirectory(root)
+  }
 })
 
 test('project loader finalization stores a script asset and verify runs it with redacted credentials', async () => {

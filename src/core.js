@@ -1093,6 +1093,9 @@ export function buildBootstrapPrompt({
   const shell = platform === 'win32' ? 'powershell' : 'bash'
   const extension = platform === 'win32' ? '.ps1' : '.sh'
   const recommendedPath = `scripts/auto-testing/bootstrap${extension}`
+  const previousScriptPath = typeof project.bootstrap?.script?.path === 'string'
+    ? project.bootstrap.script.path
+    : ''
   const lines = []
   lines.push('You are the Auto testing project-loader agent. Prepare this local project so it can be installed, initialized, started and tested again from a fresh copy of its source tree.')
   if (inline) {
@@ -1108,10 +1111,15 @@ export function buildBootstrapPrompt({
   lines.push(`- Operating system: ${platform}`)
   lines.push(`- Target script shell: ${shell}`)
   lines.push(`- Requested focus (may be empty): ${focus?.trim() || '(prepare a reliable local setup script; add local login verification when applicable)'}`)
+  if (previousScriptPath) lines.push(`- Existing recorded loader script: ${previousScriptPath} (regenerate this script in place; the Host exempts this exact path from the production-source guard)`)
   lines.push('')
   lines.push('## Your job')
   lines.push('1. Inspect the project: README/installation docs, language manifests, lockfiles, existing installer/start scripts, environment-file templates, migrations and authentication setup. Use the project\'s official documented install/init/start path when one exists.')
-  lines.push('2. Write one new, self-contained, idempotent bootstrap script into the project at a new project-relative path. Prefer `' + recommendedPath + '`. The script is the deliverable; the Host will execute it after this conversation and will also retain a copy as a project asset outside the source tree.')
+  if (previousScriptPath) {
+    lines.push(`2. Regenerate the self-contained, idempotent bootstrap script in place at the existing recorded path \`${previousScriptPath}\`, replacing its contents. The Host allows that recorded script path to change; do not modify any other existing production source file. The script is the deliverable; the Host will execute it after this conversation and will also retain a copy as a project asset outside the source tree.`)
+  } else {
+    lines.push('2. Write one new, self-contained, idempotent bootstrap script into the project at a new project-relative path. Prefer `' + recommendedPath + '`. The script is the deliverable; the Host will execute it after this conversation and will also retain a copy as a project asset outside the source tree.')
+  }
   lines.push('3. Do not perform the full install/start/login in this conversation. The Host will execute the script after you finish and may pass credentials through environment variables. You may run read-only inspection and a PowerShell syntax check (or `bash -n`) to catch errors.')
   lines.push('4. Write the structured result to the absolute path below after the script is written.')
   lines.push('')
@@ -1154,11 +1162,11 @@ export function buildBootstrapPrompt({
   lines.push('  "notes": "optional notes about start/stop commands or limitations"')
   lines.push('}')
   lines.push('```')
-  lines.push(`Use \`login.required: false\` and \`fields: []\` when no credentials are needed. Every login field id must be unique; every env name must start with \`${BOOTSTRAP_ENV_PREFIX}\`. The script path must be a new project-relative path ending in \`${extension}\` for shell \`${shell}\`, and must not be inside .git, node_modules, a venv, or build/dependency directories.`)
+  lines.push(`Use \`login.required: false\` and \`fields: []\` when no credentials are needed. Every login field id must be unique; every env name must start with \`${BOOTSTRAP_ENV_PREFIX}\`. The script path must be a project-relative path ending in \`${extension}\` for shell \`${shell}\`. It must be new unless it is the previously recorded loader script path above; it must not be inside .git, node_modules, a venv, or build/dependency directories.`)
   lines.push('Set `status` to "passed" only when the script has been written and its syntax has been checked. If the project cannot be understood or a reliable script cannot be produced, set "status" to "failed", explain the blocker in "error", and omit the script.')
   lines.push('')
   lines.push('## Rules')
-  lines.push('- Do not change production source code or tests in this task. The only required project source change is the new bootstrap script (plus generated local dependency/build/environment artifacts when they are produced by the script or inspection).')
+  lines.push('- Do not change production source code or tests in this task. The only permitted project source change is creating the bootstrap script, or replacing the previously recorded loader script when regenerating (plus generated local dependency/build/environment artifacts when they are produced by the script or inspection).')
   lines.push('- Do not commit, push, create a PR, reset, rebase, or change git configuration.')
   lines.push('- Do not install packages or execute the full setup in this conversation merely to validate the script; the Host will execute it. You may inspect manifests/scripts and syntax-check the generated script.')
   lines.push('- Do not call the auto_testing tool from this conversation and do not switch workspaces.')

@@ -2231,12 +2231,18 @@ export class AutoTesting {
     const resultPath = join(directory, 'result.json')
     try {
       const value = validateBootstrapResult(readFileSync(resultPath, 'utf8'))
+      const project = this.findProject(run.projectId)
+      if (!project) throw new Error('The project for this project-loader run no longer exists.')
+      const previousBootstrapScript = typeof project.bootstrap?.script?.path === 'string'
+        ? project.bootstrap.script.path
+        : ''
       if (run.sourceBeforePath && existsSync(run.sourceBeforePath)) {
         let changed
         try {
           const before = JSON.parse(readFileSync(run.sourceBeforePath, 'utf8'))
           const current = productionSourceSnapshot(run.project.directory)
-          changed = Object.keys(before).filter(file => current[file] !== before[file])
+          changed = Object.keys(before).filter(file =>
+            current[file] !== before[file] && file !== previousBootstrapScript)
         } catch (error) {
           this.unwatchGenerate(runId)
           this.cleanupInlineResultSource(run)
@@ -2258,8 +2264,6 @@ export class AutoTesting {
           return
         }
       }
-      const project = this.findProject(run.projectId)
-      if (!project) throw new Error('The project for this project-loader run no longer exists.')
       const state = this.bootstrapStateFor(project)
       if (value.status === 'passed') {
         if (value.script.platform !== process.platform) {

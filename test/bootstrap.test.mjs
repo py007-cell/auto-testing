@@ -280,6 +280,11 @@ test('project loader finalization stores a script asset and verify runs it with 
     assert.throws(() => service.queueBootstrapExecute({ projectId }), /Credential/i)
     assert.equal(project.bootstrap.status, 'awaiting_login')
 
+    const mapTriggers = []
+    service.maybeQueueProjectMapAfterLoad = record => {
+      mapTriggers.push(record?.id ?? null)
+      return null
+    }
     const queued = service.queueBootstrapExecute({
       projectId, credentials: { username: 'tester', password: secret, ignored: 'value' },
     })
@@ -294,6 +299,7 @@ test('project loader finalization stores a script asset and verify runs it with 
     assert.equal(current.bootstrap.lastExitCode, 0)
     assert.equal(current.bootstrap.autoBlocked, false)
     assert.equal(current.bootstrap.login.required, true)
+    assert.deepEqual(mapTriggers, [projectId])
 
     const marker = join(projectDir, ...BOOTSTRAP_MARKER_PATH.split('/'))
     assert.ok(existsSync(marker))

@@ -539,3 +539,56 @@ test('the management API lists test cases and queues scoped test-case tasks', as
     removeDirectory(root)
   }
 })
+
+test('the management API exposes the project map and queues a focused map run', async () => {
+  const root = tempDirectory('auto-testing-api-project-map-')
+  const projectDir = join(root, 'project')
+  mkdirSync(join(projectDir, 'src'), { recursive: true })
+  writeFileSync(join(projectDir, 'src', 'runtime.js'), 'export const runtime = true\n', 'utf8')
+  mkdirSync(join(projectDir, 'docs', 'testing'), { recursive: true })
+  writeFileSync(join(projectDir, 'docs', 'testing', 'project-map.json'), JSON.stringify({
+    version: 1,
+    project: { name: 'Demo', summary: 'Demo project', languages: ['JavaScript'], frameworks: [] },
+    areas: [{ id: 'src', name: 'Source', path: 'src', summary: '', parentId: null }],
+    modules: [{
+      id: 'runtime', name: 'Runtime', description: 'Runtime module.', parentId: null,
+      paths: ['src/runtime.js'], entryPoints: [], docs: [], testSuites: [],
+    }],
+  }, null, 2), 'utf8')
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const saved = await call(route, 'PUT', '/auto-testing/api/project', {
+      directory: projectDir, testCommand: 'node --test', repo: '',
+    })
+    assert.equal(saved.status, 200)
+
+    const map = await call(route, 'GET', '/auto-testing/api/project-map')
+    assert.equal(map.status, 200)
+    assert.equal(map.json.path, 'docs/testing/project-map.json')
+    assert.equal(map.json.exists, true)
+    assert.equal(map.json.status, 'stale')
+    assert.ok(map.json.modules.some(item => item.id === 'runtime' && item.name === 'Runtime'))
+    assert.ok(map.json.moduleOptions.some(item => item.name === 'Runtime'))
+
+    const cases = await call(route, 'GET', '/auto-testing/api/test-cases')
+    assert.equal(cases.status, 200)
+    assert.equal(cases.json.projectMap.exists, true)
+    assert.ok(cases.json.modules.some(item => item.name === 'Runtime'))
+
+    const queued = await call(route, 'POST', '/auto-testing/api/project-map/run', {
+      focus: 'Focus on the runtime module',
+    })
+    assert.equal(queued.status, 200)
+    assert.equal(queued.json.run.type, 'project_map')
+    assert.equal(queued.json.run.mode, 'generate')
+    assert.equal(queued.json.run.trigger, 'sidebar')
+    assert.equal(queued.json.run.focus, 'Focus on the runtime module')
+    assert.equal(queued.json.state.project.projectMap.status, 'generating')
+    assert.equal(queued.json.state.project.projectMap.lastRunId, queued.json.run.id)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})

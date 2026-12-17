@@ -87,6 +87,21 @@ import {
   sanitizeBootstrapState,
   validateBootstrapResult,
 } from './bootstrap.js'
+import {
+  PROJECT_MAP_PATH,
+  buildProjectMapPrompt,
+  buildProjectMapSeed,
+  buildProjectMapView,
+  emptyProjectMapState,
+  projectSourceStamp,
+  readProjectMap,
+  readProjectMapCache,
+  sanitizeProjectMapState,
+  validateProjectMap,
+  validateProjectMapUpdate,
+  writeProjectMap,
+  writeProjectMapCache,
+} from './project-map.js'
 
 const nowIso = () => new Date().toISOString()
 const LOG_CAPTURE = 4 * 1024 * 1024
@@ -102,9 +117,10 @@ function tail(text, limit = STATE_TAIL) {
   return value.length > limit ? `…${value.slice(-limit)}` : value
 }
 
-const SUITE_TYPES = new Set(['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression', 'bootstrap'])
+const SUITE_TYPES = new Set(['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression', 'bootstrap', 'project_map'])
+const TEST_CASE_SUITE_TYPES = new Set(['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'])
 const PLAN_E2E_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e'])
-const SOURCE_GUARD_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e', 'benchmark', 'bootstrap'])
+const SOURCE_GUARD_TYPES = new Set(['integration', 'api_e2e', 'browser_e2e', 'benchmark', 'bootstrap', 'project_map'])
 const BOOTSTRAP_CHECK_INTERVAL_MS = 5_000
 const BOOTSTRAP_TIMEOUT_MS = 60 * 60 * 1000
 
@@ -135,6 +151,9 @@ const SUITE_META = {
   },
   bootstrap: {
     runLabel: 'project load', title: 'project load', idGenerate: 'bootgen', idVerify: 'bootrun',
+  },
+  project_map: {
+    runLabel: 'project map', title: 'project map', idGenerate: 'mapgen', idVerify: 'mapver',
   },
 }
 
@@ -184,6 +203,7 @@ function suiteReportName(type) {
   if (type === 'benchmark') return 'benchmark'
   if (type === 'regression') return 'regression'
   if (type === 'bootstrap') return 'project load'
+  if (type === 'project_map') return 'project map'
   return 'unit'
 }
 
@@ -626,6 +646,7 @@ export class AutoTesting {
       hostVerified: run.hostVerified === true,
       testCaseTask: run.testCaseTask ?? null,
       testCaseCatalog: run.testCaseCatalog ?? null,
+      projectMap: run.projectMap ?? null,
       scenarios: Array.isArray(run.scenarios) ? run.scenarios : [],
       testFiles: run.testFiles ?? [],
       unitDoc: run.unitDoc ?? null,
@@ -687,6 +708,74 @@ export class AutoTesting {
     }
   }
 
+  projectMapSnapshot(record) {
+    let map = null
+    let source = 'none'
+    let error = ''
+    const sourceExists = existsSync(record.directory)
+    if (sourceExists) {
+      try {
+        const read = readProjectMap(record.directory, { strictPaths: false })
+        if (read) {
+          map = read.map
+          source = 'repo'
+        }
+      } catch (readError) {
+        error = errorMessage(readError)
+      }
+    }
+    if (!map && !error) {
+      const cached = readProjectMapCache(this.config.stateDir, record.id)
+      if (cached?.map) {
+        map = cached.map
+        source = 'cache'
+      }
+    }
+    let stale = true
+    let stamp = null
+    if (sourceExists && map) {
+      try {
+        stamp = projectSourceStamp(record.directory).stamp
+        stale = !map.source?.stamp || map.source.stamp !== stamp
+      } catch {
+        stale = true
+      }
+    }
+    return { map, source, error, stale, stamp, sourceExists }
+  }
+
+  projectMapViewFor(record, testCaseView) {
+    const snapshot = this.projectMapSnapshot(record)
+    const view = buildProjectMapView({
+      map: snapshot.map,
+      testCaseView,
+      stale: snapshot.stale,
+      error: snapshot.error,
+    })
+    view.source = snapshot.source
+    view.sourceMissing = !snapshot.sourceExists
+    view.currentStamp = snapshot.stamp
+    view.state = sanitizeProjectMapState(record.projectMap)
+    return view
+  }
+
+  snapshotProjectMapInputs(run, project, directory) {
+    const record = this.findProject(run.projectId)
+    const snapshot = record ? this.projectMapSnapshot(record) : { map: null, stamp: null }
+    run.projectMapBeforePath = null
+    run.projectMapBeforeStamp = snapshot.stamp
+    if (!run.projectMapBeforeStamp) {
+      try { run.projectMapBeforeStamp = projectSourceStamp(project.directory).stamp } catch (error) {
+        this.logger?.warn?.('auto-testing could not snapshot project sources for the project map: %s', errorMessage(error))
+      }
+    }
+    if (snapshot.map) {
+      run.projectMapBeforePath = join(directory, 'project-map-before.json')
+      writeFileSync(run.projectMapBeforePath, `${JSON.stringify(snapshot.map, null, 2)}\n`, 'utf8')
+    }
+    return snapshot
+  }
+
   getTestCases(projectId = this.state.selectedProjectId) {
     const record = projectId ? this.findProject(projectId) : this.getSelectedProject()
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
@@ -694,11 +783,14 @@ export class AutoTesting {
     if (!existsSync(project.directory)) {
       const cached = readTestCaseCache(this.config.stateDir, record.id)
       if (cached) {
+        const projectMap = this.projectMapViewFor(record, cached)
         return {
           projectId: record.id,
           ...cached,
           stale: true,
           error: cached.error || `The local directory no longer exists: ${project.directory}`,
+          projectMap,
+          modules: projectMap.moduleOptions,
         }
       }
       throw new Error(`The local directory no longer exists: ${project.directory}`)
@@ -717,12 +809,21 @@ export class AutoTesting {
     const view = buildTestCaseView(project.directory, {
       knownFiles: [...knownFiles], knownSuites,
     })
+    const projectMap = this.projectMapViewFor(record, view)
+    const fullView = { ...view, projectMap, modules: projectMap.moduleOptions }
     try {
-      writeTestCaseCache(this.config.stateDir, record.id, view)
+      writeTestCaseCache(this.config.stateDir, record.id, fullView)
     } catch (error) {
       this.logger?.warn?.('auto-testing could not cache the test-case catalog: %s', errorMessage(error))
     }
-    return { projectId: record.id, ...view }
+    return { projectId: record.id, ...fullView }
+  }
+
+  getProjectMap(projectId = this.state.selectedProjectId) {
+    const record = projectId ? this.findProject(projectId) : this.getSelectedProject()
+    if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    const view = this.getTestCases(record.id)
+    return { projectId: record.id, ...view.projectMap }
   }
 
   getRunAsset(runId, filePath) {
@@ -743,6 +844,7 @@ export class AutoTesting {
     add(run.stderrLogPath)
     add(run.coveragePath)
     add(run.testCaseCatalog?.artifactPath)
+    add(run.projectMap?.artifactPath)
     for (const file of run.testFiles ?? []) {
       try { allowed.add(resolveInside(run.project.directory, file)) } catch { /* The assistant may have returned an escaped path. */ }
     }
@@ -906,6 +1008,7 @@ export class AutoTesting {
           verifiedAt: null, verifiedCommand: '', lastRunId: null, lastStatus: null, lastRunAt: null, lastMode: null,
         },
         bootstrap: emptyBootstrapState(),
+        projectMap: emptyProjectMapState(),
         prWatch: normalized.prWatch,
         codeWatch: {
           ...normalized.codeWatch,
@@ -919,6 +1022,7 @@ export class AutoTesting {
     } else {
       const directoryChanged = !directoriesEqual(project.directory, normalized.directory)
       const resetTracking = project.repo !== normalized.repo || directoryChanged
+      if (directoryChanged) project.projectMap = emptyProjectMapState()
       const previousCodeWatch = project.codeWatch && typeof project.codeWatch === 'object' ? project.codeWatch : {}
       resetCodeWatch = directoryChanged || (previousCodeWatch.enabled === true) !== (normalized.codeWatch.enabled === true)
       const previousRegression = JSON.stringify(project.regression ?? null)
@@ -1060,6 +1164,7 @@ export class AutoTesting {
     const record = this.findProject(projectId)
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
     if (!SUITE_TYPES.has(type)) throw new Error(`Unsupported test suite type: ${type}`)
+    if (type === 'project_map' && mode !== 'generate') throw new Error('Project-map runs only support generate mode')
     const project = publicProject(record)
     const meta = suiteMeta(type)
     const id = newRunId(mode === 'generate'
@@ -1111,6 +1216,9 @@ export class AutoTesting {
       testCasesBeforePath: null,
       testCasesBeforeExisted: false,
       testCaseCatalog: null,
+      projectMap: null,
+      projectMapBeforePath: null,
+      projectMapBeforeStamp: null,
       codeFlow: [], reportPath: null, resultPath: null, worktreePath: null, worktreeRemoved: false,
       stdoutLogPath: null, stderrLogPath: null, stdoutTail: '', stderrTail: '', exitCode: null, durationMs: null, timedOut: false,
     }
@@ -1154,7 +1262,7 @@ export class AutoTesting {
     }
     const record = projectId ? this.findProject(projectId) : this.getSelectedProject()
     if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
-    if (!SUITE_TYPES.has(suite)) throw new Error(`Unsupported suite type: ${suite}`)
+    if (!TEST_CASE_SUITE_TYPES.has(suite)) throw new Error(`Unsupported suite type: ${suite}`)
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('A prompt is required for a test-case task')
     const promptText = prompt.trim()
     if (promptText.length > 4000) throw new Error('The test-case prompt is limited to 4000 characters')
@@ -1365,6 +1473,74 @@ export class AutoTesting {
       }
     } finally {
       this.bootstrapChecking = false
+    }
+  }
+
+  queueProjectMap({ projectId = this.state.selectedProjectId, focus = '', trigger = 'sidebar' } = {}) {
+    const record = projectId ? this.findProject(projectId) : this.getSelectedProject()
+    if (!record) throw new Error('Select or configure a project in the Auto testing sidebar first')
+    if (!existsSync(record.directory) || !statSync(record.directory).isDirectory()) {
+      throw new Error(`The local directory no longer exists: ${record.directory}`)
+    }
+    const active = this.state.runs.find(run =>
+      run.type === 'project_map' && run.projectId === record.id && !isTerminal(run))
+    if (active) return this.getRun(active.id)
+    const run = this.createRun({
+      mode: 'generate',
+      type: 'project_map',
+      trigger,
+      focus,
+      projectId: record.id,
+    })
+    record.projectMap = sanitizeProjectMapState({
+      ...(record.projectMap ?? {}),
+      status: 'generating',
+      lastRunId: run.id,
+      lastError: '',
+    })
+    this.persist()
+    this.pump()
+    return this.getRun(run.id)
+  }
+
+  maybeQueueProjectMapAfterLoad(record) {
+    if (!record) return null
+    if (this.config.projectMapAuto === false) return null
+    const settings = sanitizeProjectMapState(record.projectMap)
+    if (settings.auto === false) return null
+    if (!existsSync(record.directory) || !statSync(record.directory).isDirectory()) return null
+    const active = this.state.runs.find(run =>
+      run.type === 'project_map' && run.projectId === record.id && !isTerminal(run))
+    if (active) return null
+    const snapshot = this.projectMapSnapshot(record)
+    if (snapshot.map && !snapshot.error && !snapshot.stale) {
+      if (snapshot.source === 'repo') return null
+      if (snapshot.source === 'cache') {
+        try {
+          const written = writeProjectMap(record.directory, snapshot.map)
+          record.projectMap = sanitizeProjectMapState({
+            ...settings,
+            status: 'ready',
+            hash: written.hash,
+            generatedAt: snapshot.map.source?.generatedAt ?? nowIso(),
+            sourceStamp: snapshot.map.source?.stamp ?? snapshot.stamp,
+            moduleCount: snapshot.map.modules.length,
+            areaCount: snapshot.map.areas.length,
+            lastError: '',
+          })
+          writeProjectMapCache(this.config.stateDir, record.id, snapshot.map)
+          this.persist()
+          return null
+        } catch (error) {
+          this.logger?.warn?.('auto-testing could not restore the cached project map: %s', errorMessage(error))
+        }
+      }
+    }
+    try {
+      return this.queueProjectMap({ projectId: record.id, trigger: 'load' })
+    } catch (error) {
+      this.logger?.warn?.('auto-testing could not queue the project map: %s', errorMessage(error))
+      return null
     }
   }
 
@@ -1764,6 +1940,40 @@ export class AutoTesting {
       ...(resultFile ? { resultFile } : {}),
     }
     let prompt
+    if (run.type === 'project_map') {
+      const record = this.findProject(run.projectId)
+      const snapshot = record ? this.projectMapSnapshot(record) : { map: null, error: '' }
+      let testCaseModules = []
+      try {
+        const caseView = this.getTestCases(run.projectId)
+        const counts = new Map()
+        for (const item of caseView.cases ?? []) {
+          if (item.catalog === false) continue
+          const name = typeof item.module === 'string' ? item.module.trim() : ''
+          if (!name) continue
+          counts.set(name, (counts.get(name) ?? 0) + 1)
+        }
+        testCaseModules = [...counts.entries()]
+          .map(([name, caseCount]) => ({ name, caseCount }))
+          .sort((left, right) => left.name.localeCompare(right.name))
+      } catch (error) {
+        this.logger?.warn?.('auto-testing could not read test-case modules for the project map: %s', errorMessage(error))
+      }
+      let seed = null
+      try { seed = buildProjectMapSeed(project.directory) } catch (error) {
+        this.logger?.warn?.('auto-testing could not build the project-map seed: %s', errorMessage(error))
+      }
+      return buildProjectMapPrompt({
+        project,
+        run,
+        focus: run.focus,
+        seed,
+        existingMap: snapshot.map,
+        existingError: snapshot.error,
+        testCaseModules,
+        mapFile: PROJECT_MAP_PATH,
+      })
+    }
     if (run.type === 'bootstrap') return buildBootstrapPrompt(common)
     else if (run.type === 'regression') prompt = buildRegressionGeneratePrompt(common)
     else if (run.type === 'integration') prompt = buildIntegrationPrompt(common)
@@ -1825,6 +2035,7 @@ export class AutoTesting {
         this.logger?.warn?.('auto-testing could not snapshot production sources for the %s run: %s', run.type, errorMessage(error))
       }
     }
+    if (run.type === 'project_map') this.snapshotProjectMapInputs(run, project, directory)
     const runtime = findRuntimePaths()
     if (run.inline) {
       await this.startInlineGenerate(run, project, directory, runtime)
@@ -2054,6 +2265,10 @@ export class AutoTesting {
     const directory = this.runDir(runId)
     const resultPath = join(directory, 'result.json')
     const sourceFile = run.inline && run.resultSourceFile ? run.resultSourceFile : resultPath
+    if (run.type === 'project_map') {
+      this.finalizeProjectMapGenerate(runId, attempt)
+      return
+    }
     if (run.type === 'bootstrap') {
       if (this.finalizing.has(runId)) return
       if (!existsSync(sourceFile)) {
@@ -2355,6 +2570,157 @@ export class AutoTesting {
         status: 'error',
         summary: 'The project-loader result could not be verified.',
         error: `${errorMessage(error)}${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`,
+      })
+    } finally {
+      this.finalizing.delete(runId)
+    }
+  }
+
+  finalizeProjectMapGenerate(runId, attempt = 0) {
+    const run = this.findRun(runId)
+    if (!run || isTerminal(run) || this.stopped || this.finalizing.has(runId)) return
+    this.finalizing.add(runId)
+    const directory = this.runDir(runId)
+    const resultPath = join(directory, 'result.json')
+    const project = this.findProject(run.projectId)
+    const startedAt = Date.parse(run.startedAt ?? '')
+    try {
+      if (!project) throw new Error('The project for this project-map run no longer exists.')
+      if (!existsSync(project.directory) || !statSync(project.directory).isDirectory()) {
+        throw new Error(`The local directory no longer exists: ${project.directory}`)
+      }
+      const mapFile = resolveInside(project.directory, PROJECT_MAP_PATH)
+      if (!existsSync(mapFile)) {
+        if (attempt < 2) {
+          this.scheduleGenerateFinalize(runId, 750, attempt + 1)
+          return
+        }
+        const watch = this.watches.get(runId)
+        const response = watch?.agent ? this.lastAssistantText(watch.agent) : ''
+        throw new Error(`The project-map conversation ended without writing ${PROJECT_MAP_PATH}.${response ? `\n\nLast assistant message:\n${tail(response, 3000)}` : ''}`)
+      }
+      let afterStamp = null
+      try { afterStamp = projectSourceStamp(project.directory).stamp } catch (error) {
+        throw new Error(`The project source could not be scanned after the map was generated: ${errorMessage(error)}`)
+      }
+      if (run.projectMapBeforeStamp && afterStamp && afterStamp !== run.projectMapBeforeStamp) {
+        throw new Error('The project source changed while the project map was being generated; retry the project-map task.')
+      }
+      let after = validateProjectMap(readFileSync(mapFile, 'utf8'), {
+        projectDir: project.directory,
+        strictPaths: true,
+      })
+      let before = null
+      if (run.projectMapBeforePath && existsSync(run.projectMapBeforePath)) {
+        try {
+          before = validateProjectMap(readFileSync(run.projectMapBeforePath, 'utf8'), { strictPaths: false })
+        } catch (error) {
+          this.logger?.warn?.('auto-testing could not validate the project-map snapshot: %s', errorMessage(error))
+        }
+      }
+      after = validateProjectMapUpdate({ before, after })
+      after.source = {
+        ...(after.source ?? {}),
+        stamp: afterStamp,
+        generatedAt: nowIso(),
+      }
+      const written = writeProjectMap(project.directory, after)
+      writeProjectMapCache(this.config.stateDir, project.id, after)
+      const artifactPath = join(directory, 'project-map.json')
+      writeFileSync(artifactPath, written.bytes)
+
+      let gapCount = 0
+      try {
+        const mapView = this.getProjectMap(project.id)
+        const gaps = mapView.gaps ?? {}
+        gapCount = (gaps.modulesWithoutCatalogCases?.length ?? 0)
+          + (gaps.unmappedModules?.length ?? 0)
+          + (gaps.unmappedAreas?.length ?? 0)
+          + (Number.isInteger(gaps.discoveredTests) ? gaps.discoveredTests : 0)
+      } catch (error) {
+        this.logger?.warn?.('auto-testing could not compute project-map gaps: %s', errorMessage(error))
+      }
+      const previous = sanitizeProjectMapState(project.projectMap)
+      project.projectMap = sanitizeProjectMapState({
+        ...previous,
+        status: 'ready',
+        hash: written.hash,
+        generatedAt: after.source.generatedAt,
+        sourceStamp: after.source.stamp,
+        moduleCount: after.modules.length,
+        areaCount: after.areas.length,
+        gapCount,
+        lastRunId: run.id,
+        lastError: '',
+      })
+      project.updatedAt = nowIso()
+      run.projectMap = {
+        path: PROJECT_MAP_PATH,
+        hash: written.hash,
+        generatedAt: after.source.generatedAt,
+        sourceStamp: after.source.stamp,
+        moduleCount: after.modules.length,
+        areaCount: after.areas.length,
+        gapCount,
+        artifactPath,
+      }
+      const summary = `Project map saved: ${after.modules.length} modules, ${after.areas.length} code areas${gapCount ? `, ${gapCount} coverage gaps` : ''}.`
+      const result = {
+        version: 1,
+        status: 'passed',
+        summary,
+        error: '',
+        mapPath: PROJECT_MAP_PATH,
+        projectMap: run.projectMap,
+      }
+      try { writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8') } catch { /* Best-effort. */ }
+      this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
+      this.finishRun(runId, {
+        status: 'passed',
+        summary,
+        error: '',
+        resultPath,
+        exitCode: 0,
+        durationMs: Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : null,
+      })
+    } catch (error) {
+      const failure = errorMessage(error)
+      if (project) {
+        try {
+          const mapFile = resolveInside(project.directory, PROJECT_MAP_PATH)
+          if (run.projectMapBeforePath && existsSync(run.projectMapBeforePath)) {
+            writeFileSync(mapFile, readFileSync(run.projectMapBeforePath))
+          } else if (existsSync(mapFile)) {
+            rmSync(mapFile, { force: true })
+          }
+        } catch (restoreError) {
+          this.logger?.warn?.('auto-testing could not restore the previous project map: %s', errorMessage(restoreError))
+        }
+        project.projectMap = sanitizeProjectMapState({
+          ...(project.projectMap ?? {}),
+          status: 'failed',
+          lastRunId: run.id,
+          lastError: failure,
+        })
+        project.updatedAt = nowIso()
+      }
+      const result = {
+        version: 1,
+        status: 'error',
+        summary: 'The project map could not be verified.',
+        error: failure,
+      }
+      try { writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8') } catch { /* Best-effort. */ }
+      this.unwatchGenerate(runId)
+      this.cleanupInlineResultSource(run)
+      this.finishRun(runId, {
+        status: 'error',
+        summary: 'The project map could not be verified.',
+        error: failure,
+        resultPath,
+        exitCode: 1,
+        durationMs: Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : null,
       })
     } finally {
       this.finalizing.delete(runId)
@@ -3432,6 +3798,13 @@ export class AutoTesting {
       durationMs: outcome.durationMs,
       testFiles: [],
     })
+    if (outcome.status === 'passed') {
+      try {
+        this.maybeQueueProjectMapAfterLoad(this.findProject(run.projectId))
+      } catch (error) {
+        this.logger?.warn?.('auto-testing could not start the project map after loading: %s', errorMessage(error))
+      }
+    }
   }
 
   async verifyRun(run) {
@@ -3902,7 +4275,9 @@ export class AutoTesting {
 
   reportMarkdown(run) {
     const reportName = suiteReportName(run.type)
-    const mode = run.type === 'bootstrap'
+    const mode = run.type === 'project_map'
+      ? 'build the project map'
+      : run.type === 'bootstrap'
       ? (run.mode === 'generate' ? 'generate the project-loader script' : 'run the saved project-loader script')
       : run.type === 'api_e2e' || run.type === 'browser_e2e' || run.type === 'benchmark'
       ? run.mode === 'generate'
@@ -3962,6 +4337,20 @@ export class AutoTesting {
     if (run.exitCode !== null && run.exitCode !== undefined) lines.push(`- Exit code: ${run.exitCode}${run.timedOut ? ' (timed out)' : ''}`)
     lines.push('', '## Summary', '', run.summary || run.error || '(none)', '')
     if (run.error) lines.push('## Error', '', '```text', run.error, '```', '')
+    if (run.projectMap) {
+      lines.push(
+        '## Project map',
+        '',
+        `- Map: \`${run.projectMap.path}\``,
+        `- Modules: ${run.projectMap.moduleCount}`,
+        `- Code areas: ${run.projectMap.areaCount}`,
+        `- Coverage gaps: ${run.projectMap.gapCount}`,
+        `- Generated: ${run.projectMap.generatedAt}`,
+        `- Hash: \`${run.projectMap.hash}\``,
+        ...(run.projectMap.artifactPath ? [`- Artifact: \`${run.projectMap.artifactPath}\``] : []),
+        '',
+      )
+    }
     if (run.plan) {
       lines.push(`## ${suiteReportHeading(run.type)} plan`, '')
       lines.push(`- Plan: \`${run.plan}\`${run.planPath ? ` (${run.planPath})` : ''}`)

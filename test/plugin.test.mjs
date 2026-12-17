@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { apply, parseToolArgs } from '../index.js'
 import { nodeCommand, removeDirectory, tempDirectory } from '../test-support/helpers.mjs'
@@ -86,6 +86,32 @@ test('apply registers the auto_testing tool and the run lifecycle works through 
     assert.equal(status.action, 'status')
     assert.equal(status.status, 'passed')
     assert.deepEqual(status.tests, { passed: 2, failed: 0, total: 2 })
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})
+
+test('the auto_testing tool queues a project-map task', async () => {
+  const root = tempDirectory('auto-testing-plugin-project-map-')
+  const projectDir = join(root, 'project')
+  mkdirSync(projectDir, { recursive: true })
+  writeFileSync(join(projectDir, 'app.js'), 'export function app() { return 1 }\n', 'utf8')
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const tool = host.tools.get('auto_testing')
+    const configured = await tool.execute({
+      action: 'configure', directory: projectDir, repo: '', prWatch: false,
+    }, {})
+    const result = await tool.execute({ action: 'project_map', focus: 'Focus on app' }, {})
+    assert.equal(result.action, 'project_map')
+    assert.equal(result.type, 'project_map')
+    assert.equal(result.mode, 'generate')
+    assert.equal(result.projectId, configured.project.id)
+    assert.equal(result.inline, false)
+    assert.match(result.note, /project-map conversation/i)
+    assert.equal(parseToolArgs({ action: 'project_map', focus: 'Focus on app' }).wait, false)
   } finally {
     host.dispose()
     removeDirectory(root)

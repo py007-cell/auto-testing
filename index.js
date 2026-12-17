@@ -97,8 +97,8 @@ export function parseToolArgs(input) {
     'suite', 'module', 'caseIds', 'credentialFile',
   ])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
-  if (!['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'bootstrap', 'status', 'configure', 'check_prs'].includes(input.action)) {
-    throw new Error('action must be one of: unit, integration, api_e2e, browser_e2e, benchmark, test_cases, verify, regression, bootstrap, status, configure, check_prs')
+  if (!['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'project_map', 'verify', 'regression', 'bootstrap', 'status', 'configure', 'check_prs'].includes(input.action)) {
+    throw new Error('action must be one of: unit, integration, api_e2e, browser_e2e, benchmark, test_cases, project_map, verify, regression, bootstrap, status, configure, check_prs')
   }
   if (input.type !== undefined && !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark'].includes(input.type)) {
     throw new Error('type must be one of: unit, integration, api_e2e, browser_e2e, benchmark')
@@ -183,7 +183,7 @@ export function parseToolArgs(input) {
     codeIntervalMinutes: input.codeIntervalMinutes,
     wait: input.wait ?? (input.action === 'regression'
       ? undefined
-      : !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'bootstrap'].includes(input.action)),
+      : !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'project_map', 'bootstrap'].includes(input.action)),
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
 }
@@ -312,6 +312,7 @@ export function toolDefinition(service) {
       "Use action 'browser_e2e' to add or generate real-browser end-to-end tests. The suite keeps the browser and app composition real, uses deterministic fixtures for external boundaries, writes a browser scenario plan and document, and the Host independently reruns the browser command.",
       "Use action 'benchmark' to add or generate performance benchmarks. The plan declares a fixed synthetic workload, sample count and every metric with its budget and comparison; the command must exit non-zero when a budget fails, and the Host independently reruns it.",
       "Use action 'test_cases' to generate or modify the project's managed test cases from the sidebar catalog. Pass suite and focus; optionally pass module to constrain generation to that functional module, or caseIds to modify selected cases. When module is omitted, the model inspects the code and existing catalog, resolves one module, and the Host records it. The task updates tests, test docs and docs/testing/test-cases.json; the Host validates that unrelated catalog cases are preserved and reruns the suite.",
+      "Use action 'project_map' to build or refresh the per-project code-structure and functional-module map at docs/testing/project-map.json. It opens a separate conversation, optionally focused by the user, to inspect the source and docs; the Host validates paths, module ids and source stability, then updates the sidebar module options. It does not generate tests or modify production code.",
       "From a chat, unit queues a follow-up task in the current conversation: the current assistant continues in the same conversation window, reads the project docs and code, adds and runs unit tests, writes the test document, and returns the result. It does not open a new conversation.",
       'Local projects are registered automatically when an absolute directory is supplied; if directory is omitted, the tool uses a registered project containing the conversation workspace, auto-registers a project-like workspace, or falls back to the selected project only when that selected project lies inside the workspace. An unrelated workspace requires an explicit directory or projectId.',
       "Use action 'verify' to run the configured or detected test command in the local tree in this conversation without opening a new conversation. Pass type 'integration', 'api_e2e', 'browser_e2e' or 'benchmark' to run that suite; type defaults to 'unit'.",
@@ -327,12 +328,12 @@ export function toolDefinition(service) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'bootstrap', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
+        action: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'project_map', 'verify', 'regression', 'bootstrap', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
         type: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark'], description: "verify only: which suite to run. Defaults to 'unit'. Generation actions already name their suite." },
         suite: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'], description: 'test_cases only: the target test suite whose cases are generated or modified.' },
         module: { type: 'string', description: 'test_cases generate: optional functional module to constrain generation; omit to let the model locate and resolve it.' },
         caseIds: { type: 'array', items: { type: 'string' }, description: 'test_cases modify: managed test-case ids to modify; up to 30.' },
-        focus: { type: 'string', description: 'unit, integration, api_e2e, browser_e2e, benchmark, test_cases, bootstrap or regression generate: optional feature, changed files, behaviour, measured path, test-case instruction, loader requirement, or a request such as measuring coverage.' },
+        focus: { type: 'string', description: 'unit, integration, api_e2e, browser_e2e, benchmark, test_cases, project_map, bootstrap or regression generate: optional feature, changed files, behaviour, measured path, test-case instruction, project-map instructions, loader requirement, or a request such as measuring coverage.' },
         mode: {
           type: 'string', enum: ['generate', 'verify', 'record', 'refresh'],
           description: 'regression only: generate tests or the impact manifest, verify by replay, record live fixtures, or refresh expectations. Omitted selects verify when a replay command exists, otherwise generate. bootstrap only: generate creates the script; verify executes the saved script.',
@@ -675,6 +676,22 @@ export function toolDefinition(service) {
           note: `Queued for project "${project.name}" in this same conversation. The ${label} task will run as the next turn after you finish this response; no new conversation window is opened. Do not wait for it in this turn.`,
         })
       }
+      if (args.action === 'project_map') {
+        const project = await service.resolveProjectTarget({
+          projectId: args.projectId,
+          directory: args.directory,
+          cwd: sessionCwd(exec),
+          repo: args.repo,
+        })
+        const queued = service.queueProjectMap({
+          trigger: 'chat', projectId: project.id, focus: args.focus ?? '',
+        })
+        if (!queued) throw new Error('Could not queue a project-map task')
+        return runResult('project_map', queued, {
+          projectId: project.id,
+          note: `The project-map conversation is opening for project "${project.name}". It will inspect the source and docs and write docs/testing/project-map.json; use action status with runId to check it, and do not wait for it in this turn.`,
+        })
+      }
       if (args.action === 'test_cases') {
         const sessionId = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
         if (!sessionId) {
@@ -776,6 +793,22 @@ export async function apply(ctx, rawConfig = {}) {
         if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'test-cases') {
           const projectId = url.searchParams.get('projectId')?.trim() || undefined
           json(res, 200, service.getTestCases(projectId)); return
+        }
+        if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'project-map') {
+          const projectId = url.searchParams.get('projectId')?.trim() || undefined
+          json(res, 200, service.getProjectMap(projectId)); return
+        }
+        if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'project-map' && tailPath[1] === 'run') {
+          const body = await readBody(req)
+          if (body?.focus !== undefined && typeof body.focus !== 'string') {
+            throw new RouteError(400, 'project-map focus must be a string')
+          }
+          const projectId = typeof body?.projectId === 'string' && body.projectId.trim()
+            ? body.projectId.trim() : undefined
+          const run = service.queueProjectMap({
+            trigger: 'sidebar', projectId, focus: typeof body?.focus === 'string' ? body.focus : '',
+          })
+          json(res, 200, { run, state: service.getState() }); return
         }
         if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'bootstrap') {
           const projectId = url.searchParams.get('projectId')?.trim() || undefined

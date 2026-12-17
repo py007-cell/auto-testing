@@ -148,6 +148,9 @@
 - 脚本必须从参数或脚本位置推导项目根，不能硬编码原目录；从其他位置复制脚本并重新下载源码后也要能运行。
 - 脚本应幂等：检测/安装运行时与工具、按锁文件安装依赖、创建或迁移环境、执行项目初始化和迁移、启动服务并检查就绪。项目不需要常驻服务时，也应完成文档化的构建或启动检查。
 - 脚本不得永久修改用户的 PATH、shell profile、注册表或其他每用户配置使其指向项目内路径；如果项目官方安装器会这样修改，脚本必须在成功退出前记录并恢复原值，避免删除源码后留下失效的全局路径。
+- Windows PowerShell 5.1 的 `Expand-Archive` 对 MAX_PATH 敏感；解压 Node.js/Python 等大型依赖压缩包时应使用短的临时目录（例如 `%TEMP%` 下的短名），不要使用带长 GUID 的深层 staging 路径，并在解压后清理临时目录。
+- Windows PowerShell 5.1 会把没有 BOM 的 UTF-8 项目脚本按 ANSI 解析；含非 ASCII 注释的官方 `install.ps1` 直接执行可能报语法错误。装载脚本应按 UTF-8 读取并执行带 UTF-8 BOM 的临时副本（或使用子进程 `powershell.exe -File`），并保留退出码和清理流程。
+- 如果 DSH 沙箱把工作区内可执行文件标为低完整性，Node/Vite/esbuild 可能无法在用户 TEMP 中创建或删除临时文件（例如 `[vite:define] remove ... Access is denied`）。此时应把 `TEMP`/`TMP`/`TMPDIR` 指向项目内短的临时目录运行构建，结束后清理并恢复原值。
 - 所有成功步骤完成后，脚本必须重写项目根下的 `.auto-testing/bootstrap-ready.json`。Host 会在执行前删除旧标记，并在执行后用退出码 0 且该标记存在作为成功条件；这样旧的“已就绪”状态不会被误用。
 - 脚本应把进度写到 stdout/stderr；失败时必须非零退出。日志和结果中不能出现明文凭据。
 - Host 会拒绝装载任务对既有生产源码文件的修改，也会在执行脚本后再次比较生产源码快照；依赖、构建和 `.auto-testing` 等生成目录不计入源码守卫。
@@ -185,7 +188,7 @@
 { "username": "local-test-user", "password": "<one-time local test password>" }
 ```
 
-`bootstrap` 生成始终立即返回；`verify` 默认不等待，传 `wait: true` 可在 `maxWaitSeconds` 内等待结果。装载脚本执行超时上限为 60 分钟，日志和结果会出现在历史中。
+`bootstrap` 生成始终立即返回；`verify` 默认不等待，传 `wait: true` 可在 `maxWaitSeconds` 内等待结果。装载脚本执行超时上限为 60 分钟，日志和结果会出现在历史中。宿主在装载脚本进程退出并短暂排空输出管道后按退出码结算，即使脚本启动的常驻服务仍继承着 stdout/stderr 管道也不等待其结束；服务日志和 PID 记录仍由脚本写入 `.auto-testing/bootstrap-ready.json`。
 
 ## 示例：Python agent 的单元测试与覆盖率
 

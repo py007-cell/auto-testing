@@ -3331,7 +3331,7 @@ export class AutoTesting {
       try { rmSync(bootstrapMarkerFile(project.directory), { force: true }) } catch { /* The marker may not exist. */ }
       executionStarted = true
       const env = { ...process.env, ...credential.env }
-      const result = await this.runCommand(shellCommand, project.directory, env, BOOTSTRAP_TIMEOUT_MS, { args })
+      const result = await this.runCommand(shellCommand, project.directory, env, BOOTSTRAP_TIMEOUT_MS, { args, resolveOnExit: true })
       stdout = redactBootstrapSecrets(result.stdout, credential.secrets)
       stderr = redactBootstrapSecrets(result.stderr, credential.secrets)
       exitCode = Number.isInteger(result.code) ? result.code : null
@@ -3847,11 +3847,13 @@ export class AutoTesting {
       let timedOut = false
       let timer
       let hardTimer
+      let exitTimer
       const finish = (result) => {
         if (settled) return
         settled = true
         if (timer) clearTimeout(timer)
         if (hardTimer) clearTimeout(hardTimer)
+        if (exitTimer) clearTimeout(exitTimer)
         if (this.activeChild === child) this.activeChild = null
         resolvePromise({
           code: result.code ?? null, signal: result.signal ?? null, spawnError: result.spawnError ?? null,
@@ -3872,6 +3874,16 @@ export class AutoTesting {
       child.stdout.on('data', chunk => stdout.append(String(chunk)))
       child.stderr.on('data', chunk => stderr.append(String(chunk)))
       child.on('error', error => finish({ spawnError: errorMessage(error) }))
+      child.on('exit', (code, signal) => {
+        if (!options.resolveOnExit) return
+        // A loader may start a long-lived service. On Windows the service can
+        // inherit the launcher's stdout/stderr pipe handles, so Node's `close`
+        // event waits for the service even after the loader itself exits. The
+        // loader's own output has already been produced; give the pipes a short
+        // chance to drain, then settle on the loader's exit code.
+        exitTimer = setTimeout(() => finish({ code, signal }), 1000)
+        if (exitTimer.unref) exitTimer.unref()
+      })
       child.on('close', (code, signal) => finish({ code, signal }))
       timer = setTimeout(() => {
         timedOut = true

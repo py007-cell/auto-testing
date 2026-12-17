@@ -21,7 +21,7 @@
 | 回归测试 | 显式回归脚本识别、只读回放、写入审计、录制/刷新确认与全量执行、影响面清单、PR 首次全量后选测、安全回退、回归生成对话与配置安装 | `src/regression.js`；`src/runner.js` 的 `queueRegression*`、`verifyRegressionRun`、`startGenerate`、`finalizeGenerate`、`applyGeneratedRegression`；`src/core.js` 的 `validateTestResult`、`buildRegressionGeneratePrompt`；`src/gh.js` 的 `listPrFiles` | `test/regression.test.mjs`、`test/regression-runner.test.mjs`、`test/api.test.mjs`、`test/plugin.test.mjs`、`test/pr.test.mjs`、`test/client-ui.test.mjs` |
 | 集成测试 | 独立 `integrationCommand`、计划/结果 schema、真实入口/外部边界/场景 oracle 与证据、场景覆盖、宿主独立复跑、失败覆盖声称通过、生产源码保护、集成命令自动识别、单元覆盖率门禁不作用于集成运行 | `src/integration.js`；`src/core.js` 的 `buildIntegrationPrompt`/`detectIntegrationTestCommand`；`src/runner.js` 的 `finalizeIntegrationGenerate`/`runIntegrationCommand`/`verifyIntegrationRun`；`index.js` 的 `integration` 动作与 `/run` 的 `type` | `test/integration.test.mjs`、`test/plugin.test.mjs`、`test/api.test.mjs`、`test/project.test.mjs`、`test/store.test.mjs`、`test/code-watch.test.mjs` |
 | API E2E/浏览器 E2E/性能基准 | 三套件独立命令与自动识别、API 必需环境变量预检、E2E 计划/场景/证据、browser 入口约束、基准固定负载/指标/预算、生产源码保护、宿主独立复跑、全跳过拒绝与指标记录 | `src/core.js` 的 `buildApiE2ePrompt`/`buildBrowserE2ePrompt`/`buildBenchmarkPrompt`/`detectApiE2eCommand`/`detectBrowserE2eCommand`/`detectBenchmarkCommand`；`src/integration.js` 的 suite 计划/结果；`src/benchmark.js`；`src/runner.js` 的 `finalizeE2eGenerate`/`finalizeBenchmarkGenerate`/`runSuiteCommand`/`verifyAdvancedSuiteRun`；`index.js` 的对应动作和 API type | `test/advanced-suites.test.mjs`、`test/plugin.test.mjs`、`test/api.test.mjs`、`test/project.test.mjs`、`test/store.test.mjs`、`test/client-ui.test.mjs` |
-| 项目装载 | 一次点击生成装载脚本；脚本路径/平台/shell 校验；登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约；脚本副本写入状态目录；`-ProjectRoot`/`--project-root` 调用；幂等执行、旧标记清理、执行后源码保护；退出码 0 且 `.auto-testing/bootstrap-ready.json` 存在才成功；凭据只进子进程环境且日志/结果/状态脱敏；源码/环境删除后自动检测并复用；有登录要求时进入 `awaiting_login`，无登录要求时自动验证；失败暂停自动重试 | `src/bootstrap.js` 的 `validateBootstrapResult`、`bootstrapCredentialsEnv`、`redactBootstrapSecrets`、`sanitizeBootstrapState`；`src/runner.js` 的 `queueBootstrapGenerate`、`queueBootstrapExecute`、`finalizeBootstrapGenerate`、`verifyBootstrapRun`、`checkBootstrapProjects`、`finishRun`、`getBootstrap`；`src/core.js` 的 `buildBootstrapPrompt`、`publicProject`、`sanitizeProjectRecord`；`index.js` 的 `bootstrap` 工具动作、`/bootstrap`、`/bootstrap/run` | `test/bootstrap.test.mjs`、`test/client-ui.test.mjs` |
+| 项目装载 | 一次点击生成装载脚本；提示词约束 Windows PowerShell 5.1 的长路径暂存、无 BOM UTF-8 项目脚本和低完整性 TEMP 处理；脚本路径/平台/shell 校验；登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约；脚本副本写入状态目录；`-ProjectRoot`/`--project-root` 调用；幂等执行、旧标记清理、执行后源码保护；退出码 0 且 `.auto-testing/bootstrap-ready.json` 存在才成功；装载脚本进程退出后即结算，不等待其启动的常驻服务关闭继承的 stdio 管道；凭据只进子进程环境且日志/结果/状态脱敏；源码/环境删除后自动检测并复用；有登录要求时进入 `awaiting_login`，无登录要求时自动验证；失败暂停自动重试 | `src/bootstrap.js` 的 `validateBootstrapResult`、`bootstrapCredentialsEnv`、`redactBootstrapSecrets`、`sanitizeBootstrapState`；`src/runner.js` 的 `runCommand`、`queueBootstrapGenerate`、`queueBootstrapExecute`、`finalizeBootstrapGenerate`、`verifyBootstrapRun`、`checkBootstrapProjects`、`finishRun`、`getBootstrap`；`src/core.js` 的 `buildBootstrapPrompt`、`publicProject`、`sanitizeProjectRecord`；`index.js` 的 `bootstrap` 工具动作、`/bootstrap`、`/bootstrap/run` | `test/bootstrap.test.mjs`、`test/client-ui.test.mjs` |
 | `skipped` 结果 | 仅 `trigger=change` 的生成运行允许 `skipped`；可省略 command/tests/unitDoc；其他运行仍要求 passed/failed 的完整结果；侧边栏显示“无需测试” | `src/core.js` 的 `validateTestResult`、`TERMINAL_STATUSES`；`src/runner.js` 的 `finalizeGenerate`；`client.js` 的 status/trigger 文案 | `test/core.test.mjs`、`test/generate.test.mjs`、`test/client.test.mjs` |
 | 插件入口 | `apply` 注册工具与 Web 路由；工具 `configure/verify/status` 驱动真实生命周期；本地项目无需仓库；`codeWatch` 配置；递归/内联运行中的调用守卫与参数校验 | `index.js` 的 `apply`、`toolDefinition`、`parseToolArgs`；`src/runner.js` | `test/plugin.test.mjs`、`test/project.test.mjs` |
 | 本地项目与多项目 | 仓库可选、项目记录独立、从对话 `cwd`/显式目录自动登记并选中、项目切换、旧版单项目状态迁移、按项目运行记录 | `src/core.js` 的 `migrateState`、`directoriesEqual`、`directoryContains`、`looksLikeProjectDirectory`；`src/runner.js` 的 `saveProject`、`selectProject`、`resolveProjectTarget`、`createRun`、`getState`；`src/store.js` | `test/project.test.mjs`、`test/store.test.mjs`、`test/plugin.test.mjs` |
@@ -102,7 +102,7 @@
 1. `verifyRun` 创建 `runs/<id>`；如果运行携带 `pr`，调用 `src/git.js` 的 `createPrWorktree`：`runGit rev-parse --show-toplevel`、`fetchPullRef`（`git fetch` PR head、可选 token 头、OpenSSL→Schannel 重试、核对 headSha）、`git worktree add --detach`；返回 worktree 内镜像项目相对路径的 `cwd`。
 2. `detectTestCommand(cwd)`：优先 `package.json` 的 `scripts.test:unit`、`scripts.test`，再识别 Vitest/Jest、pytest、Go、Cargo；配置的 `testCommand` 优先于自动识别。
 3. 用 `withExtraPath` 把 `<cwd>/node_modules/.bin` 和 DSH 自带 Node/Python 路径前置到子进程 PATH。
-4. `runCommand` 以 `spawn(..., { shell: true, detached })` 运行命令，stdout/stderr 各保留尾部 4 MiB；超时用 `killTree` 杀进程树并标记 `timedOut`。
+4. `runCommand` 以 `spawn(..., { shell: true, detached })` 运行命令，stdout/stderr 各保留尾部 4 MiB；超时用 `killTree` 杀进程树并标记 `timedOut`。装载 verify 传入 `resolveOnExit`：当装载脚本本身退出、其启动的常驻服务仍持有继承的 stdout/stderr 管道时，短暂等待管道排空后按脚本退出码结算，不等待服务结束。
 5. 写 `stdout.log`/`stderr.log`；`parseTestCounts(stdout + stderr)` 解析 Node TAP、Jest、Vitest、pytest、Mocha 摘要。
 6. 状态判定：未超时、退出码 0、解析出的 failed 为 0、且解析到 total 为 0 时也标为 `failed`；否则 `passed`/`failed`。错误文本区分超时、零测试、非零退出。
 7. `finally` 中 `removeWorktree` 清理 PR worktree；随后 `validateTestResult` 生成规范结果，写入 `runs/<id>/result.json`，再用 `finishRun` 写入 `exitCode`、`timedOut`、日志尾巴与结果路径。
@@ -288,7 +288,7 @@
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments`（扩展） | 工具参数接受 `coverage` 对象并原样传给服务；`coverage: 'yes'` 被拒绝 |
 | `test/integration.test.mjs` | 12 个集成套件用例 | 计划/结果 schema、真实入口与边界、场景 oracle/证据、计划覆盖、提示词要求；生成运行在宿主复跑通过、失败和缺场景时的状态；内联生成回收；生产源码改动拦截；集成命令自动识别；集成运行忽略单元覆盖率门禁 |
 | `test/advanced-suites.test.mjs` | 14 个三套件用例 | 项目设置/命令识别；全跳过计数解析；API/浏览器计划、suite 文档与场景覆盖；基准计划、指标预算与比较；提示词约束；API/浏览器 E2E 生成与宿主复跑；browser 入口约束；全跳过拒绝；基准生成与指标合并；基准宿主失败覆盖声称通过；API 环境变量预检；三套件直接验证与覆盖率隔离；生产源码保护 |
-| `test/bootstrap.test.mjs` | 6 个用例 | 登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约、脚本路径、依赖目录和重复字段的拒绝；临时凭据文件接受 UTF-8 BOM 并拒绝非对象/非字符串值；提示词固定 PowerShell/bash 调用参数、登录字段契约、全局 PATH/注册表不残留、重新生成时原地替换的路径约定和生产源码保护要求；重新生成仅豁免已记录的装载脚本路径、仍拒绝其他既有源码变化；生成结果校验并把脚本副本保存为项目资产；`awaiting_login` 时缺凭据拒绝、成功后凭据只在环境变量中且日志/结果/状态脱敏；退出码 0 且标记存在才通过；删除并重建源码目录后自动检测并排队 `trigger=auto` 的复用运行 |
+| `test/bootstrap.test.mjs` | 7 个用例 | 登录字段与 `AUTO_TESTING_BOOTSTRAP_*` 环境变量契约、脚本路径、依赖目录和重复字段的拒绝；临时凭据文件接受 UTF-8 BOM 并拒绝非对象/非字符串值；提示词固定 PowerShell/bash 调用参数、登录字段契约、全局 PATH/注册表不残留、Windows 脚本 UTF-8 BOM/长路径暂存/低完整性 TEMP 约束、重新生成时原地替换的路径约定和生产源码保护要求；重新生成仅豁免已记录的装载脚本路径、仍拒绝其他既有源码变化；生成结果校验并把脚本副本保存为项目资产；`awaiting_login` 时缺凭据拒绝、成功后凭据只在环境变量中且日志/结果/状态脱敏；退出码 0 且标记存在才通过；删除并重建源码目录后自动检测并排队 `trigger=auto` 的复用运行；装载命令在脚本进程退出后结算，不等待常驻服务持有的继承 stdio 管道 |
 | `test/test-cases.test.mjs` | 7 个用例 | 目录 schema（必填字段、唯一 id、安全路径、行号/版本校验）；JS/pytest/Go/Rust/已知文件发现与套件/模块推断；目录/发现合并、匹配行号、missing/unverified/metadataMissing；损坏/缺失目录错误；状态目录缓存；`getTestCases` 与已知运行文件；作用域任务参数、所选用例解析与提示词；目录保留/目标审计（生成/修改、目录/发现目标）；单元生成 `finalizeGenerate` 记录目录、复制快照并拒绝删除其他套件 |
 | `test/api.test.mjs` | `the management API lists test cases and queues scoped test-case tasks` | Web API 返回目录/发现视图；`POST /test-cases/run` 入队生成和修改任务并保存 `testCaseTask`；缺少 module 返回 400 |
 | `test/plugin.test.mjs` | `the tool refuses recursive calls and rejects invalid arguments`（扩展 test_cases） | `test_cases` 的 suite/focus/module/caseIds 解析；缺 suite/focus 与超过 30 个用例的拒绝；`wait` 默认 false |
@@ -330,20 +330,20 @@ node --test
 
 > 环境说明：本机 DSH 自带的 Node 目录只有 `node.exe`，没有 `npm`。因此本机直接运行验证使用等价的 `node --test`，退出码为 0；仓库的 GitHub Actions 也运行 `node --test`（由 `actions/setup-node` 提供 Node.js 24）。
 
-最近一次真实运行（2026-12-17，通过已安装的 auto_testing 插件 verify 运行 `ver-mxr1uwto-a2b375`，Node.js v24.22.3，win32，`node --test`，退出码 0）：
+最近一次真实运行（2026-12-17，通过已安装的 auto_testing 插件 verify 运行 `ver-mxr4ibjo-e5f9a7`，Node.js v24.22.3，win32，`node --test`，退出码 0）：
 
 ```text
-ℹ tests 220
+ℹ tests 221
 ℹ suites 0
-ℹ pass 220
+ℹ pass 221
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 10032
+ℹ duration_ms 13458.8567
 ```
 
-即：220 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 26 个通过、0 个失败，`test/test-cases.test.mjs` 为 7 个通过、0 个失败，新增的 `test/bootstrap.test.mjs` 为 6 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
+即：221 个通过，0 个失败，0 个跳过（无 skipped 用例），没有 TODO/cancelled。其中 `test/client-ui.test.mjs` 为 26 个通过、0 个失败，`test/test-cases.test.mjs` 为 7 个通过、0 个失败，`test/bootstrap.test.mjs` 为 7 个通过、0 个失败。仓库没有覆盖率命令或覆盖率依赖，本次没有运行覆盖率报告。测试文件：
 
 ```text
 test/core.test.mjs

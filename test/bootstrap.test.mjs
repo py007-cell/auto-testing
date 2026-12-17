@@ -188,6 +188,9 @@ test('bootstrap prompt fixes the invocation contract and forbids global state re
   assert.match(prompt, /--project-root <project>/)
   assert.match(prompt, /AUTO_TESTING_BOOTSTRAP_USERNAME/)
   assert.match(prompt, /Do not leave permanent global state behind/)
+  assert.match(prompt, /MAX_PATH/)
+  assert.match(prompt, /UTF-8 without BOM/)
+  assert.match(prompt, /TEMP.*TMP.*TMPDIR/)
   assert.match(prompt, /Do not perform the full install\/start\/login in this conversation/)
   assert.match(prompt, /Enable the local web login\./)
 
@@ -343,5 +346,40 @@ test('a loaded script is reused automatically after the checkout is removed and 
   } finally {
     prepared.service.dispose()
     removeDirectory(prepared.root)
+  }
+})
+
+test('loader runs settle when the script exits even if its service keeps inherited pipes open', async () => {
+  const root = tempDirectory('auto-testing-bootstrap-detach-')
+  const { service } = createService({ root })
+  const launcher = join(root, 'launch.mjs')
+  const pidFile = join(root, 'grandchild.pid')
+  writeFileSync(launcher, [
+    "import { spawn } from 'node:child_process'",
+    "import { writeFileSync } from 'node:fs'",
+    "const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {",
+    "  stdio: ['ignore', 'inherit', 'inherit'],",
+    '})',
+    `writeFileSync(${JSON.stringify(pidFile)}, String(child.pid))`,
+    'process.exit(0)',
+  ].join('\n'), 'utf8')
+  try {
+    const started = Date.now()
+    const result = await service.runCommand(process.execPath, root, process.env, 20_000, {
+      args: [launcher], resolveOnExit: true,
+    })
+    const elapsed = Date.now() - started
+    assert.equal(result.code, 0)
+    assert.equal(result.timedOut, false)
+    assert.ok(elapsed < 5000, `the loader waited ${elapsed}ms for its detached service`)
+  } finally {
+    if (existsSync(pidFile)) {
+      const pid = Number(readFileSync(pidFile, 'utf8'))
+      if (Number.isInteger(pid) && pid > 0) {
+        try { process.kill(pid, 'SIGKILL') } catch { /* The grandchild may already have exited. */ }
+      }
+    }
+    service.dispose()
+    removeDirectory(root)
   }
 })

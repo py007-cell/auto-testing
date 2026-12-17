@@ -1,7 +1,7 @@
 /** Host half of auto-testing: sidebar API, unit/regression tool, run queue, and PR watcher. */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { PLUGIN_NAME, SESSION_PREFIX, TOOL_NAME, normalizeDirectory } from './src/core.js'
 import { StateStore } from './src/store.js'
 import { AutoTesting } from './src/runner.js'
@@ -94,11 +94,11 @@ export function parseToolArgs(input) {
     'action', 'type', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand',
     'integrationCommand', 'apiE2eCommand', 'apiE2eRequiredEnv', 'browserE2eCommand', 'benchmarkCommand',
     'prWatch', 'codeWatch', 'codeIntervalMinutes', 'coverage', 'regression', 'mode', 'confirm',
-    'suite', 'module', 'caseIds',
+    'suite', 'module', 'caseIds', 'credentialFile',
   ])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
-  if (!['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'status', 'configure', 'check_prs'].includes(input.action)) {
-    throw new Error('action must be one of: unit, integration, api_e2e, browser_e2e, benchmark, test_cases, verify, regression, status, configure, check_prs')
+  if (!['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'bootstrap', 'status', 'configure', 'check_prs'].includes(input.action)) {
+    throw new Error('action must be one of: unit, integration, api_e2e, browser_e2e, benchmark, test_cases, verify, regression, bootstrap, status, configure, check_prs')
   }
   if (input.type !== undefined && !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark'].includes(input.type)) {
     throw new Error('type must be one of: unit, integration, api_e2e, browser_e2e, benchmark')
@@ -142,6 +142,9 @@ export function parseToolArgs(input) {
   if (input.mode !== undefined && !['generate', 'verify', 'record', 'refresh'].includes(input.mode)) {
     throw new Error('mode must be one of: generate, verify, record, refresh')
   }
+  if (input.credentialFile !== undefined && (typeof input.credentialFile !== 'string' || input.credentialFile.length > 2000)) {
+    throw new Error('credentialFile must be a string of at most 2000 characters')
+  }
   if (input.confirm !== undefined && typeof input.confirm !== 'boolean') throw new Error('confirm must be true or false')
   if (input.prWatch !== undefined && typeof input.prWatch !== 'boolean') throw new Error('prWatch must be true or false')
   if (input.codeWatch !== undefined && typeof input.codeWatch !== 'boolean') throw new Error('codeWatch must be true or false')
@@ -173,11 +176,14 @@ export function parseToolArgs(input) {
     coverage: input.coverage,
     regression: input.regression,
     mode: input.mode,
+    credentialFile: input.credentialFile,
     confirm: input.confirm ?? false,
     prWatch: input.prWatch,
     codeWatch: input.codeWatch,
     codeIntervalMinutes: input.codeIntervalMinutes,
-    wait: input.wait ?? (input.action === 'regression' ? undefined : !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases'].includes(input.action)),
+    wait: input.wait ?? (input.action === 'regression'
+      ? undefined
+      : !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'bootstrap'].includes(input.action)),
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
 }
@@ -185,6 +191,31 @@ export function parseToolArgs(input) {
 function sessionCwd(exec) {
   const cwd = exec?.agent?.session?.header?.cwd
   return typeof cwd === 'string' ? cwd : ''
+}
+
+export function readTemporaryCredentials(filePath) {
+  if (!filePath) return null
+  if (!isAbsolute(filePath)) throw new Error('credentialFile must be an absolute path')
+  const target = resolve(filePath)
+  let info
+  try { info = statSync(target) } catch { throw new Error('credentialFile does not exist') }
+  if (!info.isFile()) throw new Error('credentialFile must be a regular file')
+  if (info.size > 64 * 1024) throw new Error('credentialFile is limited to 64 KiB')
+  let value
+  try {
+    // Windows PowerShell 5.1 commonly writes UTF-8 with a BOM; JSON does not
+    // allow it. Strip a single leading BOM so a normal temp file still works.
+    value = JSON.parse(readFileSync(target, 'utf8').replace(/^\uFEFF/, ''))
+  } catch {
+    throw new Error('credentialFile must contain a JSON object')
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('credentialFile must contain a JSON object')
+  const credentials = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry !== 'string') throw new Error('credentialFile values must be strings')
+    credentials[key] = entry
+  }
+  return credentials
 }
 
 function suiteActionLabel(action) {
@@ -214,6 +245,7 @@ function projectSummary(project) {
     coverage: project.coverage ?? null,
     regression: project.regression ?? null,
     regressionState: project.regressionState ?? null,
+    bootstrap: project.bootstrap ?? null,
     prWatch: project.prWatch ?? null,
     codeWatch: project.codeWatch ?? null,
     codeWatchState: project.codeWatchState ?? null,
@@ -272,7 +304,8 @@ export function toolDefinition(service) {
   return {
     name: TOOL_NAME,
     description: [
-      'Automated unit, integration, API e2e, browser e2e, benchmark and regression testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
+      'Automated project loading and unit, integration, API e2e, browser e2e, benchmark and regression testing for local projects and GitHub-backed projects. A GitHub repository is optional.',
+      "Use action 'bootstrap' to load a project for the first time or re-run its saved loader. mode 'generate' (default) opens a separate conversation that inspects the project and writes a reusable bootstrap script, saved as a project asset; the Host then runs it automatically. mode 'verify' runs that saved script again. If the script declares login fields, a sidebar user enters them in a secure prompt; for automated execution pass credentialFile, the absolute path to a temporary JSON object keyed by the declared field ids. The file is read only when the run starts and is never stored or printed. No credentials belong in the chat or script. A successful loader is reused automatically when the checkout or its local environment is missing. Bootstrap generation returns immediately; pass wait: true for verify if you want to block.",
       "Use action 'unit' when the user asks to write or generate unit tests, asks to test a newly developed project, or otherwise wants automated unit tests.",
       "Use action 'integration' when the user asks to add or generate integration tests for real interactions between modules, services or dependencies. The task queues in the current conversation like unit and the Host reruns the integration command after the generated tests are written.",
       "Use action 'api_e2e' to add or generate API end-to-end tests against the real public API or service boundary. The generation writes a scenario plan, suite document and result; the Host validates scenario coverage, guards production sources and independently reruns the API e2e command. apiE2eRequiredEnv names credentials the Host must find before an API e2e run starts.",
@@ -294,16 +327,17 @@ export function toolDefinition(service) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
+        action: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'bootstrap', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
         type: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark'], description: "verify only: which suite to run. Defaults to 'unit'. Generation actions already name their suite." },
         suite: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'], description: 'test_cases only: the target test suite whose cases are generated or modified.' },
         module: { type: 'string', description: 'test_cases generate: functional module to generate or enrich cases for.' },
         caseIds: { type: 'array', items: { type: 'string' }, description: 'test_cases modify: managed test-case ids to modify; up to 30.' },
-        focus: { type: 'string', description: 'unit, integration, api_e2e, browser_e2e, benchmark, test_cases or regression generate: optional feature, changed files, behaviour, measured path, test-case instruction, or a request such as measuring coverage.' },
+        focus: { type: 'string', description: 'unit, integration, api_e2e, browser_e2e, benchmark, test_cases, bootstrap or regression generate: optional feature, changed files, behaviour, measured path, test-case instruction, loader requirement, or a request such as measuring coverage.' },
         mode: {
           type: 'string', enum: ['generate', 'verify', 'record', 'refresh'],
-          description: 'regression only: generate tests or the impact manifest, verify by replay, record live fixtures, or refresh expectations. Omitted selects verify when a replay command exists, otherwise generate.',
+          description: 'regression only: generate tests or the impact manifest, verify by replay, record live fixtures, or refresh expectations. Omitted selects verify when a replay command exists, otherwise generate. bootstrap only: generate creates the script; verify executes the saved script.',
         },
+        credentialFile: { type: 'string', description: 'bootstrap verify only: absolute path to a temporary JSON object with the declared credential field ids as keys. Values are read only when the run starts, never stored or printed. Prefer the sidebar login prompt for an interactive user.' },
         confirm: { type: 'boolean', description: 'regression record/refresh only: explicit user confirmation that committed fixtures may change.' },
         runId: { type: 'string', description: 'status only: the run to inspect. Omit to list the active and recent runs.' },
         projectId: { type: 'string', description: 'Registered Auto testing project id. Omit unless targeting a project returned by status.' },
@@ -345,7 +379,7 @@ export function toolDefinition(service) {
         prWatch: { type: 'boolean', description: 'configure only: turn GitHub pull-request watching on or off. PR watch is unavailable for local projects.' },
         codeWatch: { type: 'boolean', description: 'configure only: turn periodic local source-change watching on or off. Off by default; GitHub repository PR changes are watched separately.' },
         codeIntervalMinutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'configure only: minutes between local source-change checks (1-1440, default 5).' },
-        wait: { type: 'boolean', description: 'unit/integration/api_e2e/browser_e2e/benchmark/regression generate: ignored. verify/record/refresh: wait for completion (default true).' },
+        wait: { type: 'boolean', description: 'unit/integration/api_e2e/browser_e2e/benchmark/regression generate: ignored. bootstrap generate: ignored and returns immediately. verify/record/refresh and bootstrap verify: wait for completion (default true for verify/record/refresh, false for bootstrap unless wait is true).' },
         maxWaitSeconds: { type: 'integer', minimum: 5, maximum: 600, description: 'verify: maximum wait in seconds (default 600).' },
       },
       required: ['action'],
@@ -445,6 +479,57 @@ export function toolDefinition(service) {
             ? 'Open PRs were recorded as a baseline. Future PR heads will trigger the enabled test suites.'
             : runs.length ? 'New PR heads were queued.' : 'No new PR heads were found.',
         }
+      }
+      if (args.action === 'bootstrap') {
+        const mode = args.mode || 'generate'
+        if (!['generate', 'verify'].includes(mode)) {
+          throw new Error("bootstrap mode must be 'generate' or 'verify'")
+        }
+        const project = await service.resolveProjectTarget({
+          projectId: args.projectId,
+          directory: args.directory,
+          cwd: sessionCwd(exec),
+          repo: args.repo,
+          testCommand: args.testCommand,
+          integrationCommand: args.integrationCommand,
+          apiE2eCommand: args.apiE2eCommand,
+          apiE2eRequiredEnv: args.apiE2eRequiredEnv,
+          browserE2eCommand: args.browserE2eCommand,
+          benchmarkCommand: args.benchmarkCommand,
+          prWatch: args.prWatch,
+          codeWatch: args.codeWatch,
+          codeIntervalMinutes: args.codeIntervalMinutes,
+        })
+        if (mode === 'generate') {
+          const queued = service.queueBootstrapGenerate({
+            trigger: 'chat', focus: args.focus, projectId: project.id,
+          })
+          if (!queued) throw new Error('Could not queue a project-loader generation run')
+          return runResult('bootstrap', queued, {
+            projectId: project.id,
+            bootstrap: service.getBootstrap(project.id).bootstrap,
+            note: `The project-loader conversation is opening for project "${project.name}". It will write a reusable script and retain it as a project asset. Use action status with runId to check it; do not wait for it in this turn.`,
+          })
+        }
+        const credentials = readTemporaryCredentials(args.credentialFile)
+        const queued = service.queueBootstrapExecute({
+          trigger: 'chat', projectId: project.id, credentials,
+        })
+        if (!queued) throw new Error('Could not queue the project-loader script')
+        if (args.wait !== true) {
+          return runResult('bootstrap', queued, {
+            projectId: project.id,
+            bootstrap: service.getBootstrap(project.id).bootstrap,
+            note: `The saved project-loader script is running for project "${project.name}". Use action status with runId to check it.`,
+          })
+        }
+        const waited = await service.waitForRun(queued.id, {
+          timeoutMs: args.maxWaitSeconds * 1000, signal: exec?.signal,
+        })
+        const run = waited.run ?? service.getRun(queued.id)
+        return runResult('bootstrap', run, {
+          projectId: project.id, timedOut: waited.timedOut, bootstrap: service.getBootstrap(project.id).bootstrap,
+        })
       }
       if (args.action === 'regression') {
         const sessionId = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
@@ -692,6 +777,10 @@ export async function apply(ctx, rawConfig = {}) {
           const projectId = url.searchParams.get('projectId')?.trim() || undefined
           json(res, 200, service.getTestCases(projectId)); return
         }
+        if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'bootstrap') {
+          const projectId = url.searchParams.get('projectId')?.trim() || undefined
+          json(res, 200, service.getBootstrap(projectId)); return
+        }
         if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'test-cases' && tailPath[1] === 'run') {
           const body = await readBody(req)
           const suite = typeof body?.suite === 'string' ? body.suite.trim() : 'unit'
@@ -737,6 +826,30 @@ export async function apply(ctx, rawConfig = {}) {
             run = action === 'generate'
               ? service.queueGenerate({ trigger: 'sidebar', type, focus: typeof body.focus === 'string' ? body.focus : '', projectId })
               : service.queueVerify({ trigger: 'sidebar', type, projectId })
+          }
+          json(res, 200, { run, state: service.getState() }); return
+        }
+        if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'bootstrap' && tailPath[1] === 'run') {
+          const body = await readBody(req)
+          const action = body?.action ?? 'generate'
+          if (!['generate', 'verify'].includes(action)) {
+            throw new RouteError(400, 'bootstrap action must be generate or verify')
+          }
+          const projectId = typeof body?.projectId === 'string' && body.projectId.trim()
+            ? body.projectId.trim() : undefined
+          let run
+          if (action === 'generate') {
+            run = service.queueBootstrapGenerate({
+              trigger: 'sidebar', focus: typeof body.focus === 'string' ? body.focus : '', projectId,
+            })
+          } else {
+            if (body?.credentials !== undefined
+              && (!body.credentials || typeof body.credentials !== 'object' || Array.isArray(body.credentials))) {
+              throw new RouteError(400, 'bootstrap credentials must be an object keyed by credential id')
+            }
+            run = service.queueBootstrapExecute({
+              trigger: 'sidebar', projectId, credentials: body?.credentials ?? null,
+            })
           }
           json(res, 200, { run, state: service.getState() }); return
         }

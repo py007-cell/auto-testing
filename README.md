@@ -1,6 +1,6 @@
 # auto-testing
 
-一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试用例目录、测试资产和测试日志；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试和回归测试。可选的覆盖率门禁会解析机器可读覆盖率报告，记录结构化覆盖率并在低于项目阈值时让运行失败。集成、API E2E 和浏览器 E2E 生成会先写入计划，并由宿主独立复跑命令；性能基准会先写入固定负载和预算计划。测试用例目录由生成流程维护，侧边栏按测试流程和功能模块管理用例，并支持通过提示词生成或修改用例。
+一个面向 DeepSeek Harness（DSH）的自动化测试插件。它借鉴 Superagent 的侧边栏形态：支持**本地项目**和 **GitHub 项目**，每个项目独立保存设置、运行记录、测试用例目录、测试资产和测试日志；支持一次点击生成可复用的项目装载脚本，并在源码或本地环境消失后自动重新装载；在对话里发起测试会在当前对话继续执行，侧边栏的生成按钮会新开测试对话；可选定期检查本地代码变化，GitHub 项目还可以在每个新的 PR 提交上自动运行单元测试和回归测试。可选的覆盖率门禁会解析机器可读覆盖率报告，记录结构化覆盖率并在低于项目阈值时让运行失败。集成、API E2E 和浏览器 E2E 生成会先写入计划，并由宿主独立复跑命令；性能基准会先写入固定负载和预算计划。测试用例目录由生成流程维护，侧边栏按测试流程和功能模块管理用例，并支持通过提示词生成或修改用例。
 
 > **当前阶段：单元测试、集成测试、API E2E、浏览器 E2E、性能基准、覆盖率门禁和回归测试。** 回归测试优先使用项目已有的确定性回放命令；没有套件时由对话建立测试套件和影响面清单。集成、API E2E 和浏览器 E2E 通过侧边栏或对话手动生成/验证，生成时先生成机器可读场景计划，完成后由宿主独立复跑命令。性能基准生成时先声明固定合成负载、采样和预算，命令必须在超预算时失败并由宿主复跑。PR 监听会运行已启用的单元测试与回归回放；回归按影响面选择用例，无法安全选择时回退全量。PR 监听和本地代码变化检查暂不触发集成、API E2E、浏览器 E2E 或基准测试。组合测试和会话快照尚未实现。
 
@@ -9,6 +9,7 @@
 ## 它做什么
 
 - **多项目侧边栏**：本地项目和 GitHub 项目都可以登记，GitHub 仓库可选。每个项目独立保存目录、单元/集成/API E2E/浏览器 E2E/基准测试命令及其配置、回归命令、PR 开关、本地代码检查开关/间隔、运行记录、测试资产和测试日志。面板按 **概览 / 套件 / 时机 / 历史 / 资产 / 设置** 分区；单元测试、集成测试、API E2E、浏览器 E2E、性能基准和回归测试都可直接生成或运行，定时触发以禁用占位保留。
+- **一次装载、自动复用**：在「资产」页先选择项目，再点击 **装载项目**。首次会生成并保存一个可重复执行的环境装配脚本（默认 PowerShell；POSIX 为 bash），由它安装运行时和依赖、初始化/迁移、启动并验证本地登录。脚本和登录字段作为项目资产保存在状态目录中；源码目录或本地环境被删除、重新下载后，插件会自动复用该脚本。需要本地账号密码时，侧边栏会提示输入；凭据只传给当次运行，不写入状态、日志或命令。详细说明见“项目装载（Bootstrap）”。
 - **对话中登记本地项目并生成测试**：在对话里要求助手测试当前项目，或给刚完成的本地功能补测试时，助手调用 `auto_testing` 的 `unit`、`integration`、`api_e2e`、`browser_e2e` 或 `benchmark` 动作。插件会按当前对话工作目录或显式目录自动登记本地项目、选中它，并把测试任务排队到**当前对话的下一轮**继续执行，不新开对话窗口。侧边栏的生成按钮仍会新建测试对话。
 - **本地代码变化检查（可选）**：每个项目可以设置 1–1440 分钟的检查间隔；首次启用只建立快照基线，之后发现本地源码新增、修改或删除时，新开一个测试对话并在提示词中附上变更摘要，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化继续由 PR 监听处理。
 - **测试用例资产**：每个项目维护 `docs/testing/test-cases.json`（version 1）作为用例目录。每个用例记录测试流程、功能模块、标题、功能说明、代码位置（文件 + 稳定测试名 + 行号）、前置条件/步骤、期望输出、标签和来源。侧边栏“资产”页把“测试文件”改为“测试用例”，默认按 **测试流程 → 功能模块** 分组，也可切换为 **功能模块 → 测试流程**；用例行显示功能说明，展开后显示代码位置和用例逻辑/期望输出。
@@ -52,6 +53,8 @@
 3. 点击 **保存设置**。如果开启了 PR 监听，保存时会把当前已经打开的 PR 记录为基线，这些 PR 不会立即运行；之后新开的 PR 或新的提交会运行。开启本地代码检查时，保存会建立当前源码基线，不立即触发对话。
 4. 在面板点击对应的生成或运行按钮会新开对应的测试对话（或直接运行）；在对话里要求助手调用 `auto_testing` 时，任务会在当前对话继续执行，不新开窗口。真实项目可以直接在对话里说：“这是一个本地项目，帮我测试刚完成的功能”；插件会自动登记该目录并选中项目。
 
+首次使用某个项目时，在 **资产** 页选择该项目，然后点击 **装载项目**。此后安装、启动和重新下载后的复用会自动进行；若装载脚本声明了本地登录字段，侧边栏会在执行前提示输入账号密码。
+
 ## 在对话里使用
 
 `auto_testing` 工具的动作：
@@ -63,6 +66,7 @@
 | `api_e2e` | 生成 API E2E，写场景计划、suite 文档和结果；宿主校验场景覆盖、生产源码保护并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
 | `browser_e2e` | 生成真实浏览器 E2E，写 browser 场景计划、suite 文档和结果；宿主追踪浏览器入口并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
 | `benchmark` | 生成性能基准，写固定负载、采样和预算计划；宿主校验指标/预算并独立复跑 | `focus`；`directory`；`wait` 被忽略 |
+| `bootstrap` | 首次生成项目装载脚本，或执行已保存的装载脚本；生成会新开装载对话，完成后宿主自动执行脚本；脚本保存为项目资产 | `mode`：`generate`（默认）或 `verify`；`directory`/`projectId`；`focus`；`verify` 时可用 `credentialFile` 指向临时凭据 JSON；`wait`（生成忽略；verify 默认不等待，传 `true` 才等待） |
 | `test_cases` | 为某个功能模块生成/补充用例，或修改选中的用例；更新测试、文档和 `docs/testing/test-cases.json`，宿主校验用例保留规则并复跑对应套件 | `suite`（必填）；`focus`（提示词，必填）；生成用 `module`；修改用 `caseIds`（最多 30 个）；`wait` 被忽略 |
 | `verify` | 在当前本地工作树直接运行现有测试命令；`type` 默认 `unit` | `type: "unit" \| "integration" \| "api_e2e" \| "browser_e2e" \| "benchmark"`；`directory` 可选；`wait`，`maxWaitSeconds` |
 | `regression` | 生成/回放/录制/刷新回归测试；`generate` 排队到当前对话，`verify` 运行只读回放，`record`/`refresh` 需要显式确认 | `mode`：`generate`/`verify`/`record`/`refresh`，省略时已有回放命令则 `verify`，否则 `generate`；`confirm`；`focus` |
@@ -124,6 +128,67 @@
 `unit`、`integration`、`api_e2e`、`browser_e2e`、`benchmark` 或 `test_cases` 从对话触发时不会新建对话：工具立即返回运行 ID 和 `running`/`queued` 状态，并把测试任务作为一条插件来源的消息排队到**当前对话的下一轮**；当前回复结束后，同一个助手继续在该对话中写测试、运行测试和写文档。`wait` 参数对这些生成动作都会被忽略；`sessionId` 是当前对话。侧边栏生成按钮仍创建独立对话，本地代码变化触发也会新开对话；PR 运行继续在独立 worktree 中直接验证，不新建对话。
 
 `verify` 默认等待命令完成，可传 `wait:false` 在排队后返回；`maxWaitSeconds` 默认 600 秒，等待超时后运行仍会继续。`unit` 的结果最终会包含项目、测试文件、测试命令、通过/失败/总数、测试文档路径；本地代码变化对话若判断无需测试，会以 `skipped` 结束并给出原因。`integration` 生成运行的结果包含计划路径、方案覆盖、场景列表、独立复跑结果和证据，只有宿主复跑通过且结果如实报告通过时才会标记为 `passed`。
+
+## 项目装载（Bootstrap）
+
+项目装载用于把一个还没准备好的源码目录变成可开发、可启动、可验证的项目。第一次点击“装载项目”后，插件不再需要重复生成环境准备步骤；保存下来的脚本会在源码或本地环境缺失时自动复用。
+
+### 首次装载
+
+1. 在侧边栏 **资产** 页先选择项目，再点击 **装载项目**。资产页的项目选择器会过滤下面的所有资产；没有选中项目时不会显示任何资产。
+2. 插件排队一次 `bootstrap` 生成运行，并新开一个标准 DSH 对话。装载助手会阅读项目文档、安装脚本、包管理器和登录配置，写出一个可重复执行的环境装配脚本，并在对话结果中声明脚本路径、目标平台、shell、登录字段和说明。
+3. Host 校验并保存脚本。脚本必须位于项目内（推荐 `scripts/auto-testing/bootstrap.ps1`；POSIX 为 `.sh`），不能位于依赖/构建目录。Host 把脚本内容复制到状态目录 `bootstrap/<project-id>/<script-name>`，并把路径、平台、shell、哈希、大小、登录字段和最近运行状态写入项目的 `bootstrap` 字段。
+4. 脚本作为 **装载脚本** 资产显示在资产页，可从资产页或装载卡片查看。即使源码目录被删除，状态目录中的脚本仍保留。
+5. 如果没有登录要求，Host 在生成完成后自动执行脚本；如果需要本地登录（例如 CoPaw 的本地 Web 账号），项目进入 `awaiting_login`，资产页会显示账号/密码表单。输入后 Host 才开始执行脚本。
+6. 点击重新生成脚本时，装载助手应在项目已记录的脚本路径上原地替换；Host 只对该已记录路径豁免生产源码保护，仍会拒绝其他既有生产源码的文件改动。
+
+### 脚本契约
+
+- 脚本运行在当前平台：Windows 使用兼容 Windows PowerShell 5.1 的 `.ps1`，由 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <script> -ProjectRoot <project>` 调用；POSIX 使用 `.sh`，由 `bash`/`sh` 加 `--project-root <project>` 调用。
+- 脚本必须从参数或脚本位置推导项目根，不能硬编码原目录；从其他位置复制脚本并重新下载源码后也要能运行。
+- 脚本应幂等：检测/安装运行时与工具、按锁文件安装依赖、创建或迁移环境、执行项目初始化和迁移、启动服务并检查就绪。项目不需要常驻服务时，也应完成文档化的构建或启动检查。
+- 脚本不得永久修改用户的 PATH、shell profile、注册表或其他每用户配置使其指向项目内路径；如果项目官方安装器会这样修改，脚本必须在成功退出前记录并恢复原值，避免删除源码后留下失效的全局路径。
+- Windows PowerShell 5.1 的 `Expand-Archive` 对 MAX_PATH 敏感；解压 Node.js/Python 等大型依赖压缩包时应使用短的临时目录（例如 `%TEMP%` 下的短名），不要使用带长 GUID 的深层 staging 路径，并在解压后清理临时目录。
+- Windows PowerShell 5.1 会把没有 BOM 的 UTF-8 项目脚本按 ANSI 解析；含非 ASCII 注释的官方 `install.ps1` 直接执行可能报语法错误。装载脚本应按 UTF-8 读取并执行带 UTF-8 BOM 的临时副本（或使用子进程 `powershell.exe -File`），并保留退出码和清理流程。
+- 如果 DSH 沙箱把工作区内可执行文件标为低完整性，Node/Vite/esbuild 可能无法在用户 TEMP 中创建或删除临时文件（例如 `[vite:define] remove ... Access is denied`）。此时应把 `TEMP`/`TMP`/`TMPDIR` 指向项目内短的临时目录运行构建，结束后清理并恢复原值。
+- 所有成功步骤完成后，脚本必须重写项目根下的 `.auto-testing/bootstrap-ready.json`。Host 会在执行前删除旧标记，并在执行后用退出码 0 且该标记存在作为成功条件；这样旧的“已就绪”状态不会被误用。
+- 脚本应把进度写到 stdout/stderr；失败时必须非零退出。日志和结果中不能出现明文凭据。
+- Host 会拒绝装载任务对既有生产源码文件的修改，也会在执行脚本后再次比较生产源码快照；依赖、构建和 `.auto-testing` 等生成目录不计入源码守卫。
+
+### 登录与凭据
+
+脚本结果中的 `login.fields` 声明需要的字段，每个字段有 `id`、标签、是否 secret 和宿主环境变量名（默认以 `AUTO_TESTING_BOOTSTRAP_` 开头）。脚本优先读取该环境变量；人工直接运行时再提示隐藏输入（PowerShell `Read-Host -AsSecureString`，POSIX `read -s`）。Host 只在当前运行期间把值放进子进程环境，不使用命令行参数，不写入 `state.json`、运行记录、报告、日志或 `result.json`，并会在保存 stdout/stderr 前按声明脱敏 secret 字段。凭据映射在运行结束时删除，失败重试时需要重新输入。
+
+侧边栏表单是交互用户的默认入口。自动化调用 `bootstrap` 的 `verify` 模式时，可以用 `credentialFile` 指向一个临时 JSON 对象（字段 id 为 key）；Host 只在运行开始时读取，兼容 Windows PowerShell 常见的 UTF-8 BOM，文件路径和内容都不会持久化。推荐在验证成功后立即删除临时文件。不要通过对话参数传递密码。
+
+### 自动复用
+
+- 首次成功执行后，`bootstrap.auto=true`。Host 每 5 秒检查一次各项目的源码目录和就绪标记。
+- 源码目录被删除时状态变为 `source_missing`；目录恢复且就绪标记缺失时，脚本会被识别为需要重新装载。没有登录要求时会排队一个 `trigger=auto` 的验证运行；有登录要求时会再次进入 `awaiting_login`，由侧边栏提示凭据。
+- 装载失败会把项目标记为失败并暂停自动重试（`autoBlocked=true`），避免对同一损坏环境反复启动重装。用户可在侧边栏重试或重新生成脚本；成功执行会清除暂停状态。首次生成脚本仍然只能由用户点击“装载项目”触发，插件不会在没有任何脚本的情况下自行生成。
+- 脚本、源码目录、标记和运行日志都按项目隔离；切换项目不会看到其他项目的装载资产。
+
+### 工具调用示例
+
+首次生成装载脚本：
+
+```json
+{ "action": "bootstrap", "directory": "C:\\work\\CoPaw", "focus": "启用本地 Web 认证，并验证账号密码登录" }
+```
+
+执行已保存的脚本（凭据文件只在启动时读取）：
+
+```json
+{ "action": "bootstrap", "mode": "verify", "projectId": "project-...", "credentialFile": "C:\\temp\\local-loader-credentials.json" }
+```
+
+临时凭据文件示例（不要提交或长期保存）：
+
+```json
+{ "username": "local-test-user", "password": "<one-time local test password>" }
+```
+
+`bootstrap` 生成始终立即返回；`verify` 默认不等待，传 `wait: true` 可在 `maxWaitSeconds` 内等待结果。装载脚本执行超时上限为 60 分钟，日志和结果会出现在历史中。宿主在装载脚本进程退出并短暂排空输出管道后按退出码结算，即使脚本启动的常驻服务仍继承着 stdout/stderr 管道也不等待其结束；服务日志和 PID 记录仍由脚本写入 `.auto-testing/bootstrap-ready.json`。
 
 ## 示例：Python agent 的单元测试与覆盖率
 
@@ -366,7 +431,7 @@ $DSH_HOME/state/auto-testing/<profile>/
   worktrees/<run-id>/        # PR 验证期间的临时 worktree
 ```
 
-`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、单元/集成/API E2E/浏览器 E2E/基准测试命令、API 必需环境变量名、运行类型、覆盖率设置、回归设置与最近验证状态、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。运行记录中的 `testFiles`、`unitDocPath`、`integrationDocPath`、`suiteDocPath`、`planPath`、`planArtifactPath`、`harnessFiles`、`reportPath`、`resultPath`、`coveragePath`、`stdoutLogPath`、`stderrLogPath` 和测试用例目录快照 `testCaseCatalog.artifactPath` 是可追溯的运行资产；资产查看接口只允许读取该次运行登记过的文件。测试用例的长期来源是项目中的 `docs/testing/test-cases.json`，侧边栏从 `GET /auto-testing/api/test-cases` 获取合并了模板元数据与静态发现的视图，Host 把最后一次解析结果缓存到状态目录的 `test-cases/<project-id>.json`。运行摘要还会记录 `testCaseTask`（作用域、模式、目标模块或用例）和 `testCaseCatalog`（路径、哈希、数量、运行目录快照）。回归运行记录命令类型、全量/选测、选中的测试、影响面原因、fixture 变更和意外写入；集成/API E2E/浏览器 E2E 生成记录计划哈希、场景结果、Host 复跑日志和证据；基准运行记录指标、预算、样本数、环境信息和 Host 复跑日志。这些内容在 `result.json` 和 `report.md` 中可追溯。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
+`state.json` 保存多项目配置、每个项目的本地目录、可选仓库、单元/集成/API E2E/浏览器 E2E/基准测试命令、API 必需环境变量名、运行类型、覆盖率设置、回归设置与最近验证状态、项目装载状态、PR 基线、本地代码快照状态，以及带 `projectId` 的运行摘要；不保存 GitHub token 或模型密钥。项目装载状态记录脚本路径/平台/shell/哈希/大小、登录字段（标签、id、环境变量名）、`auto`、`autoBlocked`、状态和最近错误，不保存任何凭据值。装载脚本副本保存在状态目录 `bootstrap/<project-id>/<script-name>`，运行时的就绪标记是项目根下的 `.auto-testing/bootstrap-ready.json`。运行记录中的 `testFiles`、`unitDocPath`、`integrationDocPath`、`suiteDocPath`、`planPath`、`planArtifactPath`、`harnessFiles`、`reportPath`、`resultPath`、`coveragePath`、`stdoutLogPath`、`stderrLogPath` 和测试用例目录快照 `testCaseCatalog.artifactPath` 是可追溯的运行资产；资产查看接口只允许读取该次运行登记过的文件。测试用例的长期来源是项目中的 `docs/testing/test-cases.json`，侧边栏从 `GET /auto-testing/api/test-cases` 获取合并了模板元数据与静态发现的视图，Host 把最后一次解析结果缓存到状态目录的 `test-cases/<project-id>.json`。装载脚本的资产内容通过 `GET /auto-testing/api/bootstrap` 和侧边栏“装载脚本”资产查看；凭据只存在于当次运行的进程环境中。运行摘要还会记录 `testCaseTask`（作用域、模式、目标模块或用例）和 `testCaseCatalog`（路径、哈希、数量、运行目录快照）。回归运行记录命令类型、全量/选测、选中的测试、影响面原因、fixture 变更和意外写入；集成/API E2E/浏览器 E2E 生成记录计划哈希、场景结果、Host 复跑日志和证据；基准运行记录指标、预算、样本数、环境信息和 Host 复跑日志。这些内容在 `result.json` 和 `report.md` 中可追溯。从对话触发的测试把临时结果写到当前会话工作区的 `.auto-testing/<run-id>/result.json`，插件读取后复制进 `runs/<run-id>/` 并清理临时文件。
 
 ## 配置项
 
@@ -394,6 +459,7 @@ bundle 行 `auto-testing` 的 `config` 支持（都可省略）：
 
 - 本插件会执行本地测试命令，测试代码本身是任意代码；请只对可信目录启用。本地项目不需要 GitHub 或 `gh`。
 - API E2E 的 `apiE2eRequiredEnv` 只保存变量名；宿主只检查存在性，不读取或持久化值。测试助手被要求从环境或项目已有测试配置读取凭据，不把凭据写入仓库、日志、fixture 或结果。浏览器 E2E 和性能基准也不应在资源或输出中记录凭据、用户数据或未知网络内容。
+- 项目装载脚本会安装依赖、启动服务并可能执行项目提供的安装程序，权限和风险等同于在本地手动运行这些命令；请只装载可信源码。Host 会把装载对话提升为 `danger-full-access` 以完成本地安装，生成后校验生产源码未变，并在每次执行脚本后再次校验。装载结果声明为 secret 的凭据值不会写入状态、日志、报告或命令参数；`credentialFile` 仅是自动化运行的临时输入，调用方应在成功后删除。
 - PR 检查使用本机已登录的 GitHub CLI 读取 GitHub 数据。拉取 PR head 时，插件会用本机 `gh` 的登录态（如果有）为 `https://github.com` 请求加请求头；token 只在子进程内存环境中使用，不写入插件状态或日志。
 - 每个开启监听的 GitHub 项目默认每 60 秒检查一次（允许 15–3600 秒），不是 webhook。DSH 或插件关闭期间发生的 PR 变更会在下一次成功检查时比较 headSha 后补跑。
 - PR 检查只覆盖打开的 PR；合并/关闭后从跟踪集合中移除，所以重开同一个 PR 会重新触发。
@@ -415,6 +481,7 @@ src/core.js               纯函数：项目/本地项目规范化、旧状态�
 src/integration.js        集成/API E2E/浏览器 E2E 的计划/结果/schema 校验、场景覆盖核对
 src/benchmark.js          基准计划/结果/预算比较、指标覆盖与报告合并
 src/test-cases.js         测试用例目录校验、测试声明发现、目录/发现合并、状态缓存与生成提示词作用域
+src/bootstrap.js          装载脚本路径/结果校验、登录字段契约、凭据环境映射与脱敏
 src/coverage.js           覆盖率报告解析（Istanbul/coverage.py/LCOV）、报告发现与阈值门禁
 src/regression.js         回归命令识别、设置校验、影响面清单、PR 选测与安全回退
 src/code-watch.js         本地源码快照、变化分类与 diff 摘要
@@ -506,6 +573,7 @@ GitHub Actions 现在包含两个 job：`unit` 运行插件的 Node 单元测试
 - [x] API E2E：计划/场景/证据、必需环境变量预检、生产源码保护与宿主独立复跑
 - [x] 浏览器 E2E：真实浏览器入口、场景计划/证据、确定性边界与宿主独立复跑
 - [x] 性能基准：固定合成负载、采样/预算计划、指标记录与宿主独立复跑
+- [x] 项目装载：一次点击生成可复用装配脚本、登录字段与凭据脱敏、源码/环境删除后自动复用
 - [ ] 组合测试
 - [ ] 会话快照专用适配器/引擎
 - [ ] PR 全套测试矩阵与结果汇总

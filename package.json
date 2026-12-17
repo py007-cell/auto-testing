@@ -2,7 +2,7 @@
   "name": "auto-testing",
   "version": "0.1.0",
   "private": true,
-  "description": "Automated unit, integration, API e2e, browser e2e, benchmark and regression testing for local and GitHub projects: a multi-project sidebar, same-conversation chat follow-ups, plan and budget validation with independent Host reruns, API credential preflight, real-browser scenarios, recorded replay/record/refresh fixtures, PR impact selection, optional local code-change checks, a managed test-case catalog with suite/module grouping and scoped AI generation, and per-project test assets and logs.",
+  "description": "Automated project loading and unit, integration, API e2e, browser e2e, benchmark and regression testing for local and GitHub projects: reusable per-project bootstrap scripts with interactive login prompts and automatic reuse, a multi-project sidebar, same-conversation chat follow-ups, plan and budget validation with independent Host reruns, API credential preflight, real-browser scenarios, recorded replay/record/refresh fixtures, PR impact selection, optional local code-change checks, a managed test-case catalog with suite/module grouping and scoped AI generation, and per-project test assets and logs.",
   "license": "MIT",
   "type": "module",
   "exports": {

@@ -206,11 +206,15 @@ window.__ModuleLoader__.load({
       'type.browser_e2e': '浏览器 E2E',
       'type.benchmark': '性能基准',
       'type.regression': '回归测试',
+      'type.bootstrap': '项目装载',
       'trigger.chat': '对话',
       'trigger.chatInline': '当前对话',
       'trigger.change': '代码变化',
       'trigger.sidebar': '侧边栏',
       'trigger.pr': 'PR #{number}',
+      'trigger.auto': '自动',
+      'bootstrap.modeGenerate': '生成装载脚本',
+      'bootstrap.modeVerify': '执行装载脚本',
       'status.queued': '排队中',
       'status.running': '运行中',
       'status.passed': '通过',
@@ -234,13 +238,22 @@ window.__ModuleLoader__.load({
       'run.stderr': '错误输出',
       'run.reportPath': '运行报告',
       'assets.title': '测试资产',
-      'assets.description': '当前项目的测试用例、测试文档、测试计划、运行报告和覆盖率数据。用例按测试流程和功能模块管理。',
-      'assets.empty': '当前项目还没有测试资产。生成或验证测试后，这里会列出测试用例、测试文档、测试计划、报告和覆盖率数据。',
+      'assets.description': '先选择项目；下面只显示该项目的装载脚本、测试用例、测试文档、测试计划、运行报告和覆盖率数据。',
+      'assets.empty': '当前项目还没有测试资产。生成或验证测试后，这里会列出装载脚本、测试用例、测试文档、测试计划、报告和覆盖率数据。',
+      'assets.projectLabel': '项目',
+      'assets.projectHint': '先选择项目，下面只显示该项目的资产。',
+      'assets.selectProject': '请先选择一个项目，再查看它的测试资产。',
+      'assets.noProjects': '还没有项目。请在「设置」中创建项目后，再查看资产。',
+      'assets.goSettings': '去设置',
       'assets.testCases': '测试用例',
       'assets.testDocs': '测试文档',
       'assets.reports': '运行报告',
       'assets.coverage': '覆盖率数据',
       'assets.plan': '测试计划',
+      'assets.loaderScripts': '装载脚本',
+      'assets.loaderScriptsEmpty': '尚未生成装载脚本',
+      'assets.loaderScript': '装载脚本',
+      'assets.loaderScriptDescription': '项目环境装配脚本',
       'assets.view': '查看',
       'assets.viewFor': '查看 {name}',
       'assets.viewerTitle': '测试资产查看',
@@ -248,6 +261,48 @@ window.__ModuleLoader__.load({
       'assets.loading': '加载中…',
       'assets.truncated': '文件较大，仅显示前 512 KB。',
       'assets.file': '文件',
+      'bootstrap.title': '项目装载',
+      'bootstrap.description': '首次装载会生成并保存可复用的环境装配脚本，并自动安装依赖、初始化、启动和验证本地登录。脚本会保留在项目资产中；重新下载源码或环境被删除后会自动复用。',
+      'bootstrap.load': '装载项目',
+      'bootstrap.loading': '正在启动…',
+      'bootstrap.firstLoadHint': '首次点击“装载项目”即可；之后的安装和重复装载会自动进行。需要本地登录时，这里会提示输入账号密码。',
+      'bootstrap.generateAgain': '重新生成脚本',
+      'bootstrap.execute': '执行装载脚本',
+      'bootstrap.retry': '重试执行',
+      'bootstrap.retryLogin': '重新输入凭据并重试',
+      'bootstrap.loginTitle': '输入本地登录凭据',
+      'bootstrap.loginDescription': '装载脚本需要以下凭据。凭据只传给本次运行，不会保存或写入日志。',
+      'bootstrap.loginSubmit': '登录并装载',
+      'bootstrap.credentialsRequired': '请填写所有必需的凭据。',
+      'bootstrap.status.not_loaded': '尚未装载',
+      'bootstrap.status.generating': '正在生成装载脚本…',
+      'bootstrap.status.script_ready': '脚本已生成，等待执行',
+      'bootstrap.status.awaiting_login': '等待登录凭据',
+      'bootstrap.status.running': '正在装载…',
+      'bootstrap.status.ready': '已装载',
+      'bootstrap.status.failed': '装载失败',
+      'bootstrap.status.source_missing': '源码目录不存在，等待重新下载',
+      'bootstrap.viewScript': '查看装载脚本',
+      'bootstrap.scriptPath': '装载脚本：{path}',
+      'bootstrap.readyAt': '上次装载：{time}',
+      'bootstrap.auto': '重新下载后自动装载',
+      'bootstrap.autoPaused': '自动装载已在失败后暂停，请检查错误并重试。',
+      'bootstrap.lastError': '失败原因',
+      'bootstrap.notes': '脚本说明',
+      'bootstrap.scriptMissing': '已保存的装载脚本文件不存在，请重新生成脚本。',
+      'bootstrap.loginRequiredHint': '脚本声明了本地登录步骤，请先填写凭据。',
+      'bootstrap.runActive': '正在执行项目装载：{title}',
+      'bootstrap.generatingRun': '正在生成装载脚本：{title}',
+      'bootstrap.noScript': '还没有装载脚本。',
+      'bootstrap.autoReuse': '自动复用已启用',
+      'bootstrap.autoReuseOff': '自动复用已关闭',
+      'bootstrap.loadStarted': '已开始生成项目装载脚本。',
+      'bootstrap.executeStarted': '已开始执行装载脚本。',
+      'bootstrap.regenerateStarted': '已开始重新生成装载脚本。',
+      'bootstrap.regenerateConfirm': '重新生成会替换已保存的装载脚本，并重新建立环境。继续？',
+      'bootstrap.regenerateHint': '如项目安装流程发生变化，可重新生成脚本。',
+      'bootstrap.scriptAsset': '装载脚本',
+      'bootstrap.loginPromptLater': '脚本执行前会在这里提示输入凭据。',
       'cases.managerTitle': '测试用例库',
       'cases.searchLabel': '搜索测试用例',
       'cases.searchPlaceholder': '搜索功能、模块、代码位置或期望输出',
@@ -595,11 +650,15 @@ window.__ModuleLoader__.load({
       'type.browser_e2e': 'Browser e2e',
       'type.benchmark': 'Performance benchmarks',
       'type.regression': 'Regression tests',
+      'type.bootstrap': 'Project load',
       'trigger.chat': 'Conversation',
       'trigger.chatInline': 'This conversation',
       'trigger.change': 'Code change',
       'trigger.sidebar': 'Sidebar',
       'trigger.pr': 'PR #{number}',
+      'trigger.auto': 'Auto',
+      'bootstrap.modeGenerate': 'Generate loader script',
+      'bootstrap.modeVerify': 'Run loader script',
       'status.queued': 'Queued',
       'status.running': 'Running',
       'status.passed': 'Passed',
@@ -623,13 +682,22 @@ window.__ModuleLoader__.load({
       'run.stderr': 'Error output',
       'run.reportPath': 'Run report',
       'assets.title': 'Test assets',
-      'assets.description': 'Test cases, documents, plans, run reports and coverage data for this project. Cases are managed by test suite and functional module.',
-      'assets.empty': 'This project has no test assets yet. Test cases, documents, plans, reports and coverage data will appear here after generation or verification.',
+      'assets.description': 'Select a project first; below you will see only that project\'s loader script, test cases, documents, plans, run reports and coverage data.',
+      'assets.empty': 'This project has no test assets yet. The loader script, test cases, documents, plans, reports and coverage data will appear here after generation or verification.',
+      'assets.projectLabel': 'Project',
+      'assets.projectHint': 'Select a project to see its assets below.',
+      'assets.selectProject': 'Select a project first to view its test assets.',
+      'assets.noProjects': 'There are no projects yet. Create one in Settings, then return to Assets.',
+      'assets.goSettings': 'Go to Settings',
       'assets.testCases': 'Test cases',
       'assets.testDocs': 'Test documents',
       'assets.reports': 'Run reports',
       'assets.coverage': 'Coverage data',
       'assets.plan': 'Test plans',
+      'assets.loaderScripts': 'Loader script',
+      'assets.loaderScriptsEmpty': 'No loader script yet',
+      'assets.loaderScript': 'Loader script',
+      'assets.loaderScriptDescription': 'Project environment bootstrap script',
       'assets.view': 'View',
       'assets.viewFor': 'View {name}',
       'assets.viewerTitle': 'Test asset viewer',
@@ -637,6 +705,48 @@ window.__ModuleLoader__.load({
       'assets.loading': 'Loading…',
       'assets.truncated': 'The file is large; only the first 512 KB is shown.',
       'assets.file': 'File',
+      'bootstrap.title': 'Project loading',
+      'bootstrap.description': 'The first load generates and stores a reusable environment bootstrap script, then installs dependencies, initializes, starts and verifies local login automatically. The script remains a project asset and is reused after the checkout or local environment is deleted.',
+      'bootstrap.load': 'Load project',
+      'bootstrap.loading': 'Starting…',
+      'bootstrap.firstLoadHint': 'Click "Load project" once; installation and later reloads proceed automatically. When local login is needed, the form here prompts for the account and password.',
+      'bootstrap.generateAgain': 'Regenerate script',
+      'bootstrap.execute': 'Run loader script',
+      'bootstrap.retry': 'Retry',
+      'bootstrap.retryLogin': 'Retry with credentials',
+      'bootstrap.loginTitle': 'Enter local login credentials',
+      'bootstrap.loginDescription': 'The loader script needs the credentials below. They are passed only to this run and are never saved or written to logs.',
+      'bootstrap.loginSubmit': 'Log in and load',
+      'bootstrap.credentialsRequired': 'Fill in all required credentials.',
+      'bootstrap.status.not_loaded': 'Not loaded',
+      'bootstrap.status.generating': 'Generating loader script…',
+      'bootstrap.status.script_ready': 'Script ready to run',
+      'bootstrap.status.awaiting_login': 'Waiting for login credentials',
+      'bootstrap.status.running': 'Loading…',
+      'bootstrap.status.ready': 'Loaded',
+      'bootstrap.status.failed': 'Loading failed',
+      'bootstrap.status.source_missing': 'Checkout is missing; waiting for download',
+      'bootstrap.viewScript': 'View loader script',
+      'bootstrap.scriptPath': 'Loader script: {path}',
+      'bootstrap.readyAt': 'Loaded {time}',
+      'bootstrap.auto': 'Load automatically after re-download',
+      'bootstrap.autoPaused': 'Automatic loading paused after a failure. Review the error and retry.',
+      'bootstrap.lastError': 'Error',
+      'bootstrap.notes': 'Script notes',
+      'bootstrap.scriptMissing': 'The saved loader script file is missing. Regenerate the script.',
+      'bootstrap.loginRequiredHint': 'This loader declares a local login step. Enter credentials first.',
+      'bootstrap.runActive': 'Running project loader: {title}',
+      'bootstrap.generatingRun': 'Generating loader script: {title}',
+      'bootstrap.noScript': 'No loader script yet.',
+      'bootstrap.autoReuse': 'Automatic reuse is enabled',
+      'bootstrap.autoReuseOff': 'Automatic reuse is off',
+      'bootstrap.loadStarted': 'Loader generation started.',
+      'bootstrap.executeStarted': 'Loader script execution started.',
+      'bootstrap.regenerateStarted': 'Loader script regeneration started.',
+      'bootstrap.regenerateConfirm': 'Regenerating replaces the saved loader script and rebuilds the environment. Continue?',
+      'bootstrap.regenerateHint': 'Regenerate if the project installation flow changed.',
+      'bootstrap.scriptAsset': 'Loader script',
+      'bootstrap.loginPromptLater': 'A credential prompt appears here before the script runs.',
       'cases.managerTitle': 'Test-case library',
       'cases.searchLabel': 'Search test cases',
       'cases.searchPlaceholder': 'Search descriptions, modules, code locations or expected results',
@@ -884,6 +994,22 @@ window.__ModuleLoader__.load({
 .at-pre { margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto; border-radius: 10px; background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .at-assets { display: flex; flex-direction: column; gap: 10px; }
 .at-assets h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.at-assets-gate { display: flex; flex-direction: column; gap: 8px; }
+.at-asset-project { gap: 8px; padding: 14px 18px; }
+.at-asset-project .at-select { max-width: 440px; }
+.at-bootstrap { gap: 10px; }
+.at-bootstrap-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.at-bootstrap-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 72ch; }
+.at-bootstrap-status { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-bootstrap-active { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.at-bootstrap-script { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); }
+.at-bootstrap-script-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.at-bootstrap-script-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-bootstrap-login { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
+.at-bootstrap-login h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+.at-bootstrap-error, .at-bootstrap-notes { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.at-bootstrap .at-pre { max-height: 180px; }
+.at-bootstrap-script .at-code { overflow-wrap: anywhere; }
 .at-asset-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .at-asset-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; padding: 8px 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .at-asset-item:first-child { padding-top: 0; border-top: 0; }
@@ -1389,6 +1515,8 @@ window.__ModuleLoader__.load({
       const [caseAiSearch, setCaseAiSearch] = useState('')
       const [caseAiError, setCaseAiError] = useState('')
       const [caseAiBusy, setCaseAiBusy] = useState(false)
+      const [bootstrapCredentials, setBootstrapCredentials] = useState({})
+      const [bootstrapLoginOpen, setBootstrapLoginOpen] = useState(false)
       const caseIdRef = useRef('')
       const caseRequestRef = useRef(0)
       const viewerRef = useRef(null)
@@ -1429,6 +1557,16 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { setFocus('') }, [form.id])
       useEffect(() => { setPendingRegression('') }, [form.id])
+      useEffect(() => {
+        setBootstrapCredentials({})
+        setBootstrapLoginOpen(false)
+      }, [form.id])
+      useEffect(() => {
+        if (route.page !== 'assets') {
+          setBootstrapCredentials({})
+          setBootstrapLoginOpen(false)
+        }
+      }, [route.page])
       useEffect(() => {
         caseIdRef.current = ''
         setCaseView({ data: null, error: '', loading: false })
@@ -1732,12 +1870,89 @@ window.__ModuleLoader__.load({
       const regression = project?.regression ?? null
       const regressionConfigured = !!regression?.replayCommand
       const regressionVerified = !!project?.regressionState?.verifiedAt
+      const bootstrapState = project?.bootstrap ?? null
+      const bootstrapLoginFields = bootstrapState?.login?.required
+        ? (Array.isArray(bootstrapState.login.fields) ? bootstrapState.login.fields : [])
+        : []
+      const bootstrapActiveRun = runs.find(run =>
+        run.type === 'bootstrap' && (run.status === 'queued' || run.status === 'running'))
+      const bootstrapScript = bootstrapState?.script ?? null
       const repoPresent = form.repo.trim().length > 0
       const externalSelectedProject = dirty && !form.isNew && data?.selectedProjectId && data.selectedProjectId !== form.id
         ? (data.projects?.find(item => item.id === data.selectedProjectId) ?? null)
         : null
 
-      const summaryFor = run => (run && (run.mode !== 'verify' || run.type === 'regression' || run.type === 'integration') ? (run.summary ?? '') : '')
+      const setBootstrapCredential = (id, value) => {
+        setBootstrapCredentials(previous => ({ ...previous, [id]: value }))
+      }
+
+      const runBootstrap = async (action, credentials = null, options = {}) => {
+        if (busy || !project || dirty) return
+        setBusy(`bootstrap-${action}`)
+        setActionError('')
+        setNotice('')
+        try {
+          const payload = { projectId: project.id, action }
+          if (credentials) payload.credentials = credentials
+          await api('bootstrap/run', 'POST', payload)
+          setBootstrapCredentials({})
+          setBootstrapLoginOpen(false)
+          setNotice(t(action === 'generate'
+            ? (options.regenerate ? 'bootstrap.regenerateStarted' : 'bootstrap.loadStarted')
+            : 'bootstrap.executeStarted'))
+          state.refresh()
+        } catch (error) {
+          setActionError(`${t('run.failed')} ${messageOf(error, t)}`)
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const submitBootstrapLogin = event => {
+        event.preventDefault()
+        if (busy || !project || dirty || !bootstrapLoginFields.length) return
+        const credentials = {}
+        for (const field of bootstrapLoginFields) {
+          const value = bootstrapCredentials[field.id] ?? ''
+          if (!value) {
+            setActionError(t('bootstrap.credentialsRequired'))
+            return
+          }
+          credentials[field.id] = value
+        }
+        void runBootstrap('verify', credentials)
+      }
+
+      const openBootstrapScript = async () => {
+        if (!project || !bootstrapScript) return
+        const name = bootstrapScript.name || t('assets.loaderScript')
+        setViewer({
+          kind: 'bootstrap', bootstrapProjectId: project.id, runId: null, path: bootstrapScript.path,
+          title: name, loading: true, error: '', content: '', truncated: false,
+        })
+        if (route.page !== 'assets') setRoute(previous => ({ ...previous, page: 'assets' }))
+        try {
+          const value = await api(`bootstrap?projectId=${encodeURIComponent(project.id)}`, 'GET')
+          if (!value.script || value.script.missing) throw new Error(t('bootstrap.scriptMissing'))
+          setViewer(previous => (previous?.kind === 'bootstrap' && previous.bootstrapProjectId === project.id
+            ? {
+                kind: 'bootstrap', bootstrapProjectId: project.id, runId: null,
+                path: value.script.path ?? bootstrapScript.path, title: value.script.name || name,
+                loading: false, error: '', content: value.script.content ?? '', truncated: !!value.script.truncated,
+              }
+            : previous))
+        } catch (error) {
+          setViewer(previous => (previous?.kind === 'bootstrap' && previous.bootstrapProjectId === project.id
+            ? {
+                kind: 'bootstrap', bootstrapProjectId: project.id, runId: null, path: bootstrapScript.path,
+                title: name, loading: false, error: messageOf(error, t), content: '', truncated: false,
+              }
+            : previous))
+        }
+      }
+
+      const summaryFor = run => (run && (run.mode !== 'verify' || run.type === 'regression' || run.type === 'integration' || run.type === 'bootstrap')
+        ? (run.summary ?? '') : '')
 
       const detailsFor = run => {
         if (!run) return null
@@ -1942,6 +2157,7 @@ window.__ModuleLoader__.load({
         }
         if (run.trigger === 'chat') return run.inline ? t('trigger.chatInline') : t('trigger.chat')
         if (run.trigger === 'change') return t('trigger.change')
+        if (run.trigger === 'auto') return t('trigger.auto')
         return t('trigger.sidebar')
       }
 
@@ -1954,7 +2170,9 @@ window.__ModuleLoader__.load({
         const time = formatTime(run.finishedAt || run.startedAt || run.createdAt)
         return h('span', { className: 'at-run-meta' },
           h('span', null, t(`type.${run.type ?? 'unit'}`)),
-          h('span', null, t(`mode.${run.mode}`)),
+          h('span', null, run.type === 'bootstrap'
+            ? t(run.mode === 'generate' ? 'bootstrap.modeGenerate' : 'bootstrap.modeVerify')
+            : t(`mode.${run.mode}`)),
           h('span', null, trigger(run)),
           time ? h('span', null, time) : null,
           run.tests ? h('span', null, t('tests', run.tests)) : null,
@@ -2191,7 +2409,11 @@ window.__ModuleLoader__.load({
         run => (run.coveragePath ? [run.coveragePath] : []),
         (run, path) => `${run.title || baseName(path)} · ${t('coverage.details')}`,
       )
+      const loaderAssets = bootstrapScript
+        ? [{ key: 'bootstrap:loader', kind: 'bootstrap', runId: null, label: t('assets.loaderScript'), path: bootstrapScript.path }]
+        : []
       const assetGroups = [
+        { key: 'loader', title: t('assets.loaderScripts'), items: loaderAssets, count: loaderAssets.length },
         { key: 'cases', title: t('assets.testCases'), items: [], count: caseItems.length },
         { key: 'docs', title: t('assets.testDocs'), items: docAssets },
         { key: 'plans', title: t('assets.plan'), items: planAssets },
@@ -2200,14 +2422,17 @@ window.__ModuleLoader__.load({
       ]
       const selectedAssetGroup = assetGroups.find(group => group.key === assetCategory) ?? assetGroups[0]
 
-      const assetItem = asset => h('li', { className: 'at-asset-item', key: asset.path },
+      const assetItem = asset => h('li', { className: 'at-asset-item', key: asset.kind === 'bootstrap' ? asset.key : asset.path },
         h('div', { className: 'at-asset-info' },
           h('span', { className: 'at-asset-name' }, asset.label),
           h('code', { className: 'at-mono at-asset-path' }, asset.path)),
         h('button', {
           type: 'button', className: 'at-button at-outline',
           'aria-label': t('assets.viewFor', { name: asset.label }),
-          onClick: () => { void openAsset(asset.runId, asset.path, asset.label) },
+          onClick: () => {
+            if (asset.kind === 'bootstrap') { void openBootstrapScript(); return }
+            void openAsset(asset.runId, asset.path, asset.label)
+          },
         }, t('assets.view')))
 
       const assetViewer = viewer ? h('section', {
@@ -2228,6 +2453,138 @@ window.__ModuleLoader__.load({
         : viewer.error ? h('p', { className: 'at-alert', role: 'alert' }, viewer.error)
         : h('pre', { className: 'at-pre' }, viewer.content),
       viewer.truncated ? h('p', { className: 'at-footnote' }, t('assets.truncated')) : null) : null
+
+      const bootstrapHasScript = !!bootstrapScript
+      const bootstrapLoginNeeded = bootstrapLoginFields.length > 0
+      const bootstrapBusy = String(busy ?? '').startsWith('bootstrap')
+      const bootstrapStatusValue = bootstrapState?.status ?? 'not_loaded'
+      const bootstrapLoginVisible = bootstrapLoginNeeded
+        && !bootstrapActiveRun
+        && (bootstrapStatusValue === 'awaiting_login' || bootstrapStatusValue === 'failed' || bootstrapLoginOpen)
+      const bootstrapCanAct = !!project && !dirty && !bootstrapActiveRun && !busy
+      const bootstrapStatusLabel = t(`bootstrap.status.${bootstrapStatusValue}`)
+      const bootstrapDotStatus = bootstrapActiveRun?.status
+        ?? (bootstrapStatusValue === 'ready' ? 'passed'
+          : bootstrapStatusValue === 'failed' ? 'failed'
+            : bootstrapStatusValue === 'awaiting_login' || bootstrapStatusValue === 'script_ready' ? 'queued'
+              : bootstrapStatusValue === 'generating' || bootstrapStatusValue === 'running' ? 'running'
+                : 'cancelled')
+      const bootstrapActions = []
+      if (!bootstrapActiveRun) {
+        if (!bootstrapHasScript) {
+          bootstrapActions.push(h('button', {
+            key: 'load', type: 'button', className: 'at-button', disabled: !bootstrapCanAct,
+            onClick: () => { void runBootstrap('generate') },
+          }, bootstrapBusy ? h(Spin) : null, t('bootstrap.load')))
+        } else if (!bootstrapLoginVisible) {
+          if (bootstrapLoginNeeded) {
+            bootstrapActions.push(h('button', {
+              key: 'execute', type: 'button', className: 'at-button', disabled: !bootstrapCanAct,
+              onClick: () => setBootstrapLoginOpen(true),
+            }, t('bootstrap.execute')))
+          } else {
+            bootstrapActions.push(h('button', {
+              key: 'execute', type: 'button', className: 'at-button', disabled: !bootstrapCanAct,
+              onClick: () => { void runBootstrap('verify') },
+            }, bootstrapBusy ? h(Spin) : null,
+            t(bootstrapStatusValue === 'failed' ? 'bootstrap.retry' : 'bootstrap.execute')))
+          }
+        }
+        if (bootstrapHasScript) {
+          bootstrapActions.push(h('button', {
+            key: 'regenerate', type: 'button', className: 'at-button at-outline', disabled: !bootstrapCanAct,
+            title: t('bootstrap.regenerateHint'),
+            onClick: () => { void runBootstrap('generate', null, { regenerate: true }) },
+          }, t('bootstrap.generateAgain')))
+        }
+      }
+      const bootstrapLoginForm = bootstrapLoginVisible ? h('form', {
+        className: 'at-bootstrap-login', onSubmit: submitBootstrapLogin,
+      },
+      h('h3', null, t('bootstrap.loginTitle')),
+      h('p', { className: 'at-footnote' }, t('bootstrap.loginDescription')),
+      ...bootstrapLoginFields.map(field => h('div', { className: 'at-field', key: field.id },
+        h('label', { htmlFor: `at-bootstrap-credential-${field.id}` }, field.label || field.id),
+        h('input', {
+          id: `at-bootstrap-credential-${field.id}`,
+          className: 'at-input',
+          type: field.secret ? 'password' : 'text',
+          value: bootstrapCredentials[field.id] ?? '',
+          autoComplete: 'off',
+          spellCheck: false,
+          disabled: !!busy || dirty,
+          onChange: event => setBootstrapCredential(field.id, event.target.value),
+        }))),
+      h('p', { className: 'at-footnote' }, t('bootstrap.loginRequiredHint')),
+      h('div', { className: 'at-actions' },
+        h('button', {
+          type: 'submit', className: 'at-button', disabled: !!busy || dirty,
+        }, bootstrapBusy ? h(Spin) : null,
+        t(bootstrapStatusValue === 'failed' ? 'bootstrap.retryLogin' : 'bootstrap.loginSubmit')))) : null
+      const bootstrapCard = project ? h('section', {
+        className: 'at-card at-bootstrap', 'aria-labelledby': 'at-bootstrap-title',
+      },
+      h('div', { className: 'at-bootstrap-head' },
+        h('div', { className: 'at-bootstrap-copy' },
+          h('h2', { id: 'at-bootstrap-title' }, t('bootstrap.title')),
+          h('p', { className: 'at-footnote' }, t('bootstrap.description'))),
+        h('div', { className: 'at-bootstrap-status', role: 'status' },
+          h('span', { className: 'at-dot', 'data-status': bootstrapDotStatus, 'aria-hidden': 'true' }),
+          bootstrapActiveRun ? h(Spin) : null,
+          h('span', null, bootstrapActiveRun
+            ? t(`status.${bootstrapActiveRun.status}`)
+            : bootstrapStatusLabel))),
+      bootstrapHasScript ? null : h('p', { className: 'at-footnote' }, t('bootstrap.firstLoadHint')),
+      bootstrapActiveRun ? h('div', { className: 'at-bootstrap-active' },
+        h('span', null, bootstrapActiveRun.mode === 'generate'
+          ? t('bootstrap.generatingRun', { title: bootstrapActiveRun.title })
+          : t('bootstrap.runActive', { title: bootstrapActiveRun.title })),
+        sessionButton(bootstrapActiveRun)) : null,
+      bootstrapScript ? h('div', { className: 'at-bootstrap-script' },
+        h('div', { className: 'at-bootstrap-script-info' },
+          h('span', { className: 'at-bootstrap-script-label' }, t('bootstrap.scriptAsset')),
+          h('code', { className: 'at-mono at-code' }, bootstrapScript.path)),
+        h('button', {
+          type: 'button', className: 'at-button at-outline',
+          onClick: () => { void openBootstrapScript() },
+        }, t('bootstrap.viewScript'))) : null,
+      bootstrapLoginForm,
+      bootstrapState?.lastError ? h('div', { className: 'at-bootstrap-error' },
+        h('p', { className: 'at-details-label' }, t('bootstrap.lastError')),
+        h('pre', { className: 'at-pre' }, bootstrapState.lastError)) : null,
+      bootstrapState?.notes ? h('div', { className: 'at-bootstrap-notes' },
+        h('p', { className: 'at-details-label' }, t('bootstrap.notes')),
+        h('p', null, bootstrapState.notes)) : null,
+      bootstrapHasScript ? h('p', { className: 'at-footnote' },
+        bootstrapState?.auto ? t('bootstrap.autoReuse') : t('bootstrap.autoReuseOff')) : null,
+      bootstrapState?.autoBlocked ? h('p', { className: 'at-alert' }, t('bootstrap.autoPaused')) : null,
+      bootstrapState?.lastReadyAt ? h('p', { className: 'at-footnote' },
+        t('bootstrap.readyAt', { time: formatTime(bootstrapState.lastReadyAt) })) : null,
+      h('div', { className: 'at-actions' },
+        ...bootstrapActions,
+        bootstrapState?.lastRunId ? h('button', {
+          type: 'button', className: 'at-button at-outline',
+          onClick: () => openRunInHistory(bootstrapState.lastRunId),
+        }, t('overview.viewRun')) : null)) : null
+
+      const assetProjects = data?.projects ?? []
+      const assetProjectValue = form.isNew ? '' : (form.id ?? '')
+      const assetProjectPicker = h('section', { className: 'at-card at-asset-project' },
+        h('div', { className: 'at-field' },
+          h('label', { htmlFor: 'at-assets-project' }, t('assets.projectLabel')),
+          h('select', {
+            id: 'at-assets-project', className: 'at-input at-select',
+            value: assetProjectValue,
+            disabled: !data || !assetProjects.length || !!busy || dirty,
+            onChange: event => {
+              const value = event.target.value
+              if (value && value !== form.id) void selectProject(value)
+            },
+          },
+          !assetProjectValue ? h('option', { key: 'placeholder', value: '' }, t('assets.selectProject')) : null,
+          ...assetProjects.map(item => h('option', { key: item.id, value: item.id },
+            projectOptionLabel(item, t))))),
+        h('p', { className: 'at-footnote' }, t('assets.projectHint')))
 
       const caseDetailId = item => `at-case-detail-${String(item.id).replace(/[^A-Za-z0-9_-]/g, '-')}`
       const caseDetail = item => {
@@ -3010,12 +3367,23 @@ window.__ModuleLoader__.load({
 
       const selectedAssetBody = selectedAssetGroup.key === 'cases'
         ? caseManager
+        : selectedAssetGroup.key === 'loader'
+          ? selectedAssetGroup.items.length
+            ? h('ul', { className: 'at-asset-list' }, selectedAssetGroup.items.map(assetItem))
+            : h('p', { className: 'at-empty' }, t('assets.loaderScriptsEmpty'))
         : selectedAssetGroup.items.length
           ? h('ul', { className: 'at-asset-list' }, selectedAssetGroup.items.map(assetItem))
           : h('p', { className: 'at-empty' }, t('assets.categoryEmpty'))
       const assetsBody = viewer ? assetViewer
-        : !project ? h('p', { className: 'at-empty' }, t('run.noProject'))
+        : !project ? h('div', { className: 'at-assets-gate' },
+          h('p', { className: 'at-empty' }, assetProjects.length ? t('assets.selectProject') : t('assets.noProjects')),
+          assetProjects.length ? null : h('div', { className: 'at-actions' },
+            h('button', {
+              type: 'button', className: 'at-button at-outline',
+              onClick: () => openSettings('project'),
+            }, t('assets.goSettings'))))
         : h('div', { className: 'at-assets' },
+          bootstrapCard,
           h('div', {
             className: 'at-segments', role: 'group', 'aria-label': t('assets.tabsLabel'),
           }, assetGroups.map(group => h('button', {
@@ -3030,6 +3398,7 @@ window.__ModuleLoader__.load({
           selectedAssetBody)
       const assetsPage = h('div', { className: 'at-page-content' },
         h(PageHeader, { title: t('assets.title'), description: t('assets.description') }),
+        assetProjectPicker,
         assetsBody)
 
       const suitesPage = h('div', { className: 'at-page-content' },

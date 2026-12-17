@@ -32,6 +32,7 @@ Not implemented: combination or session-snapshot suites. Regression runs use pro
 | `src/integration.js` | Plan/result contracts shared by integration, API e2e and browser e2e; scenario validation, plan coverage and Host verification metadata. |
 | `src/benchmark.js` | Benchmark plan/result validation, workload and metric-budget checks, coverage and report-merge helpers. |
 | `src/test-cases.js` | Test-case catalog schema and validation, static test-declaration discovery, catalog/discovery merge, code-location resolution, state cache helpers, scope/preservation audits and catalog prompt instructions. |
+| `src/bootstrap.js` | Project-loader result validation, script-path and login-field contracts, credential environment mapping, marker and state sanitization, and secret redaction. |
 | `src/coverage.js` | Finds and parses Istanbul, coverage.py and LCOV coverage reports, computes per-file metrics and bounded uncovered locations, and evaluates the configured total/per-file line threshold. |
 | `src/regression.js` | Regression command discovery, settings validation, closed impact manifests, glob and selector matching, fail-closed PR selection and selected-command rendering. |
 | `src/code-watch.js` | Scans watched source files, stores content-addressed snapshots and builds bounded diff briefs for code-change conversations. |
@@ -250,6 +251,17 @@ Benchmark generation uses the same source guard and Host rerun but a different r
 4. The final run stores `benchmark.metrics`, environment metadata, plan coverage, suite document and Host rerun logs. No coverage gate runs.
 
 The benchmark finalizer also runs the catalog audit before its Host rerun and records the catalog snapshot when present.
+
+## Project loading (bootstrap)
+
+Project loading is a separate, script-based flow rather than a test suite command:
+
+1. The sidebar's Assets page requires a selected project and exposes a `bootstrap` card. `POST /auto-testing/api/bootstrap/run` calls `queueBootstrapGenerate` for `generate` and `queueBootstrapExecute` for `verify`; the `auto_testing` tool exposes the same modes and can read an optional temporary credential file for automated `verify` calls.
+2. Generation runs in a new standard DSH conversation. `buildBootstrapPrompt` requires one idempotent script that resolves the project root from `-ProjectRoot`/`--project-root`, prepares tooling and dependencies, initializes/migrates, starts and verifies the app, writes `.auto-testing/bootstrap-ready.json`, and never hardcodes or prints credentials.
+3. `validateBootstrapResult` checks the result version, script platform/shell/path and login fields. `finalizeBootstrapGenerate` source-guards the conversation, copies the script to `stateDir/bootstrap/<project-id>/<name>`, records the hash/size/login metadata, removes any stale marker, and sets either `awaiting_login` or `script_ready`. Without login requirements it immediately queues `queueBootstrapExecute({ trigger: 'auto' })`.
+4. `verifyBootstrapRun` verifies the saved script hash, runs it with PowerShell 5.1 (`powershell.exe -NoProfile -ExecutionPolicy Bypass -File ... -ProjectRoot ...`) or `bash`/`sh (... --project-root ...)`, snapshots production sources before/after, deletes the old marker, passes only declared credential fields as environment variables, redacts secret values from captured output, and requires exit code 0 plus the marker. Logs, `result.json` and the run report are recorded; success sets `status=ready`, failure sets `status=failed` and `autoBlocked=true`.
+5. `ensureBootstrapTimer` calls `checkBootstrapProjects` every five seconds. Missing checkouts become `source_missing`; a reappearing checkout with a missing marker is stabilized for at least three seconds, then either prompts for login or queues an automatic verification run. Credentials are never persisted in `state.json`, run summaries, reports or logs, and the in-memory credential map is removed when the run finishes.
+6. The client stores the selected project's loader state, login fields and script-asset viewer. A project selector gates the Assets page, and `bootstrap` generation/verification plus login form submissions all use explicit, testable API requests.
 
 ## Local source watching
 

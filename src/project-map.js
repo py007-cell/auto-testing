@@ -84,7 +84,7 @@ function cleanStringList(value, label, maxItems, maxLength) {
 function cleanId(value, label) {
   const id = cleanText(value, label, 80, { required: true }).toLowerCase()
   if (!ID_PATTERN.test(id)) {
-    throw new Error(`${label} must be a lowercase id made of letters, digits, dot, dash or underscore`)
+    throw new Error(`${label} must be a lowercase id made of letters, digits, dot, dash or underscore: ${String(value).trim().slice(0, 80)}`)
   }
   return id
 }
@@ -507,11 +507,11 @@ export function buildProjectMapPrompt({
     '}',
     '```',
     'Rules:',
-    '- `areas` describe the physical code structure: top-level packages, applications, libraries and important directories. `modules` describe functional modules and may span multiple areas. Each has a unique lowercase `id` (letters, digits, dot, dash, underscore; max 80 characters) and a unique name.',
+    '- `areas` describe the physical code structure: top-level packages, applications, libraries and important directories. `modules` describe functional modules and may span multiple areas. Each has a unique lowercase `id` (letters, digits, dot, dash, underscore; max 80 characters) and a unique name. Existing module ids are preserved; for a new module derive the id as a lowercase slug, converting spaces and slashes to `-` (for example `API server` -> `api-server`, `app / auth` -> `app-auth`). Never use uppercase or `/` in an id.',
     '- Use `parentId` only to build a hierarchy of at most 3 levels. A parent id must refer to another area/module in the same collection.',
     '- Every module must list at least one existing project-relative path in `paths`. Use exact file or directory paths, never globs, absolute paths or paths inside node_modules/.git/build/coverage caches. `entryPoints` and `docs` are optional arrays of existing project-relative paths. When a module has associated test directories or test files, include those paths too: the Host uses exact paths to link discovered tests to the module.',
     `- \`testSuites\` may contain only: ${PROJECT_MAP_SUITES.join(', ')}.`,
-    '- Preserve every existing module id and name. Do not remove modules or rename them. You may update descriptions, paths, docs, entry points and test suites, add areas, and add new modules.',
+    '- Preserve every existing module id and name. Do not remove modules or rename them. You may update descriptions, paths, docs, entry points and test suites, add areas, and add new modules. Prefer adding the test paths of discovered test modules to an existing functional module; add a new module only when the feature is genuinely not represented. Do not create one module per test directory or per discovered test module.',
     '- The map is an index, not a copy of the code or test cases. Keep summaries concise and factual. Do not include source snippets, credentials, .env files or secrets. Only reference files that exist.',
     '- Use the test modules below to align module names and associate test paths; the test-case catalog remains the source of truth for case entries. Discovered-only directory modules are useful hints for locating tests, not mandatory names for functional modules.',
     '- The Host will add `source` metadata after validation. Do not worry about it. Do not write a result.json; the Host finalizes the run when your turn ends.',

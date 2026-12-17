@@ -84,6 +84,9 @@ test('project map validation enforces schema, unique ids and names, parents, sui
     const duplicateId = makeMap([makeModule(), makeModule({ name: 'Other' })])
     assert.throws(() => validateProjectMap(duplicateId, { projectDir: root }), /duplicated: app/i)
 
+    const badId = makeMap([makeModule({ id: 'Bad Id' })])
+    assert.throws(() => validateProjectMap(badId, { projectDir: root }), /modules\[0\]\.id must be a lowercase id.*Bad Id/)
+
     const duplicateName = makeMap([makeModule(), makeModule({ id: 'other', name: 'app' })])
     assert.throws(() => validateProjectMap(duplicateName, { projectDir: root }), /name is duplicated/i)
 
@@ -278,6 +281,8 @@ test('project map prompt includes the output path, existing modules, test module
   assert.match(prompt, /App — 3 tests \(2 catalog, 1 discovered\)/)
   assert.match(prompt, /bad json/)
   assert.match(prompt, /Do not modify production code/i)
+  assert.match(prompt, /api-server/)
+  assert.match(prompt, /Prefer adding the test paths/)
 })
 
 test('queuing a project-map task records a focused generate run and avoids duplicates', async () => {

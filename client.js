@@ -264,6 +264,8 @@ window.__ModuleLoader__.load({
       'cases.refresh': '刷新',
       'cases.catalogPath': '用例目录：{path}',
       'cases.catalogMissing': '尚未创建 docs/testing/test-cases.json；下面显示自动发现的测试用例，可用 AI 补全功能说明和期望输出。',
+      'cases.discoveryIncomplete': '自动发现结果不完整：已扫描 {files} 个文件并找到 {cases} 条用例，但扫描达到上限或跳过了部分文件。请缩小项目目录或拆分测试根目录后再刷新。',
+      'cases.parametrizedNote': '用例按测试声明计数：其中 {count} 条是参数化声明，实际执行的用例可能更多。',
       'cases.activeTask': 'AI 正在处理测试用例：{title}',
       'cases.ai': 'AI 生成 / 修改用例',
       'cases.aiTitle': 'AI 生成 / 修改测试用例',
@@ -653,6 +655,8 @@ window.__ModuleLoader__.load({
       'cases.refresh': 'Refresh',
       'cases.catalogPath': 'Catalog: {path}',
       'cases.catalogMissing': 'docs/testing/test-cases.json has not been created yet; discovered tests are shown below. Use AI to add descriptions and expected results.',
+      'cases.discoveryIncomplete': 'Discovery is incomplete: {files} files were scanned and {cases} cases were found, but a limit was reached or some files were skipped. Narrow the project directory or split its test roots, then refresh.',
+      'cases.parametrizedNote': 'Counts are per test declaration: {count} are parametrized declarations, so the number of executed cases may be higher.',
       'cases.activeTask': 'AI is working on test cases: {title}',
       'cases.ai': 'Generate / modify with AI',
       'cases.aiTitle': 'Generate or modify test cases with AI',
@@ -2444,6 +2448,12 @@ window.__ModuleLoader__.load({
         caseData?.error ? h('p', { className: 'at-alert', role: 'alert' }, caseData.error) : null,
         caseData && !caseData.hasCatalog && caseItems.length
           ? h('p', { className: 'at-banner' }, t('cases.catalogMissing')) : null,
+        caseData?.summary?.incomplete
+          ? h('p', { className: 'at-alert', role: 'status' }, t('cases.discoveryIncomplete', {
+              files: caseData.summary.scannedFiles ?? 0, cases: caseItems.length,
+            })) : null,
+        caseItems.length && caseData?.summary?.parametrized
+          ? h('p', { className: 'at-footnote' }, t('cases.parametrizedNote', { count: caseData.summary.parametrized })) : null,
         caseAiComposer,
         caseLoading ? h('p', { className: 'at-empty', role: 'status' }, h(Spin), t('cases.loading'))
           : !caseData && caseView.error ? null

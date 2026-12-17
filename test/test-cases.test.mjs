@@ -179,6 +179,122 @@ test('discovery merges catalog metadata with tests across supported languages an
   }
 })
 
+test('Python discovery ignores fixtures, docstrings and local helpers while recording qualified parametrized declarations', () => {
+  const root = tempDirectory('auto-testing-case-python-')
+  try {
+    writeFile(root, 'tests/unit/example/test_declarations.py', [
+      '"""Doc example:',
+      'def test_docstring_example():',
+      '    pass',
+      '"""',
+      '',
+      'import pytest',
+      '',
+      '@pytest.fixture()',
+      'def test_fixture_helper():',
+      '    pass',
+      '',
+      'def helper():',
+      '    def test_local_helper():',
+      '        pass',
+      '',
+      'class TestWidget:',
+      '    def test_renders(self):',
+      '        pass',
+      '',
+      '    @pytest.mark.parametrize("value", [1, 2])',
+      '    def test_scales(self, value):',
+      '        pass',
+      '',
+      '@pytest.mark.api_e2e',
+      'def test_marked_api():',
+      '    pass',
+      '',
+      'def test_plain():',
+      '    pass',
+    ].join('\n'))
+    const view = buildTestCaseView(root)
+    const discovered = view.cases.filter(item => item.catalog === false)
+    assert.deepEqual(discovered.map(item => item.testName), ['test_renders', 'test_scales', 'test_marked_api', 'test_plain'])
+    const byName = name => discovered.find(item => item.testName === name)
+    assert.equal(byName('test_renders').qualifiedName, 'TestWidget::test_renders')
+    assert.equal(byName('test_renders').title, 'TestWidget::test_renders')
+    assert.equal(byName('test_renders').suite, 'unit')
+    assert.equal(byName('test_renders').parametrized, undefined)
+    assert.equal(byName('test_scales').qualifiedName, 'TestWidget::test_scales')
+    assert.equal(byName('test_scales').parametrized, true)
+    assert.equal(byName('test_scales').suite, 'unit')
+    assert.equal(view.summary.parametrized, 1)
+    assert.equal(byName('test_marked_api').suite, 'api_e2e')
+    assert.equal(byName('test_marked_api').inferredSuite, false)
+    assert.ok(byName('test_marked_api').markers.includes('api_e2e'))
+    assert.equal(byName('test_plain').suite, 'unit')
+    assert.equal(byName('test_plain').inferredSuite, true)
+    assert.equal(view.summary.incomplete, false)
+    assert.equal(view.scan.complete, true)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('suite inference prefers an explicit test tier and retains usable module names', () => {
+  const root = tempDirectory('auto-testing-case-tier-')
+  try {
+    writeFile(root, 'tests/unit/browser/test_ui.py', 'def test_unit_browser_component():\n    pass\n')
+    writeFile(root, 'tests/contract/browser/test_static.py', 'def test_contract_browser_surface():\n    pass\n')
+    writeFile(root, 'tests/integration/browser/test_journey.py', 'def test_integration_browser_journey():\n    pass\n')
+    writeFile(root, 'e2e/test_checkout.py', 'def test_checkout_flow():\n    pass\n')
+    writeFile(root, 'plugins/demo/backend/tests/api/test_route.py', 'def test_route_contract():\n    pass\n')
+    const view = buildTestCaseView(root)
+    const suiteOf = name => view.cases.find(item => item.testName === name).suite
+    assert.equal(suiteOf('test_unit_browser_component'), 'unit')
+    assert.equal(suiteOf('test_contract_browser_surface'), 'unit')
+    assert.equal(suiteOf('test_integration_browser_journey'), 'integration')
+    assert.equal(suiteOf('test_checkout_flow'), 'browser_e2e')
+    assert.equal(view.cases.find(item => item.testName === 'test_route_contract').module, 'plugins / demo / backend')
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('discovery reports truncation and skipped files instead of silently returning a partial list', () => {
+  const root = tempDirectory('auto-testing-case-limits-')
+  try {
+    for (const name of ['a', 'b', 'c']) {
+      writeFile(root, `tests/${name}/test_${name}.py`, `def test_${name}():\n    pass\n`)
+    }
+    const complete = buildTestCaseView(root)
+    assert.equal(complete.summary.total, 3)
+    assert.equal(complete.summary.truncated, false)
+    assert.equal(complete.summary.incomplete, false)
+    assert.equal(complete.scan.complete, true)
+    assert.ok(complete.summary.scannedFiles >= 3)
+
+    const fileLimited = buildTestCaseView(root, { limits: { maxFiles: 2 } })
+    assert.equal(fileLimited.summary.total, 2)
+    assert.equal(fileLimited.summary.truncated, true)
+    assert.equal(fileLimited.summary.incomplete, true)
+    assert.equal(fileLimited.scan.truncated, true)
+    assert.equal(fileLimited.scan.filesVisited, 2)
+    assert.ok(fileLimited.scan.reasons.includes('file-limit'))
+    assert.equal(fileLimited.error, '')
+
+    writeFile(root, 'tests/many/test_many.py', 'def test_one():\n    pass\n\n\ndef test_two():\n    pass\n')
+    const caseLimited = buildTestCaseView(root, { limits: { maxCases: 1 } })
+    assert.equal(caseLimited.summary.discovered, 1)
+    assert.equal(caseLimited.summary.truncated, true)
+    assert.equal(caseLimited.summary.incomplete, true)
+    assert.ok(caseLimited.scan.reasons.includes('case-limit'))
+
+    const skipped = buildTestCaseView(root, { limits: { maxFileBytes: 5 } })
+    assert.equal(skipped.summary.discovered, 0)
+    assert.equal(skipped.summary.incomplete, true)
+    assert.ok(skipped.scan.skippedLargeFiles >= 1)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
 test('the state cache stores a parsed test-case view', () => {
   const root = tempDirectory('auto-testing-case-cache-')
   try {

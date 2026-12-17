@@ -431,6 +431,31 @@ test('assets start with an empty test-case library and show category empty messa
   assert.ok(hasText(harness, 'assets.categoryEmpty'))
 })
 
+test('the case library surfaces incomplete discovery and parametrized declaration counts', async t => {
+  const cases = [
+    makeTestCase({
+      id: 'discovered:class-method', suite: 'unit', module: 'example',
+      title: 'TestWidget::test_scales', testName: 'test_scales', catalog: false,
+      source: 'discovered', metadataMissing: true, parametrized: true,
+      file: 'tests/unit/example/test_declarations.py', line: 20,
+    }),
+  ]
+  const view = makeCaseView(cases, { hasCatalog: false })
+  view.summary = { ...view.summary, incomplete: true, truncated: true, parametrized: 1, scannedFiles: 7 }
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [makeRun()] }),
+    storage: route('assets'),
+    fetchHandler: async url => {
+      if (String(url).includes('/api/test-cases?projectId=project-1')) return jsonResponse(view)
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+  await harness.settle()
+  assert.ok(hasText(harness, 'cases.discoveryIncomplete'))
+  assert.ok(hasText(harness, 'cases.parametrizedNote'))
+  assert.ok(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).some(node => textOf(node).includes('TestWidget::test_scales')))
+})
+
 test('test cases group by suite or module and reveal code location, logic and expected output', async t => {
   const cases = [
     makeTestCase({ id: 'case-unit-config', suite: 'unit', module: 'config', title: 'rejects invalid threshold' }),

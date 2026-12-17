@@ -8,9 +8,15 @@ export const TEST_CASE_SUITES = ['unit', 'integration', 'api_e2e', 'browser_e2e'
 export const MAX_TEST_CASE_TARGETS = 30
 const TEST_CASE_SUITE_SET = new Set(TEST_CASE_SUITES)
 const MAX_CASES = 5000
-const MAX_DISCOVERY_FILES = 5000
-const MAX_DISCOVERY_FILE_BYTES = 1024 * 1024
-const MAX_DISCOVERY_DEPTH = 14
+// Static discovery is intentionally bounded so a monorepo cannot make the sidebar
+// unbounded. Keep those bounds generous and, more importantly, observable: before
+// this was exported a scan silently stopped after 5,000 ordinary files.
+export const DEFAULT_DISCOVERY_LIMITS = Object.freeze({
+  maxFiles: 50_000,
+  maxCases: 100_000,
+  maxFileBytes: 1024 * 1024,
+  maxDepth: 24,
+})
 const SKIP_DIRS = new Set([
   'node_modules', '.git', '.svn', '.hg', '.venv', 'venv', '__pycache__', '.pytest_cache',
   'dist', 'build', 'out', 'coverage', '.next', '.nuxt', '.cache', 'target', 'vendor',
@@ -169,20 +175,54 @@ function looksLikeTestFile(relativeFile) {
   return false
 }
 
-function inferSuite(relativeFile, testName, knownSuites) {
+const MARKER_SUITES = new Map([
+  ['unit', 'unit'],
+  ['integration', 'integration'],
+  ['api_e2e', 'api_e2e'],
+  ['api-e2e', 'api_e2e'],
+  ['browser_e2e', 'browser_e2e'],
+  ['browser-e2e', 'browser_e2e'],
+  ['benchmark', 'benchmark'],
+  ['regression', 'regression'],
+])
+const TEST_LAYOUT_SEGMENTS = new Set([
+  'test', 'tests', '__tests__', 'spec', 'specs', 'unit', 'integration', 'contract', 'e2e',
+  'api-e2e', 'api_e2e', 'api', 'browser-e2e', 'browser_e2e', 'benchmark', 'benchmarks', 'regression',
+])
+
+function suiteFromMarkers(markers) {
+  for (const marker of markers ?? []) {
+    const suite = MARKER_SUITES.get(String(marker).toLowerCase())
+    if (suite) return suite
+  }
+  return undefined
+}
+
+function inferSuite(relativeFile, testName, knownSuites, markers = []) {
   const known = knownSuites.get(relativeFile)
   if (known) return known
+  const fromMarker = suiteFromMarkers(markers)
+  if (fromMarker) return fromMarker
   if (testName.startsWith('Benchmark')) return 'benchmark'
   const lower = relativeFile.replace(/\\/g, '/').toLowerCase()
   const parts = lower.split('/')
   const name = parts.at(-1) ?? ''
-  if (/(?:^|\.)bench\./.test(name) || parts.includes('benchmark') || parts.includes('benchmarks')) return 'benchmark'
-  if (parts.some(part => /(?:api[-_]?e2e|e2e[-_]?api)/.test(part))) return 'api_e2e'
-  if (parts.some(part => /(?:browser[-_]?e2e|e2e[-_]?browser)/.test(part))) return 'browser_e2e'
+  if (/(?:^|\.)bench\./.test(name)) return 'benchmark'
+  // Prefer the first explicit test-tier directory. The previous "anywhere in
+  // the path" checks mislabeled e.g. tests/unit/browser/* as browser_e2e and
+  // tests/contract/browser/* as browser_e2e merely because a directory was
+  // named "browser".
+  for (const part of parts.slice(0, -1)) {
+    if (part === 'unit' || part === 'contract') return 'unit'
+    if (part === 'integration') return 'integration'
+    if (part === 'api-e2e' || part === 'api_e2e') return 'api_e2e'
+    if (part === 'browser-e2e' || part === 'browser_e2e') return 'browser_e2e'
+    if (part === 'benchmark' || part === 'benchmarks') return 'benchmark'
+    if (part === 'regression') return 'regression'
+    if (part === 'e2e') return 'browser_e2e'
+  }
   if (parts.includes('playwright') || parts.includes('cypress')) return 'browser_e2e'
-  if (parts.includes('integration')) return 'integration'
-  if (parts.includes('regression')) return 'regression'
-  if (parts.some(part => part === 'e2e' || part === 'browser' || part === 'web')) return 'browser_e2e'
+  if (parts.some(part => part === 'browser' || part === 'web')) return 'browser_e2e'
   return 'unit'
 }
 
@@ -192,11 +232,15 @@ function inferModule(relativeFile) {
   let index = 0
   while (index < parts.length && GENERIC_PATH_ROOTS.has(parts[index].toLowerCase())) index += 1
   const names = parts.slice(index).filter(Boolean)
+  // Drop trailing runner/tier folders (for example plugins/x/backend/tests/api)
+  // but keep the last meaningful name for paths such as tests/unit/utils.
+  while (names.length > 1 && TEST_LAYOUT_SEGMENTS.has(names.at(-1).toLowerCase())) names.pop()
   return names.join(' / ')
 }
 
-function stableDiscoveredId(suite, file, testName, line) {
-  const digest = createHash('sha1').update(`${suite}\0${file}\0${testName}\0${line}`).digest('hex').slice(0, 16)
+function stableDiscoveredId(suite, file, testName, line, qualifiedName = '') {
+  const qualified = qualifiedName && qualifiedName !== testName ? `${qualifiedName}\0` : ''
+  const digest = createHash('sha1').update(`${suite}\0${file}\0${qualified}${testName}\0${line}`).digest('hex').slice(0, 16)
   return `discovered:${digest}`
 }
 
@@ -217,14 +261,125 @@ function parseJavaScriptTests(lines) {
   return cases
 }
 
-function parsePythonTests(lines) {
+/**
+ * Replace comments and string contents in Python source with spaces, keeping
+ * every newline and the source length intact. A line-oriented regex over raw
+ * text otherwise counts example snippets in docstrings as real tests.
+ */
+function maskPythonSource(source) {
+  const out = []
+  let quote = ''
+  let triple = false
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index]
+    if (quote) {
+      if (char === '\\') {
+        out.push(' ')
+        if (index + 1 < source.length) {
+          const next = source[++index]
+          out.push(next === '\n' || next === '\r' ? next : ' ')
+        }
+        continue
+      }
+      if (triple ? source.startsWith(quote.repeat(3), index) : char === quote) {
+        const width = triple ? 3 : 1
+        for (let offset = 0; offset < width; offset += 1) out.push(' ')
+        index += width - 1
+        quote = ''
+        triple = false
+        continue
+      }
+      out.push(char === '\n' || char === '\r' ? char : ' ')
+      continue
+    }
+    if (char === '#') {
+      while (index < source.length && source[index] !== '\n' && source[index] !== '\r') {
+        out.push(' ')
+        index += 1
+      }
+      if (index < source.length) out.push(source[index])
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      triple = source.startsWith(char.repeat(3), index)
+      const width = triple ? 3 : 1
+      for (let offset = 0; offset < width; offset += 1) out.push(' ')
+      index += width - 1
+      continue
+    }
+    out.push(char)
+  }
+  return out.join('')
+}
+
+function bracketDelta(text) {
+  let depth = 0
+  for (const char of text) {
+    if (char === '(' || char === '[' || char === '{') depth += 1
+    else if (char === ')' || char === ']' || char === '}') depth -= 1
+  }
+  return depth
+}
+
+function parsePythonTests(source) {
   const cases = []
-  const pattern = /^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(/
+  const lines = maskPythonSource(source).split(/\r?\n/)
+  const scopes = []
+  let decorators = []
+  let decoratorDepth = 0
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
-    if (line.trim().startsWith('#')) continue
-    const match = line.match(pattern)
-    if (match) cases.push({ testName: match[1], line: index + 1 })
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (decoratorDepth > 0) {
+      decorators[decorators.length - 1] += ` ${trimmed}`
+      decoratorDepth = Math.max(0, decoratorDepth + bracketDelta(trimmed))
+      continue
+    }
+    const indent = line.length - line.trimStart().length
+    while (scopes.length && indent <= scopes[scopes.length - 1].indent) scopes.pop()
+    if (trimmed.startsWith('@')) {
+      decorators.push(trimmed)
+      decoratorDepth = Math.max(0, bracketDelta(trimmed))
+      continue
+    }
+    const classMatch = line.match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\b/)
+    if (classMatch) {
+      scopes.push({ indent, kind: 'class', name: classMatch[1] })
+      decorators = []
+      decoratorDepth = 0
+      continue
+    }
+    const defMatch = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/)
+    if (defMatch) {
+      const parent = scopes[scopes.length - 1]
+      const testName = defMatch[1]
+      const isFixture = decorators.some(decorator => /\bfixture\b/.test(decorator))
+      if (testName.startsWith('test_') && !isFixture && (!parent || parent.kind === 'class')) {
+        const classNames = scopes.filter(scope => scope.kind === 'class').map(scope => scope.name)
+        const qualifiedName = [...classNames, testName].join('::')
+        const markers = []
+        for (const decorator of decorators) {
+          for (const match of decorator.matchAll(/(?:pytest\.)?marks?\.([A-Za-z_][A-Za-z0-9_-]*)/g)) {
+            if (!markers.includes(match[1])) markers.push(match[1])
+          }
+        }
+        cases.push({
+          testName,
+          line: index + 1,
+          qualifiedName,
+          ...(decorators.some(decorator => /\bparametrize\b/.test(decorator)) ? { parametrized: true } : {}),
+          ...(markers.length ? { markers } : {}),
+        })
+      }
+      scopes.push({ indent, kind: 'function', name: testName })
+      decorators = []
+      decoratorDepth = 0
+      continue
+    }
+    decorators = []
+    decoratorDepth = 0
   }
   return cases
 }
@@ -265,14 +420,44 @@ function parseTestFile(relativeFile, content) {
   const extension = extname(relativeFile.toLowerCase())
   const lines = content.split(/\r?\n/)
   if (JS_EXTENSIONS.has(extension)) return parseJavaScriptTests(lines)
-  if (extension === '.py') return parsePythonTests(lines)
+  if (extension === '.py') return parsePythonTests(content)
   if (extension === '.go') return parseGoTests(lines)
   if (extension === '.rs') return parseRustTests(lines)
   return []
 }
 
-function collectCandidateFiles(projectDir, knownFiles, catalogFiles) {
+function resolveDiscoveryLimits(limits = {}) {
+  const pick = (key, minimum) => (
+    Number.isSafeInteger(limits?.[key]) && limits[key] >= minimum ? limits[key] : DEFAULT_DISCOVERY_LIMITS[key]
+  )
+  return {
+    maxFiles: pick('maxFiles', 0),
+    maxCases: pick('maxCases', 0),
+    maxFileBytes: pick('maxFileBytes', 1),
+    maxDepth: pick('maxDepth', 0),
+  }
+}
+
+function addScanReason(scan, reason) {
+  scan.truncated = true
+  if (!scan.reasons.includes(reason)) scan.reasons.push(reason)
+}
+
+function collectCandidateFiles(projectDir, knownFiles, catalogFiles, limits) {
   const files = new Set()
+  const scan = {
+    truncated: false,
+    reasons: [],
+    filesVisited: 0,
+    directoriesVisited: 0,
+    candidateFiles: 0,
+    parsedFiles: 0,
+    skippedLargeFiles: 0,
+    skippedUnreadableFiles: 0,
+    skippedBinaryFiles: 0,
+    unreadableDirectories: 0,
+    limits,
+  }
   const add = file => {
     const normalized = projectRelativeFile(projectDir, file)
     if (!normalized) return
@@ -282,12 +467,20 @@ function collectCandidateFiles(projectDir, knownFiles, catalogFiles) {
   for (const file of catalogFiles) add(file)
 
   const stack = [{ dir: projectDir, rel: '', depth: 0 }]
-  let visited = 0
   while (stack.length) {
     const current = stack.pop()
-    if (current.depth > MAX_DISCOVERY_DEPTH) continue
+    if (current.depth > limits.maxDepth) {
+      addScanReason(scan, 'depth-limit')
+      continue
+    }
     let entries
-    try { entries = readdirSync(current.dir, { withFileTypes: true }) } catch { continue }
+    try {
+      entries = readdirSync(current.dir, { withFileTypes: true })
+      scan.directoriesVisited += 1
+    } catch {
+      scan.unreadableDirectories += 1
+      continue
+    }
     entries.sort((left, right) => left.name.localeCompare(right.name))
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
@@ -298,15 +491,21 @@ function collectCandidateFiles(projectDir, knownFiles, catalogFiles) {
         continue
       }
       if (!entry.isFile()) continue
-      visited += 1
-      if (visited > MAX_DISCOVERY_FILES) return files
+      if (scan.filesVisited >= limits.maxFiles) {
+        addScanReason(scan, 'file-limit')
+        scan.candidateFiles = files.size
+        return { files, scan }
+      }
+      scan.filesVisited += 1
       if (looksLikeTestFile(rel)) files.add(rel)
     }
   }
-  return files
+  scan.candidateFiles = files.size
+  return { files, scan }
 }
 
-export function discoverTestCases(projectDir, { knownFiles = [], knownSuites = new Map() } = {}) {
+export function discoverTestCases(projectDir, { knownFiles = [], knownSuites = new Map(), limits } = {}) {
+  const resolvedLimits = resolveDiscoveryLimits(limits)
   const catalogPaths = []
   let catalog = null
   try {
@@ -319,28 +518,43 @@ export function discoverTestCases(projectDir, { knownFiles = [], knownSuites = n
   const inputFiles = knownFiles
     .map(file => projectRelativeFile(projectDir, file))
     .filter(Boolean)
-  const candidates = collectCandidateFiles(projectDir, inputFiles, catalogPaths)
+  const { files: candidates, scan } = collectCandidateFiles(projectDir, inputFiles, catalogPaths, resolvedLimits)
   const cases = []
+  let caseLimitReached = false
   for (const file of [...candidates].sort()) {
     let info
-    try { info = statSync(join(projectDir, file)) } catch { continue }
-    if (!info.isFile() || info.size > MAX_DISCOVERY_FILE_BYTES) continue
+    try { info = statSync(join(projectDir, file)) } catch { scan.skippedUnreadableFiles += 1; continue }
+    if (!info.isFile()) { scan.skippedUnreadableFiles += 1; continue }
+    if (info.size > resolvedLimits.maxFileBytes) { scan.skippedLargeFiles += 1; continue }
     let content
-    try { content = readFileSync(join(projectDir, file), 'utf8') } catch { continue }
-    if (content.includes('\0')) continue
+    try { content = readFileSync(join(projectDir, file), 'utf8') } catch { scan.skippedUnreadableFiles += 1; continue }
+    if (content.includes('\0')) { scan.skippedBinaryFiles += 1; continue }
+    scan.parsedFiles += 1
     for (const found of parseTestFile(file, content)) {
-      const suite = inferSuite(file, found.testName, knownSuites)
+      if (cases.length >= resolvedLimits.maxCases) {
+        addScanReason(scan, 'case-limit')
+        caseLimitReached = true
+        break
+      }
+      const suite = inferSuite(file, found.testName, knownSuites, found.markers)
+      const explicitSuite = suiteFromMarkers(found.markers) !== undefined
       cases.push({
         file,
         line: found.line,
         testName: found.testName,
         suite,
         module: inferModule(file),
-        inferredSuite: !knownSuites.has(file) && !found.testName.startsWith('Benchmark'),
+        inferredSuite: !knownSuites.has(file) && !explicitSuite && !found.testName.startsWith('Benchmark'),
+        ...(found.qualifiedName ? { qualifiedName: found.qualifiedName } : {}),
+        ...(found.parametrized ? { parametrized: true } : {}),
+        ...(found.markers?.length ? { markers: found.markers } : {}),
       })
     }
+    if (caseLimitReached) break
   }
-  return { cases, catalog: catalog?.catalog ?? null }
+  scan.complete = !scan.truncated && scan.skippedLargeFiles === 0
+    && scan.skippedUnreadableFiles === 0 && scan.skippedBinaryFiles === 0 && scan.unreadableDirectories === 0
+  return { cases, catalog: catalog?.catalog ?? null, scan }
 }
 
 function catalogCodeStatus(projectDir, entry) {
@@ -351,7 +565,7 @@ function catalogCodeStatus(projectDir, entry) {
   return 'unverified'
 }
 
-export function buildTestCaseView(projectDir, { knownFiles = [], knownSuites = new Map() } = {}) {
+export function buildTestCaseView(projectDir, { knownFiles = [], knownSuites = new Map(), limits } = {}) {
   const catalogPath = resolveInside(projectDir, TEST_CASE_CATALOG_PATH)
   const catalogExists = existsSync(catalogPath)
   let record = null
@@ -359,13 +573,20 @@ export function buildTestCaseView(projectDir, { knownFiles = [], knownSuites = n
   if (catalogExists) {
     try { record = readTestCaseCatalog(projectDir) } catch (error) { catalogError = message(error) }
   }
-  let discovered = { cases: [] }
+  let discovered = {
+    cases: [],
+    scan: {
+      truncated: false, reasons: ['scan-error'], complete: false, filesVisited: 0, directoriesVisited: 0,
+      candidateFiles: 0, parsedFiles: 0, skippedLargeFiles: 0, skippedUnreadableFiles: 0, skippedBinaryFiles: 0, unreadableDirectories: 0,
+    },
+  }
   let discoveryError = ''
   try {
-    discovered = discoverTestCases(projectDir, { knownFiles, knownSuites })
+    discovered = discoverTestCases(projectDir, { knownFiles, knownSuites, limits })
   } catch (error) {
     discoveryError = `Could not scan test files: ${message(error)}`
   }
+  const scan = discovered.scan
   const catalog = record?.catalog ?? null
   const byFileAndName = new Map()
   for (const found of discovered.cases) {
@@ -395,14 +616,18 @@ export function buildTestCaseView(projectDir, { knownFiles = [], knownSuites = n
   const extras = discovered.cases
     .filter(item => !matched.has(item))
     .map(item => ({
-      id: stableDiscoveredId(item.suite, item.file, item.testName, item.line),
+      id: stableDiscoveredId(item.suite, item.file, item.testName, item.line, item.qualifiedName),
       suite: item.suite,
       module: item.module,
-      title: item.testName,
+      title: item.qualifiedName || item.testName,
       description: '',
       file: item.file,
       testName: item.testName,
       line: item.line,
+      ...(item.qualifiedName ? { qualifiedName: item.qualifiedName } : {}),
+      ...(item.parametrized ? { parametrized: true } : {}),
+      ...(item.markers?.length ? { markers: item.markers } : {}),
+      inferredSuite: item.inferredSuite === true,
       preconditions: '',
       steps: [],
       expected: '',
@@ -423,6 +648,13 @@ export function buildTestCaseView(projectDir, { knownFiles = [], knownSuites = n
     metadataMissing: cases.filter(item => item.metadataMissing).length,
     missingFiles: cases.filter(item => item.codeStatus === 'missing').length,
     unverified: cases.filter(item => item.codeStatus === 'unverified').length,
+    files: new Set(discovered.cases.map(item => item.file)).size,
+    parametrized: discovered.cases.filter(item => item.parametrized).length,
+    scannedFiles: scan.filesVisited ?? 0,
+    candidateFiles: scan.candidateFiles ?? 0,
+    truncated: scan.truncated === true,
+    incomplete: scan.complete === false || !!discoveryError,
+    ...(scan.reasons?.length ? { truncationReasons: scan.reasons } : {}),
   }
   return {
     path: TEST_CASE_CATALOG_PATH,
@@ -430,6 +662,7 @@ export function buildTestCaseView(projectDir, { knownFiles = [], knownSuites = n
     catalogHash: record?.hash ?? null,
     cases,
     summary,
+    scan,
     error: [catalogError, discoveryError].filter(Boolean).join(' '),
     catalogError,
     discoveryError,

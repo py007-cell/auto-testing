@@ -12,7 +12,7 @@
 - **对话中登记本地项目并生成测试**：在对话里要求助手测试当前项目，或给刚完成的本地功能补测试时，助手调用 `auto_testing` 的 `unit`、`integration`、`api_e2e`、`browser_e2e` 或 `benchmark` 动作。插件会按当前对话工作目录或显式目录自动登记本地项目、选中它，并把测试任务排队到**当前对话的下一轮**继续执行，不新开对话窗口。侧边栏的生成按钮仍会新建测试对话。
 - **本地代码变化检查（可选）**：每个项目可以设置 1–1440 分钟的检查间隔；首次启用只建立快照基线，之后发现本地源码新增、修改或删除时，新开一个测试对话并在提示词中附上变更摘要，由测试助手判断是否需要补充测试。GitHub 仓库的 PR 变化继续由 PR 监听处理。
 - **测试用例资产**：每个项目维护 `docs/testing/test-cases.json`（version 1）作为用例目录。每个用例记录测试流程、功能模块、标题、功能说明、代码位置（文件 + 稳定测试名 + 行号）、前置条件/步骤、期望输出、标签和来源。侧边栏“资产”页把“测试文件”改为“测试用例”，默认按 **测试流程 → 功能模块** 分组，也可切换为 **功能模块 → 测试流程**；用例行显示功能说明，展开后显示代码位置和用例逻辑/期望输出。
-- **手工测试自动发现**：目录不存在或缺少条目时，Host 会静态发现 Node/Vitest/Jest/Mocha、pytest、Go 和 Rust 的测试声明，把用例与其文件/行号关联起来，并用 `说明待补全` 标记缺少说明的条目。代码位置会从实际测试文件重新匹配；文件不存在或无法匹配声明时在详情中标出。
+- **手工测试自动发现**：目录不存在或缺少条目时，Host 会静态发现 Node/Vitest/Jest/Mocha、pytest、Go 和 Rust 的测试声明，把用例与其文件/行号关联起来，并用 `说明待补全` 标记缺少说明的条目。代码位置会从实际测试文件重新匹配；文件不存在或无法匹配声明时在详情中标出。Python 解析会屏蔽文档字符串、注释、fixture 和函数内局部函数，记录 `qualifiedName`（类::方法）和 `parametrized` 声明标记。套件优先采用 pytest 的 suite marker 与已知运行类型，其次按最近的测试层级目录推断。静态发现默认最多访问 50,000 个文件、收集 100,000 条声明、单文件 1 MiB、深度 24；达到上限或跳过文件后会在 `summary.incomplete`/`summary.truncated` 与 `scan` 中明确报告，侧边栏显示警告，不把部分结果静默当成完整结果。
 - **AI 生成/修改测试用例**：资产页提供提示词入口，可“为某个模块生成/补充用例”，也可选中已有用例后“AI 修改所选用例”。任务复用现有的测试生成队列，新开测试对话，并更新测试代码、测试文档和用例目录；Host 会校验用例目录、禁止删除未授权用例、保持跨套件用例，并独立复跑对应套件。
 - **测试资产与日志**：侧边栏按项目显示测试文档、测试计划、运行报告和覆盖率数据，并支持打开查看；运行记录按项目展示命令、错误、完整测试输出和完整错误日志。
 - **结构化覆盖率门禁**：可选测量行覆盖率、statements、branches 和 functions，设置总阈值或按文件阈值；运行记录保存结构化覆盖率、低覆盖文件列表和精确的未覆盖 `file:line:column` 位置，侧边栏可查看，门禁失败时运行标记为 `failed`。
@@ -127,7 +127,7 @@
 
 ## 示例：Python agent 的单元测试与覆盖率
 
-仓库内的 [examples/python-agent/README.md](examples/python-agent/README.md) 是一个本地确定性 Python agent 示例。它的测试和测试文档由本插件的 `unit` 动作生成，并随新增的运行事件回调功能同步补充；当前结果为 **164 项 pytest 测试全部通过、总覆盖率 99%**（pytest-cov，含分支覆盖），详情见 [examples/python-agent/docs/testing/unit-tests.md](examples/python-agent/docs/testing/unit-tests.md)。
+仓库内的 [examples/python-agent/README.md](examples/python-agent/README.md) 是一个本地确定性 Python agent 示例。它的测试和测试文档由本插件的 `unit` 动作生成，并随新增的运行事件回调功能同步补充；当前实测结果为 **134 项 pytest 测试全部通过、总覆盖率 99.36%**（pytest-cov，含分支覆盖），详情见 [examples/python-agent/docs/testing/unit-tests.md](examples/python-agent/docs/testing/unit-tests.md)。
 
 示例有自己的 `.venv`，测试命令为：
 
@@ -221,7 +221,7 @@ PR 检查的具体行为：
 
 - **仓库目录**：`docs/testing/test-cases.json`，顶层 `version: 1` 和 `cases` 数组。每个条目包含 `id`、`suite`、`module`、`title`、`description`、`file`、`testName`、`expected`，以及可选的 `line`、`preconditions`、`steps`、`tags`、`source`、`notes`。`description` 说明功能，`expected` 说明可观察的期望输出；`id` 稳定且唯一，`file` 必须是项目相对路径。
 - **侧边栏**：资产页首个分类是“测试用例”，默认按测试流程（单元、集成、API E2E、浏览器 E2E、性能基准、回归）分组，组内再按功能模块分组；顶部可切换为“按功能模块”分组。支持搜索、测试流程筛选和刷新。用例行显示功能说明，展开详情显示代码位置（`file:line`）、测试名、模块、来源、前置条件、步骤、期望输出、标签和备注。
-- **目录校验与发现**：Host 读取并校验目录结构、必填字段、唯一 ID 和路径安全。没有目录或目录未覆盖手工测试时，静态发现常见测试框架中的测试声明（JavaScript/TypeScript 的 `test`/`it`、pytest 的 `test_*`、Go 的 `Test*`/`Benchmark*`/`Fuzz*`、Rust 的 `#[test]`），并关联文件与行号。找不到说明的用例标记为“说明待补全”；目录文件缺失或测试声明无法匹配时在详情中提示。
+- **目录校验与发现**：Host 读取并校验目录结构、必填字段、唯一 ID 和路径安全。没有目录或目录未覆盖手工测试时，静态发现常见测试框架中的测试声明（JavaScript/TypeScript 的 `test`/`it`、pytest 的 `test_*`、Go 的 `Test*`/`Benchmark*`/`Fuzz*`、Rust 的 `#[test]`），并关联文件与行号。找不到说明的用例标记为“说明待补全”；目录文件缺失或测试声明无法匹配时在详情中提示。`buildTestCaseView` 的 `limits`（`maxFiles`、`maxCases`、`maxFileBytes`、`maxDepth`）可供测试或宿主覆盖默认上限；发现结果新增 `summary.files`、`summary.parametrized`、`summary.scannedFiles`、`summary.candidateFiles`、`summary.truncated`、`summary.incomplete` 和 `scan` 诊断（访问/候选/解析文件数、跳过的大文件/不可读/二进制文件、截断原因）。
 - **代码位置**：已匹配的目录条目使用从实际测试文件解析出的行号；目录里的旧行号会被当前解析结果覆盖。`file` 不存在或测试名无法匹配时分别标记 `missing` / `unverified`，不会冒充已定位。
 - **状态缓存**：Host 会把每个项目最后一次解析结果写入状态目录的 `test-cases/<project-id>.json`，用于缓存和目录暂时不可用时的只读回退。仓库目录仍是唯一长期来源。
 - **AI 生成与修改**：资产页的提示词入口有两种操作：

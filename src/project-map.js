@@ -509,11 +509,11 @@ export function buildProjectMapPrompt({
     'Rules:',
     '- `areas` describe the physical code structure: top-level packages, applications, libraries and important directories. `modules` describe functional modules and may span multiple areas. Each has a unique lowercase `id` (letters, digits, dot, dash, underscore; max 80 characters) and a unique name.',
     '- Use `parentId` only to build a hierarchy of at most 3 levels. A parent id must refer to another area/module in the same collection.',
-    '- Every module must list at least one existing project-relative path in `paths`. Use exact file or directory paths, never globs, absolute paths or paths inside node_modules/.git/build/coverage caches. `entryPoints` and `docs` are optional arrays of existing project-relative paths.',
+    '- Every module must list at least one existing project-relative path in `paths`. Use exact file or directory paths, never globs, absolute paths or paths inside node_modules/.git/build/coverage caches. `entryPoints` and `docs` are optional arrays of existing project-relative paths. When a module has associated test directories or test files, include those paths too: the Host uses exact paths to link discovered tests to the module.',
     `- \`testSuites\` may contain only: ${PROJECT_MAP_SUITES.join(', ')}.`,
     '- Preserve every existing module id and name. Do not remove modules or rename them. You may update descriptions, paths, docs, entry points and test suites, add areas, and add new modules.',
     '- The map is an index, not a copy of the code or test cases. Keep summaries concise and factual. Do not include source snippets, credentials, .env files or secrets. Only reference files that exist.',
-    '- Use the test-case catalog only to inform module names and test-suite associations; the catalog remains the source of truth for cases.',
+    '- Use the test modules below to align module names and associate test paths; the test-case catalog remains the source of truth for case entries. Discovered-only directory modules are useful hints for locating tests, not mandatory names for functional modules.',
     '- The Host will add `source` metadata after validation. Do not worry about it. Do not write a result.json; the Host finalizes the run when your turn ends.',
     '- Inspect the seed, README/docs, manifests, test layout and the relevant source files. You may use file/search tools. If the seed is truncated, explore the remaining paths yourself. If no existing module fits a feature, create a new one. Never ask the user for more input; make reasonable choices and write the file.',
     '',
@@ -524,9 +524,9 @@ export function buildProjectMapPrompt({
   lines.push('Existing project-map modules (must be preserved by id and name):', promptModuleLines(existingMap?.modules ?? []), '')
   if (existingError) lines.push(`An existing project-map file could not be validated: ${existingError}. Replace it with a valid map while preserving any valid module ids and names you can identify.`, '')
   if (testCaseModules.length) {
-    lines.push('Modules currently referenced by the test-case catalog:')
-    for (const item of testCaseModules.slice(0, 100)) {
-      lines.push(`  - ${item.name}${item.id ? ` (id: ${item.id})` : ''} — ${item.caseCount ?? 0} catalog cases`)
+    lines.push('Test modules currently represented by test cases (catalog and discovered):')
+    for (const item of testCaseModules.slice(0, 200)) {
+      lines.push(`  - ${item.name}${item.id ? ` (id: ${item.id})` : ''} — ${item.caseCount ?? 0} tests (${item.catalogCases ?? 0} catalog, ${item.discoveredCases ?? 0} discovered)`)
     }
     lines.push('')
   }
@@ -543,27 +543,59 @@ function areaCovers(areaPath, modulePaths) {
 
 export function buildProjectMapView({ map = null, testCaseView = null, stale = false, error = '' } = {}) {
   const cases = Array.isArray(testCaseView?.cases) ? testCaseView.cases : []
-  const catalogByModule = new Map()
-  const discoveredByModule = new Map()
+  const mapModules = (map?.modules ?? []).map(module => ({
+    ...module,
+    inMap: true,
+    catalogCases: 0,
+    discoveredCases: 0,
+    caseCount: 0,
+  }))
+  const mapByName = new Map(mapModules.map(module => [module.name, module]))
+  const pathEntries = []
+  for (const module of mapModules) {
+    for (const path of Array.isArray(module.paths) ? module.paths : []) {
+      if (typeof path === 'string' && path) pathEntries.push({ module, path: path.replace(/\\/g, '/') })
+    }
+  }
+  pathEntries.sort((left, right) => right.path.length - left.path.length)
+  const matchDiscoveredByPrefix = name => {
+    if (!name) return null
+    let match = null
+    for (const module of mapModules) {
+      if (name === module.name || name.startsWith(`${module.name} / `)) {
+        if (!match || module.name.length > match.name.length) match = module
+      }
+    }
+    return match
+  }
+  const matchDiscoveredByPath = file => {
+    if (typeof file !== 'string' || !file) return null
+    const normalized = file.replace(/\\/g, '/').replace(/^\.\//, '')
+    for (const entry of pathEntries) {
+      const path = entry.path.replace(/\/+$/, '')
+      if (normalized === path || normalized.startsWith(`${path}/`)) return entry.module
+    }
+    return null
+  }
+  const caseOnlyByModule = new Map()
   for (const item of cases) {
     const name = typeof item.module === 'string' ? item.module.trim() : ''
-    if (!name) continue
-    const bucket = item.catalog === false ? discoveredByModule : catalogByModule
-    bucket.set(name, (bucket.get(name) ?? 0) + 1)
-  }
-  const mapModules = (map?.modules ?? []).map(module => {
-    const catalogCases = catalogByModule.get(module.name) ?? 0
-    const discoveredCases = discoveredByModule.get(module.name) ?? 0
-    return {
-      ...module,
-      inMap: true,
-      catalogCases,
-      discoveredCases,
-      caseCount: catalogCases + discoveredCases,
+    const discovered = item.catalog === false
+    let target = name ? (mapByName.get(name) ?? null) : null
+    if (!target && discovered) target = matchDiscoveredByPath(item.file) ?? matchDiscoveredByPrefix(name)
+    if (target) {
+      if (discovered) target.discoveredCases++
+      else target.catalogCases++
+      target.caseCount++
+      continue
     }
-  })
-  const mapNames = new Set(mapModules.map(module => module.name))
-  const caseModuleNames = new Set([...catalogByModule.keys(), ...discoveredByModule.keys()])
+    if (!name) continue
+    if (!caseOnlyByModule.has(name)) caseOnlyByModule.set(name, { catalogCases: 0, discoveredCases: 0 })
+    const bucket = caseOnlyByModule.get(name)
+    if (discovered) bucket.discoveredCases++
+    else bucket.catalogCases++
+  }
+  const caseModuleNames = [...caseOnlyByModule.keys()].sort((left, right) => left.localeCompare(right))
   const moduleOptions = [...mapModules.map(module => ({
     id: module.id,
     name: module.name,
@@ -573,10 +605,10 @@ export function buildProjectMapView({ map = null, testCaseView = null, stale = f
     discoveredCases: module.discoveredCases,
     caseCount: module.caseCount,
   }))]
-  for (const name of [...caseModuleNames].sort((left, right) => left.localeCompare(right))) {
-    if (mapNames.has(name)) continue
-    const catalogCases = catalogByModule.get(name) ?? 0
-    const discoveredCases = discoveredByModule.get(name) ?? 0
+  for (const name of caseModuleNames) {
+    const bucket = caseOnlyByModule.get(name)
+    const catalogCases = bucket.catalogCases
+    const discoveredCases = bucket.discoveredCases
     moduleOptions.push({
       id: '',
       name,
@@ -589,7 +621,7 @@ export function buildProjectMapView({ map = null, testCaseView = null, stale = f
   }
   const modulesWithoutCatalogCases = mapModules.filter(module => module.catalogCases === 0).map(module => module.name)
   const modulesWithoutAnyCases = mapModules.filter(module => module.caseCount === 0).map(module => module.name)
-  const unmappedModules = [...caseModuleNames].filter(name => !mapNames.has(name))
+  const unmappedModules = caseModuleNames
   const unmappedAreas = (map?.areas ?? []).filter(area => !areaCovers(area.path, mapModules.flatMap(module => module.paths))).map(area => area.name)
   const summary = testCaseView?.summary ?? {}
   const gaps = {

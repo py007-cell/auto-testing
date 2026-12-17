@@ -205,6 +205,40 @@ test('project map view joins case modules and reports module, area and discovery
   assert.equal(view.gaps.discoveredTests, 1)
 })
 
+test('project map view assigns discovered tests by name, test path and hierarchy while catalog modules stay explicit', () => {
+  const map = makeMap([
+    makeModule({ id: 'browser', name: 'browser', paths: ['src/browser'] }),
+    makeModule({ id: 'browser-sdk', name: 'browser / sdk', paths: ['src/browser/sdk'] }),
+    makeModule({ id: 'agent-tools', name: 'agent tools', paths: ['tests/unit/agents/tools'] }),
+    makeModule({ id: 'agents', name: 'agents', paths: ['src/agents'] }),
+  ])
+  const view = buildProjectMapView({
+    map,
+    testCaseView: {
+      summary: { discovered: 4, missingFiles: 0, metadataMissing: 0, unverified: 0 },
+      cases: [
+        { id: 'sdk', module: 'browser / sdk', catalog: false, file: 'tests/unit/browser/sdk/test_sdk.py' },
+        { id: 'tools', module: 'agents / tools', catalog: false, file: 'tests/unit/agents/tools/test_tools.py' },
+        { id: 'context', module: 'agents / context', catalog: false, file: 'tests/unit/agents/context/test_context.py' },
+        { id: 'extra', module: 'browser / extra', catalog: false, file: 'src/browser/extra/test_extra.py' },
+        { id: 'config', module: 'config', catalog: true, file: 'src/browser/config.test.js' },
+      ],
+    },
+  })
+  const count = name => view.modules.find(module => module.name === name).discoveredCases
+  assert.equal(count('browser'), 1)
+  assert.equal(count('browser / sdk'), 1)
+  assert.equal(count('agent tools'), 1)
+  assert.equal(count('agents'), 1)
+  assert.equal(view.modules.find(module => module.name === 'browser').catalogCases, 0)
+  assert.deepEqual(view.gaps.unmappedModules, ['config'])
+  assert.deepEqual(view.gaps.modulesWithoutAnyCases, [])
+  assert.deepEqual(view.gaps.modulesWithoutCatalogCases, ['browser', 'browser / sdk', 'agent tools', 'agents'])
+  assert.ok(view.moduleOptions.some(item => item.name === 'config' && item.inMap === false && item.catalogCases === 1))
+  assert.equal(view.moduleOptions.filter(item => item.name === 'browser / sdk').length, 1)
+  assert.equal(view.moduleOptions.filter(item => item.name === 'agents / tools').length, 0)
+})
+
 test('project map prompt includes the output path, existing modules, test modules and the user focus', () => {
   const prompt = buildProjectMapPrompt({
     project: { name: 'Demo' },
@@ -212,14 +246,14 @@ test('project map prompt includes the output path, existing modules, test module
     mapFile: PROJECT_MAP_PATH,
     existingMap: makeMap(),
     existingError: 'bad json',
-    testCaseModules: [{ name: 'App', caseCount: 2 }],
+    testCaseModules: [{ name: 'App', caseCount: 3, catalogCases: 2, discoveredCases: 1 }],
     seed: { files: { source: ['src/app.js'] } },
   })
   assert.match(prompt, /docs\/testing\/project-map\.json/)
   assert.match(prompt, /Existing project-map modules/)
   assert.match(prompt, /app \| App/)
   assert.match(prompt, /focus on the settings area/)
-  assert.match(prompt, /App — 2 catalog cases/)
+  assert.match(prompt, /App — 3 tests \(2 catalog, 1 discovered\)/)
   assert.match(prompt, /bad json/)
   assert.match(prompt, /Do not modify production code/i)
 })

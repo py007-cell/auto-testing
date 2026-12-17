@@ -314,6 +314,8 @@ window.__ModuleLoader__.load({
       'cases.filterLabel': '按测试流程筛选',
       'cases.moduleFilter': '功能模块',
       'cases.allModules': '全部模块',
+      'cases.mapModulesGroup': '地图功能模块',
+      'cases.otherModulesGroup': '未收录用例模块',
       'cases.moduleEmpty': '该功能模块暂时没有测试用例。',
       'cases.mapTitle': '项目地图（文档树）',
       'cases.mapDescription': '读取源码和项目文档，维护代码结构、功能模块和测试映射。模块留空时，AI 会先读地图再定位；生成地图不会修改生产代码。',
@@ -325,7 +327,7 @@ window.__ModuleLoader__.load({
       'cases.mapQueued': '已提交，AI 将在新对话中读取项目并更新地图。',
       'cases.mapModules': '{count} 个模块',
       'cases.mapAreas': '{count} 个区域',
-      'cases.mapGaps': '{count} 个缺口',
+      'cases.mapGaps': '{count} 个模块/区域缺口',
       'cases.mapShow': '查看模块树',
       'cases.mapHide': '收起模块树',
       'cases.mapAreasTitle': '代码区域',
@@ -792,6 +794,8 @@ window.__ModuleLoader__.load({
       'cases.filterLabel': 'Filter by test suite',
       'cases.moduleFilter': 'Functional module',
       'cases.allModules': 'All modules',
+      'cases.mapModulesGroup': 'Map modules',
+      'cases.otherModulesGroup': 'Case-only modules',
       'cases.moduleEmpty': 'This functional module has no test cases yet.',
       'cases.mapTitle': 'Project map (document tree)',
       'cases.mapDescription': 'Reads source and project docs to maintain code structure, functional modules and their test mapping. With no module entered, AI reads this map before locating code; building the map does not modify production code.',
@@ -803,7 +807,7 @@ window.__ModuleLoader__.load({
       'cases.mapQueued': 'Submitted. AI will read the project and update the map in a new conversation.',
       'cases.mapModules': '{count} modules',
       'cases.mapAreas': '{count} areas',
-      'cases.mapGaps': '{count} gaps',
+      'cases.mapGaps': '{count} module/area gaps',
       'cases.mapShow': 'Show module tree',
       'cases.mapHide': 'Hide module tree',
       'cases.mapAreasTitle': 'Code areas',
@@ -2337,7 +2341,20 @@ window.__ModuleLoader__.load({
       const caseModuleNames = [...new Set([
         ...caseModuleOptions.map(item => item.name),
         ...caseItems.map(item => item.module),
-      ].filter(Boolean))].sort((left, right) => left.localeCompare(right))
+      ].filter(Boolean))]
+      const hasMapModuleOptions = caseModuleOptions.some(item => item.inMap === true)
+      const caseMapModuleNames = hasMapModuleOptions
+        ? caseModuleOptions.filter(item => item.inMap !== false).map(item => item.name).filter(Boolean)
+        : caseModuleNames
+      const caseOtherModuleNames = caseModuleNames.filter(name => !caseMapModuleNames.includes(name))
+      const caseModuleFilterOptions = hasMapModuleOptions
+        ? [
+            caseMapModuleNames.length ? h('optgroup', { label: t('cases.mapModulesGroup') },
+              caseMapModuleNames.map(module => h('option', { key: module, value: module }, module))) : null,
+            caseOtherModuleNames.length ? h('optgroup', { label: t('cases.otherModulesGroup') },
+              caseOtherModuleNames.map(module => h('option', { key: module, value: module }, module))) : null,
+          ].filter(Boolean)
+        : caseModuleNames.map(module => h('option', { key: module, value: module }, module))
       const caseActiveModule = caseModuleFilter !== 'all' && caseModuleNames.includes(caseModuleFilter)
         ? caseModuleFilter
         : 'all'
@@ -2804,7 +2821,7 @@ window.__ModuleLoader__.load({
             onChange: event => { setCaseModuleFilter(event.target.value); setExpandedCaseId('') },
           },
           h('option', { value: 'all' }, t('cases.allModules')),
-          caseModuleNames.map(module => h('option', { key: module, value: module }, module))),
+          caseModuleFilterOptions),
           h('div', { className: 'at-segments', role: 'group', 'aria-label': t('cases.groupBy') },
             h('button', {
               type: 'button', className: 'at-segment', 'aria-pressed': caseGroupBy === 'suite',
@@ -2926,7 +2943,6 @@ window.__ModuleLoader__.load({
       const mapGapCount = (mapGaps.modulesWithoutCatalogCases?.length ?? 0)
         + (mapGaps.unmappedModules?.length ?? 0)
         + (mapGaps.unmappedAreas?.length ?? 0)
-        + (Number.isInteger(mapGaps.discoveredTests) ? mapGaps.discoveredTests : 0)
       const mapGapLines = [
         mapGaps.modulesWithoutCatalogCases?.length
           ? t('cases.mapModulesWithoutCases', { count: mapGaps.modulesWithoutCatalogCases.length }) : null,

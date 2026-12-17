@@ -1948,14 +1948,16 @@ export class AutoTesting {
         const caseView = this.getTestCases(run.projectId)
         const counts = new Map()
         for (const item of caseView.cases ?? []) {
-          if (item.catalog === false) continue
           const name = typeof item.module === 'string' ? item.module.trim() : ''
           if (!name) continue
-          counts.set(name, (counts.get(name) ?? 0) + 1)
+          const entry = counts.get(name) ?? { name, catalogCases: 0, discoveredCases: 0 }
+          if (item.catalog === false) entry.discoveredCases++
+          else entry.catalogCases++
+          counts.set(name, entry)
         }
-        testCaseModules = [...counts.entries()]
-          .map(([name, caseCount]) => ({ name, caseCount }))
-          .sort((left, right) => left.name.localeCompare(right.name))
+        testCaseModules = [...counts.values()]
+          .map(entry => ({ ...entry, caseCount: entry.catalogCases + entry.discoveredCases }))
+          .sort((left, right) => right.caseCount - left.caseCount || left.name.localeCompare(right.name))
       } catch (error) {
         this.logger?.warn?.('auto-testing could not read test-case modules for the project map: %s', errorMessage(error))
       }
@@ -2636,7 +2638,6 @@ export class AutoTesting {
         gapCount = (gaps.modulesWithoutCatalogCases?.length ?? 0)
           + (gaps.unmappedModules?.length ?? 0)
           + (gaps.unmappedAreas?.length ?? 0)
-          + (Number.isInteger(gaps.discoveredTests) ? gaps.discoveredTests : 0)
       } catch (error) {
         this.logger?.warn?.('auto-testing could not compute project-map gaps: %s', errorMessage(error))
       }
@@ -2664,7 +2665,7 @@ export class AutoTesting {
         gapCount,
         artifactPath,
       }
-      const summary = `Project map saved: ${after.modules.length} modules, ${after.areas.length} code areas${gapCount ? `, ${gapCount} coverage gaps` : ''}.`
+      const summary = `Project map saved: ${after.modules.length} modules, ${after.areas.length} code areas${gapCount ? `, ${gapCount} module/area mapping gaps` : ''}.`
       const result = {
         version: 1,
         status: 'passed',
@@ -4344,7 +4345,7 @@ export class AutoTesting {
         `- Map: \`${run.projectMap.path}\``,
         `- Modules: ${run.projectMap.moduleCount}`,
         `- Code areas: ${run.projectMap.areaCount}`,
-        `- Coverage gaps: ${run.projectMap.gapCount}`,
+        `- Module/area mapping gaps: ${run.projectMap.gapCount}`,
         `- Generated: ${run.projectMap.generatedAt}`,
         `- Hash: \`${run.projectMap.hash}\``,
         ...(run.projectMap.artifactPath ? [`- Artifact: \`${run.projectMap.artifactPath}\``] : []),

@@ -823,6 +823,11 @@ test('the project-map card shows map modules and gaps, filters the catalog and p
   assert.ok(moduleNames.includes('config'))
   assert.ok(moduleNames.includes('new-conversation'))
   assert.ok(moduleNames.includes('http'))
+  assert.deepEqual(moduleNames.filter(name => name !== 'all'), ['config', 'new-conversation', 'http'])
+  assert.deepEqual(
+    findAll(moduleSelect, node => node.type === 'optgroup').map(node => node.props.label),
+    ['cases.mapModulesGroup', 'cases.otherModulesGroup'],
+  )
   moduleSelect.props.onChange({ target: { value: 'new-conversation' } })
   await harness.settle()
   assert.equal(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).length, 0)

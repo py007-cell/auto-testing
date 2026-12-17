@@ -68,6 +68,8 @@ function makeRun(overrides = {}) {
     reportPath: null,
     stdoutLogPath: null,
     stderrLogPath: null,
+    testCaseTask: null,
+    testCaseCatalog: null,
     ...overrides,
   }
 }
@@ -93,6 +95,52 @@ function makeState({ project = makeProject(), projects, runs = [], ...overrides 
 
 function route(page, group = 'project') {
   return { [ROUTE_KEY]: JSON.stringify({ page, group }) }
+}
+
+function makeTestCase(overrides = {}) {
+  return {
+    id: 'case-1',
+    suite: 'unit',
+    module: 'config',
+    title: 'rejects invalid threshold',
+    description: 'Rejects an invalid coverage threshold.',
+    file: 'test/config.test.js',
+    testName: 'rejects invalid threshold',
+    line: 12,
+    preconditions: 'The coverage switch is enabled.',
+    steps: ['Enter 120 as the threshold.', 'Submit the form.'],
+    expected: 'The value is rejected with a validation message.',
+    tags: ['error'],
+    source: 'generated',
+    notes: '',
+    codeStatus: 'resolved',
+    metadataMissing: false,
+    catalog: true,
+    ...overrides,
+  }
+}
+
+function makeCaseView(cases, overrides = {}) {
+  return {
+    projectId: 'project-1',
+    path: 'docs/testing/test-cases.json',
+    hasCatalog: true,
+    catalogHash: 'hash-1',
+    cases,
+    summary: {
+      total: cases.length,
+      catalog: cases.filter(item => item.catalog === true).length,
+      discovered: cases.filter(item => item.catalog === false).length,
+      metadataMissing: cases.filter(item => item.metadataMissing === true).length,
+      missingFiles: cases.filter(item => item.codeStatus === 'missing').length,
+      unverified: cases.filter(item => item.codeStatus === 'unverified').length,
+    },
+    error: '',
+    catalogError: '',
+    discoveryError: '',
+    loadedAt: '2026-01-01T00:00:00.000Z',
+    ...overrides,
+  }
 }
 
 function tabs(harness) {
@@ -280,7 +328,7 @@ test('history shows an empty-filter message when no run matches the active filte
   assert.ok(hasText(harness, 'history.filteredEmpty'))
 })
 
-test('assets separate tests, docs, reports and coverage data and dedupe shared paths', async t => {
+test('assets show managed test cases, docs, reports and coverage data', async t => {
   const coverage = {
     percent: 80,
     lines: { covered: 8, total: 10 },
@@ -312,28 +360,48 @@ test('assets separate tests, docs, reports and coverage data and dedupe shared p
       coverage,
     }),
   ]
+  const cases = [
+    makeTestCase({ id: 'case-unit', suite: 'unit', module: 'config', title: 'rejects invalid threshold' }),
+    makeTestCase({
+      id: 'case-int', suite: 'integration', module: 'http', title: 'returns 404 for an unknown route',
+      file: 'test/integration/http.test.js', testName: 'returns 404 for an unknown route',
+    }),
+  ]
+  let caseRequests = 0
   const harness = await createPanelHarness(t, {
     state: makeState({ runs }),
     storage: route('assets'),
+    fetchHandler: async url => {
+      if (String(url) === '/auto-testing/api/test-cases?projectId=project-1') {
+        caseRequests += 1
+        return jsonResponse(makeCaseView(cases))
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
   })
+  await harness.settle()
 
-  const segments = () => findAll(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-segment'))
+  const segments = () => findAll(harness.getTree(), node =>
+    node.type === 'button' && hasClass(node, 'at-segment') && textOf(node).startsWith('assets.'))
   assert.deepEqual(segments().map(textOf), [
-    'assets.testFiles 2',
+    'assets.testCases 2',
     'assets.testDocs 1',
     'assets.plan 0',
     'assets.reports 0',
     'assets.coverage 1',
   ])
+  assert.equal(caseRequests, 1)
   const segment = text => findOne(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-segment') && textOf(node) === text)
   const assetPaths = () => findAll(harness.getTree(), node => node.type === 'code' && hasClass(node, 'at-asset-path')).map(textOf)
 
-  assert.equal(segment('assets.testFiles 2').props['aria-pressed'], true)
-  assert.deepEqual(assetPaths(), ['test/a.test.mjs', 'test/b.test.mjs'])
+  assert.equal(segment('assets.testCases 2').props['aria-pressed'], true)
+  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).map(textOf), [
+    'rejects invalid threshold', 'returns 404 for an unknown route',
+  ])
 
   harness.click(segment('assets.coverage 1'))
   assert.equal(segment('assets.coverage 1').props['aria-pressed'], true)
-  assert.equal(segment('assets.testFiles 2').props['aria-pressed'], false)
+  assert.equal(segment('assets.testCases 2').props['aria-pressed'], false)
   assert.deepEqual(assetPaths(), ['coverage.json'])
   const coverageLabel = findOne(harness.getTree(), node => hasClass(node, 'at-asset-name'))
   assert.match(textOf(coverageLabel), /Run A/)
@@ -347,14 +415,158 @@ test('assets separate tests, docs, reports and coverage data and dedupe shared p
   assert.ok(hasText(harness, 'assets.categoryEmpty'))
 })
 
-test('asset categories with no items show the category empty message', async t => {
+test('assets start with an empty test-case library and show category empty messages', async t => {
   const harness = await createPanelHarness(t, {
-    state: makeState({ runs: [makeRun({ testFiles: ['test/a.test.mjs'] })] }),
+    state: makeState({ runs: [makeRun()] }),
     storage: route('assets'),
+    fetchHandler: async url => {
+      if (String(url).includes('/api/test-cases?projectId=project-1')) return jsonResponse(makeCaseView([]))
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
   })
-  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-asset-name')).map(textOf), ['a.test.mjs'])
+  await harness.settle()
+  assert.ok(findOne(harness.getTree(), node => hasClass(node, 'at-case-manager')))
+  assert.ok(hasText(harness, 'cases.empty'))
   harness.click(findOne(harness.getTree(), node => node.type === 'button' && hasClass(node, 'at-segment') && textOf(node).startsWith('assets.reports')))
   assert.ok(hasText(harness, 'assets.categoryEmpty'))
+})
+
+test('test cases group by suite or module and reveal code location, logic and expected output', async t => {
+  const cases = [
+    makeTestCase({ id: 'case-unit-config', suite: 'unit', module: 'config', title: 'rejects invalid threshold' }),
+    makeTestCase({
+      id: 'case-unit-http', suite: 'unit', module: 'http', title: 'retries a timed-out request',
+      file: 'test/http.test.js', testName: 'retries a timed-out request', line: 22,
+      description: 'Retries a timed-out HTTP request.',
+      steps: ['Return a timeout once.', 'Retry the request.'],
+      expected: 'The request succeeds after a retry.',
+    }),
+    makeTestCase({
+      id: 'case-int-http', suite: 'integration', module: 'http', title: 'returns 404 for an unknown route',
+      file: 'test/integration/http.test.js', testName: 'returns 404 for an unknown route',
+      description: 'Returns 404 for an unknown route.',
+    }),
+  ]
+  const harness = await createPanelHarness(t, {
+    state: makeState({ runs: [makeRun()] }),
+    storage: route('assets'),
+    fetchHandler: async url => {
+      if (String(url).includes('/api/test-cases?projectId=project-1')) return jsonResponse(makeCaseView(cases))
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+  await harness.settle()
+
+  const groupTitles = () => findAll(harness.getTree(), node => hasClass(node, 'at-case-group'))
+    .map(group => textOf(findOne(group, node => node.type === 'h3')))
+  const subgroupTitles = () => findAll(harness.getTree(), node => hasClass(node, 'at-case-subgroup'))
+    .map(group => textOf(findOne(group, node => node.type === 'h4')))
+  assert.deepEqual(groupTitles(), ['type.unit', 'type.integration'])
+  assert.deepEqual(subgroupTitles(), ['config', 'http', 'http'])
+  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).map(textOf), [
+    'rejects invalid threshold', 'retries a timed-out request', 'returns 404 for an unknown route',
+  ])
+
+  harness.click(findOne(harness.getTree(), node => node.type === 'button' && textOf(node) === 'cases.byModule'))
+  await harness.settle()
+  assert.deepEqual(groupTitles(), ['config', 'http'])
+  assert.deepEqual(subgroupTitles(), ['type.unit', 'type.unit', 'type.integration'])
+
+  const toggle = findOne(harness.getTree(), node =>
+    node.type === 'button' && hasClass(node, 'at-case-toggle') && textOf(node).includes('rejects invalid threshold'))
+  assert.ok(toggle)
+  harness.click(toggle)
+  await harness.settle()
+  const detail = findOne(harness.getTree(), node => hasClass(node, 'at-case-detail'))
+  assert.ok(detail)
+  assert.match(textOf(detail), /test\/config\.test\.js:12/)
+  assert.match(textOf(detail), /cases\.codeLocation/)
+  assert.match(textOf(detail), /cases\.preconditions/)
+  assert.match(textOf(detail), /cases\.steps/)
+  assert.match(textOf(detail), /cases\.expected/)
+  assert.match(textOf(detail), /The value is rejected with a validation message\./)
+
+  byId(harness, 'at-case-search').props.onChange({ target: { value: '404' } })
+  await harness.settle()
+  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).map(textOf), [
+    'returns 404 for an unknown route',
+  ])
+})
+
+test('the test-case AI composer submits module generation and selected-case modification', async t => {
+  const requests = []
+  const cases = [
+    makeTestCase({ id: 'case-1' }),
+    makeTestCase({
+      id: 'case-2', title: 'retries a timeout', module: 'http', file: 'test/http.test.js',
+      testName: 'retries a timeout', description: 'Retries a timeout.',
+    }),
+    makeTestCase({
+      id: 'case-3', title: 'handles a missing field', metadataMissing: true, catalog: false,
+      source: 'discovered', description: '', expected: '', preconditions: '', steps: [], tags: [],
+    }),
+  ]
+  const harness = await createPanelHarness(t, {
+    state: makeState({
+      runs: [makeRun({
+        status: 'running',
+        testCaseTask: { kind: 'generate', suite: 'unit', module: 'config', prompt: 'Add cases', caseIds: [], targets: [] },
+      })],
+    }),
+    storage: route('assets'),
+    fetchHandler: async (url, init) => {
+      if (String(url).includes('/api/test-cases?projectId=project-1') && init.method === 'GET') {
+        return jsonResponse(makeCaseView(cases))
+      }
+      if (String(url).endsWith('/api/test-cases/run') && init.method === 'POST') {
+        requests.push(JSON.parse(init.body))
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+  await harness.settle()
+  assert.ok(hasText(harness, 'cases.activeTask'))
+
+  harness.click(buttonWithText(harness, 'cases.ai'))
+  await harness.settle()
+  assert.ok(byId(harness, 'at-case-ai-module'))
+  byId(harness, 'at-case-ai-module').props.onChange({ target: { value: 'config' } })
+  byId(harness, 'at-case-ai-prompt').props.onChange({ target: { value: 'Add a boundary case for the threshold.' } })
+  await harness.settle()
+  findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-case-ai-form'))
+    .props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+  assert.deepEqual(requests, [{
+    projectId: 'project-1',
+    suite: 'unit',
+    mode: 'generate',
+    module: 'config',
+    caseIds: [],
+    prompt: 'Add a boundary case for the threshold.',
+  }])
+  assert.equal(hasText(harness, 'cases.aiTitle'), false)
+
+  harness.click(buttonWithText(harness, 'cases.ai'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'cases.aiModeModify'))
+  await harness.settle()
+  harness.click(buttonWithText(harness, 'cases.aiSelectMissing'))
+  await harness.settle()
+  byId(harness, 'at-case-ai-prompt').props.onChange({ target: { value: 'Rewrite the assertion for the error branch.' } })
+  await harness.settle()
+  findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-case-ai-form'))
+    .props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[1], {
+    projectId: 'project-1',
+    suite: 'unit',
+    mode: 'modify',
+    module: '',
+    caseIds: ['case-3'],
+    prompt: 'Rewrite the assertion for the error branch.',
+  })
 })
 
 test('overview shows attention items and routes them to timing and settings', async t => {

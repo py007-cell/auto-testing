@@ -17,6 +17,11 @@ function createHost() {
   const disposers = []
   const tools = new Map()
   const routes = []
+  const agent = {
+    id: 'api-test-agent',
+    session: { header: { cwd: '' }, snapshotEvents: () => [] },
+    status: 'idle',
+  }
   const ctx = {
     logger: { info() {}, warn() {} },
     effect(effect) {
@@ -40,6 +45,15 @@ function createHost() {
         }
       },
     },
+    sessionController: {
+      create: async args => ({ sessionId: args.sessionId }),
+      resolveAgent: async () => ({ agent }),
+      rename: async () => {},
+      prompt: async () => {},
+    },
+    workspaceRegistry: { create: async () => ({ id: 'workspace-1' }) },
+    permissionPresets: { set: () => {} },
+    agents: { get: () => agent },
     on: () => () => {},
   }
   return {
@@ -448,6 +462,78 @@ test('the management API configures regression replay, runs it and requires conf
     assert.equal(recordFinal.status, 'passed')
     assert.deepEqual(recordFinal.regression.fixtureChanges, [{ path: 'fixtures/recorded.txt', status: 'added' }])
     assert.equal(recordState.project.regressionState.verifiedAt, null)
+  } finally {
+    host.dispose()
+    removeDirectory(root)
+  }
+})
+
+test('the management API lists test cases and queues scoped test-case tasks', async () => {
+  const root = tempDirectory('auto-testing-api-cases-')
+  const projectDir = join(root, 'project')
+  mkdirSync(projectDir, { recursive: true })
+  const host = createHost()
+  try {
+    await apply(host.ctx, { stateDir: join(root, 'state'), ghPath: '' })
+    const route = await routeFor(host)
+    const saved = await call(route, 'PUT', '/auto-testing/api/project', {
+      directory: projectDir, testCommand: 'node --test', repo: '',
+    })
+    assert.equal(saved.status, 200)
+
+    mkdirSync(join(projectDir, 'test', 'unit'), { recursive: true })
+    writeFileSync(join(projectDir, 'test', 'unit', 'config.test.mjs'), [
+      "import test from 'node:test'",
+      "test('rejects invalid threshold', () => {})",
+      "test('handles a missing field', () => {})",
+    ].join('\n'), 'utf8')
+    mkdirSync(join(projectDir, 'docs', 'testing'), { recursive: true })
+    writeFileSync(join(projectDir, 'docs', 'testing', 'test-cases.json'), JSON.stringify({
+      version: 1,
+      cases: [{
+        id: 'unit-config-threshold',
+        suite: 'unit',
+        module: 'config',
+        title: 'rejects invalid threshold',
+        description: 'Rejects an invalid coverage threshold.',
+        file: 'test/unit/config.test.mjs',
+        testName: 'rejects invalid threshold',
+        expected: 'The value is rejected with a validation message.',
+        source: 'generated',
+      }],
+    }, null, 2), 'utf8')
+
+    const listed = await call(route, 'GET', '/auto-testing/api/test-cases')
+    assert.equal(listed.status, 200)
+    assert.equal(listed.json.path, 'docs/testing/test-cases.json')
+    assert.equal(listed.json.hasCatalog, true)
+    assert.ok(listed.json.cases.some(item => item.id === 'unit-config-threshold' && item.codeStatus === 'resolved'))
+    assert.ok(listed.json.cases.some(item => item.testName === 'handles a missing field' && item.metadataMissing === true))
+
+    const generated = await call(route, 'POST', '/auto-testing/api/test-cases/run', {
+      suite: 'unit', module: 'config', prompt: 'Add boundary cases.',
+    })
+    assert.equal(generated.status, 200)
+    assert.equal(generated.json.run.type, 'unit')
+    assert.equal(generated.json.run.mode, 'generate')
+    assert.equal(generated.json.run.testCaseTask.kind, 'generate')
+    assert.equal(generated.json.run.testCaseTask.module, 'config')
+    assert.equal(generated.json.run.testCaseTask.prompt, 'Add boundary cases.')
+
+    const invalid = await call(route, 'POST', '/auto-testing/api/test-cases/run', {
+      suite: 'unit', prompt: 'Missing module',
+    })
+    assert.equal(invalid.status, 400)
+    assert.match(invalid.json.error, /module is required/i)
+
+    const caseId = listed.json.cases.find(item => item.id === 'unit-config-threshold').id
+    const modified = await call(route, 'POST', '/auto-testing/api/test-cases/run', {
+      suite: 'unit', mode: 'modify', caseIds: [caseId], prompt: 'Tighten the assertion.',
+    })
+    assert.equal(modified.status, 200)
+    assert.equal(modified.json.run.testCaseTask.kind, 'modify')
+    assert.equal(modified.json.run.testCaseTask.targets[0].id, caseId)
+    assert.equal(modified.json.run.testCaseTask.targets[0].catalog, true)
   } finally {
     host.dispose()
     removeDirectory(root)

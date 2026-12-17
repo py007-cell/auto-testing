@@ -94,13 +94,30 @@ export function parseToolArgs(input) {
     'action', 'type', 'focus', 'runId', 'projectId', 'wait', 'maxWaitSeconds', 'repo', 'directory', 'testCommand',
     'integrationCommand', 'apiE2eCommand', 'apiE2eRequiredEnv', 'browserE2eCommand', 'benchmarkCommand',
     'prWatch', 'codeWatch', 'codeIntervalMinutes', 'coverage', 'regression', 'mode', 'confirm',
+    'suite', 'module', 'caseIds',
   ])
   for (const key of Object.keys(input)) if (!allowed.has(key)) throw new Error(`Unknown auto_testing argument: ${key}`)
-  if (!['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'verify', 'regression', 'status', 'configure', 'check_prs'].includes(input.action)) {
-    throw new Error('action must be one of: unit, integration, api_e2e, browser_e2e, benchmark, verify, regression, status, configure, check_prs')
+  if (!['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'status', 'configure', 'check_prs'].includes(input.action)) {
+    throw new Error('action must be one of: unit, integration, api_e2e, browser_e2e, benchmark, test_cases, verify, regression, status, configure, check_prs')
   }
   if (input.type !== undefined && !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark'].includes(input.type)) {
     throw new Error('type must be one of: unit, integration, api_e2e, browser_e2e, benchmark')
+  }
+  if (input.suite !== undefined && !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'].includes(input.suite)) {
+    throw new Error('suite must be one of: unit, integration, api_e2e, browser_e2e, benchmark, regression')
+  }
+  if (input.module !== undefined && (typeof input.module !== 'string' || input.module.length > 200)) {
+    throw new Error('module must be a string of at most 200 characters')
+  }
+  if (input.caseIds !== undefined) {
+    if (!Array.isArray(input.caseIds) || input.caseIds.length > 30
+      || input.caseIds.some(item => typeof item !== 'string' || item.length > 160)) {
+      throw new Error('caseIds must be an array of at most 30 test-case ids')
+    }
+  }
+  if (input.action === 'test_cases') {
+    if (!input.suite) throw new Error('suite is required for action test_cases')
+    if (!String(input.focus ?? '').trim()) throw new Error('focus must contain the test-case prompt for action test_cases')
   }
   if (input.focus !== undefined && (typeof input.focus !== 'string' || input.focus.length > 2000)) throw new Error('focus must be a string of at most 2000 characters')
   if (input.runId !== undefined && (typeof input.runId !== 'string' || input.runId.length > 160)) throw new Error('runId must be a string of at most 160 characters')
@@ -139,6 +156,9 @@ export function parseToolArgs(input) {
   return {
     action: input.action,
     type: input.type,
+    suite: input.suite,
+    module: input.module?.trim() ?? '',
+    caseIds: input.caseIds ?? [],
     focus: input.focus?.trim() ?? '',
     runId: input.runId?.trim() ?? '',
     projectId: input.projectId?.trim() ?? '',
@@ -157,7 +177,7 @@ export function parseToolArgs(input) {
     prWatch: input.prWatch,
     codeWatch: input.codeWatch,
     codeIntervalMinutes: input.codeIntervalMinutes,
-    wait: input.wait ?? (input.action === 'regression' ? undefined : !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark'].includes(input.action)),
+    wait: input.wait ?? (input.action === 'regression' ? undefined : !['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases'].includes(input.action)),
     maxWaitSeconds: input.maxWaitSeconds ?? 600,
   }
 }
@@ -240,6 +260,8 @@ function runResult(action, run, extra = {}) {
     benchmark: run?.benchmark ?? null,
     harnessFiles: Array.isArray(run?.harnessFiles) ? run.harnessFiles : [],
     hostVerified: run?.hostVerified === true,
+    testCaseTask: run?.testCaseTask ?? null,
+    testCaseCatalog: run?.testCaseCatalog ?? null,
     scenarios: Array.isArray(run?.scenarios) ? run.scenarios : [],
     reportPath: run?.reportPath ?? null,
     ...extra,
@@ -256,6 +278,7 @@ export function toolDefinition(service) {
       "Use action 'api_e2e' to add or generate API end-to-end tests against the real public API or service boundary. The generation writes a scenario plan, suite document and result; the Host validates scenario coverage, guards production sources and independently reruns the API e2e command. apiE2eRequiredEnv names credentials the Host must find before an API e2e run starts.",
       "Use action 'browser_e2e' to add or generate real-browser end-to-end tests. The suite keeps the browser and app composition real, uses deterministic fixtures for external boundaries, writes a browser scenario plan and document, and the Host independently reruns the browser command.",
       "Use action 'benchmark' to add or generate performance benchmarks. The plan declares a fixed synthetic workload, sample count and every metric with its budget and comparison; the command must exit non-zero when a budget fails, and the Host independently reruns it.",
+      "Use action 'test_cases' to generate or modify the project's managed test cases from the sidebar catalog. Pass suite and focus, plus module to generate or enrich cases for that module, or caseIds to modify selected cases. The task updates tests, test docs and docs/testing/test-cases.json; the Host validates that unrelated catalog cases are preserved and reruns the suite.",
       "From a chat, unit queues a follow-up task in the current conversation: the current assistant continues in the same conversation window, reads the project docs and code, adds and runs unit tests, writes the test document, and returns the result. It does not open a new conversation.",
       'Local projects are registered automatically when an absolute directory is supplied; if directory is omitted, the tool uses a registered project containing the conversation workspace, auto-registers a project-like workspace, or falls back to the selected project only when that selected project lies inside the workspace. An unrelated workspace requires an explicit directory or projectId.',
       "Use action 'verify' to run the configured or detected test command in the local tree in this conversation without opening a new conversation. Pass type 'integration', 'api_e2e', 'browser_e2e' or 'benchmark' to run that suite; type defaults to 'unit'.",
@@ -265,15 +288,18 @@ export function toolDefinition(service) {
       'Coverage is optional and configured per project through coverage: enabled, command (defaults to testCommand), report (relative report path; auto-detected when empty), threshold (0-100 line coverage; 0 disables the gate) and perFile. When enabled, verify runs the coverage command and the host parses Istanbul coverage-final.json/coverage-summary.json, coverage.py coverage.json or LCOV reports, records structured coverage on the run, and fails the run when the threshold is not met. Generated unit-test runs are also gated from the report the test conversation produces. Integration, API e2e, browser e2e and benchmark runs are checked by their plans, evidence and Host rerun instead of the unit coverage threshold.',
       "Regression is configured through regression: enabled, replayCommand, recordCommand, refreshCommand, selectCommand, fixtureDirs, manifest, and runOnPr. The host auto-detects explicit package scripts named test:regression or test:snapshot when regression is omitted. The impact manifest is a committed regression.manifest.json mapping capabilities to path globs and test selectors; unknown changes always fall back to the full replay command.",
       "Use action 'check_prs' for an immediate pull-request check on a GitHub project.",
-      'A unit, integration, api_e2e, browser_e2e or benchmark call returns immediately after queueing its follow-up in the current conversation; wait is ignored for them. A regression generate call behaves the same way. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
+      'A unit, integration, api_e2e, browser_e2e, benchmark or test_cases call returns immediately after queueing its follow-up in the current conversation; wait is ignored for them. A regression generate call behaves the same way. A verify call waits by default; pass wait=false to return after queueing. The sidebar Generate button still starts a separate test-generation conversation.',
     ].join(' '),
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        action: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'verify', 'regression', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
+        action: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'test_cases', 'verify', 'regression', 'status', 'configure', 'check_prs'], description: 'The operation to perform.' },
         type: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark'], description: "verify only: which suite to run. Defaults to 'unit'. Generation actions already name their suite." },
-        focus: { type: 'string', description: 'unit, integration, api_e2e, browser_e2e, benchmark or regression generate: optional feature, changed files, behaviour, measured path, or a request such as measuring coverage.' },
+        suite: { type: 'string', enum: ['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'], description: 'test_cases only: the target test suite whose cases are generated or modified.' },
+        module: { type: 'string', description: 'test_cases generate: functional module to generate or enrich cases for.' },
+        caseIds: { type: 'array', items: { type: 'string' }, description: 'test_cases modify: managed test-case ids to modify; up to 30.' },
+        focus: { type: 'string', description: 'unit, integration, api_e2e, browser_e2e, benchmark, test_cases or regression generate: optional feature, changed files, behaviour, measured path, test-case instruction, or a request such as measuring coverage.' },
         mode: {
           type: 'string', enum: ['generate', 'verify', 'record', 'refresh'],
           description: 'regression only: generate tests or the impact manifest, verify by replay, record live fixtures, or refresh expectations. Omitted selects verify when a replay command exists, otherwise generate.',
@@ -564,6 +590,37 @@ export function toolDefinition(service) {
           note: `Queued for project "${project.name}" in this same conversation. The ${label} task will run as the next turn after you finish this response; no new conversation window is opened. Do not wait for it in this turn.`,
         })
       }
+      if (args.action === 'test_cases') {
+        const sessionId = typeof exec?.agent?.id === 'string' ? exec.agent.id : ''
+        if (!sessionId) {
+          throw new Error('A chat test-case task needs the current conversation. Use the Auto testing sidebar to start a separate conversation instead.')
+        }
+        const project = await service.resolveProjectTarget({
+          projectId: args.projectId,
+          directory: args.directory,
+          cwd: sessionCwd(exec),
+          repo: args.repo,
+          testCommand: args.testCommand,
+          integrationCommand: args.integrationCommand,
+          apiE2eCommand: args.apiE2eCommand,
+          apiE2eRequiredEnv: args.apiE2eRequiredEnv,
+          browserE2eCommand: args.browserE2eCommand,
+          benchmarkCommand: args.benchmarkCommand,
+          prWatch: args.prWatch,
+          codeWatch: args.codeWatch,
+          codeIntervalMinutes: args.codeIntervalMinutes,
+        })
+        const queued = service.queueTestCaseTask({
+          trigger: 'chat', projectId: project.id, suite: args.suite || 'unit',
+          module: args.module, caseIds: args.caseIds, prompt: args.focus, inline: true, sessionId,
+        })
+        if (!queued) throw new Error('Could not queue a test-case task')
+        return runResult('test_cases', queued, {
+          inline: true,
+          newConversation: false,
+          note: `Queued for project "${project.name}" in this same conversation. The test-case task will run as the next turn after you finish this response; no new conversation window is opened. Do not wait for it in this turn.`,
+        })
+      }
       const project = await service.resolveProjectTarget({
         projectId: args.projectId,
         directory: args.directory,
@@ -630,6 +687,27 @@ export async function apply(ctx, rawConfig = {}) {
           if (typeof projectId !== 'string' || !projectId.trim()) throw new RouteError(400, 'projectId is required')
           const state = service.selectProject(projectId.trim())
           json(res, 200, state); return
+        }
+        if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'test-cases') {
+          const projectId = url.searchParams.get('projectId')?.trim() || undefined
+          json(res, 200, service.getTestCases(projectId)); return
+        }
+        if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'test-cases' && tailPath[1] === 'run') {
+          const body = await readBody(req)
+          const suite = typeof body?.suite === 'string' ? body.suite.trim() : 'unit'
+          if (!['unit', 'integration', 'api_e2e', 'browser_e2e', 'benchmark', 'regression'].includes(suite)) {
+            throw new RouteError(400, 'suite must be unit, integration, api_e2e, browser_e2e, benchmark or regression')
+          }
+          const projectId = typeof body?.projectId === 'string' && body.projectId.trim()
+            ? body.projectId.trim() : undefined
+          const prompt = typeof body?.prompt === 'string' ? body.prompt : ''
+          const module = typeof body?.module === 'string' ? body.module : ''
+          const caseIds = Array.isArray(body?.caseIds) ? body.caseIds : []
+          const run = service.queueTestCaseTask({
+            trigger: 'sidebar', projectId, suite, mode: body?.mode,
+            module, caseIds, prompt,
+          })
+          json(res, 200, { run, state: service.getState() }); return
         }
         if (method === 'POST' && tailPath.length === 1 && tailPath[0] === 'run') {
           const body = await readBody(req)

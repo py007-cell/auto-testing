@@ -8,7 +8,7 @@ Implemented:
 
 - multi-project settings in the sidebar: local projects and optional GitHub repositories;
 - reading the current conversation workspace (session header `cwd`) and registering a local project when the user asks for tests;
-- a `auto_testing` Agent tool with `unit`, `integration`, `api_e2e`, `browser_e2e`, `benchmark`, `verify`, `regression`, `status`, `configure`, `check_prs`;
+- a `auto_testing` Agent tool with `unit`, `integration`, `api_e2e`, `browser_e2e`, `benchmark`, `test_cases`, `verify`, `regression`, `status`, `configure`, `check_prs`;
 - serial run queue;
 - generation runs that continue a chat request in the current conversation or create a new DSH conversation (sidebar generation and detected local code changes), validating the result;
 - optional local source-change watching with filesystem snapshots and prompt diffs;
@@ -19,7 +19,7 @@ Implemented:
 - regression suite discovery, read-only replay, explicit record/refresh, write auditing and PR impact selection;
 - optional structured coverage measurement and line-coverage thresholds (total or per file) from project-provided machine-readable reports;
 - PR polling per watched GitHub project, per-head deduplication, detached worktrees and the enabled unit/regression suites;
-- per-project runs, test assets and test logs, readable through the sidebar API.
+- per-project test-case catalogs grouped by suite/module with descriptions, code locations and logic, scoped prompt-driven case generation/modification, runs, test assets and test logs, readable through the sidebar API.
 
 Not implemented: combination or session-snapshot suites. Regression runs use project-provided replay/record/refresh commands. The PR trigger enqueues unit verification and enabled regression replay, not integration, API e2e, browser e2e or benchmark runs. Browser snapshot record/refresh is left to project commands.
 
@@ -31,6 +31,7 @@ Not implemented: combination or session-snapshot suites. Regression runs use pro
 | `src/core.js` | Pure helpers, including input normalization, local-project detection, legacy state migration, command discovery, result validation, generation prompts for all suites, test count parsing (including skipped counts) and PR tracking. |
 | `src/integration.js` | Plan/result contracts shared by integration, API e2e and browser e2e; scenario validation, plan coverage and Host verification metadata. |
 | `src/benchmark.js` | Benchmark plan/result validation, workload and metric-budget checks, coverage and report-merge helpers. |
+| `src/test-cases.js` | Test-case catalog schema and validation, static test-declaration discovery, catalog/discovery merge, code-location resolution, state cache helpers, scope/preservation audits and catalog prompt instructions. |
 | `src/coverage.js` | Finds and parses Istanbul, coverage.py and LCOV coverage reports, computes per-file metrics and bounded uncovered locations, and evaluates the configured total/per-file line threshold. |
 | `src/regression.js` | Regression command discovery, settings validation, closed impact manifests, glob and selector matching, fail-closed PR selection and selected-command rendering. |
 | `src/code-watch.js` | Scans watched source files, stores content-addressed snapshots and builds bounded diff briefs for code-change conversations. |
@@ -65,6 +66,8 @@ All routes are under `/auto-testing` and require:
 | `PUT /auto-testing/api/project` | Create or update a project (optional `id`), validate and save settings. On first GitHub PR-watch enable it waits for the PR baseline check; enabling or changing local code watch resets/establishes its local baseline. |
 | `POST /auto-testing/api/project/select` | Select one registered project for the sidebar. |
 | `POST /auto-testing/api/run` | Queue `generate`/`verify` for the selected or specified `projectId`; `type` selects `unit`, `integration`, `api_e2e`, `browser_e2e` or `benchmark`; `type: "regression"` additionally accepts `record`/`refresh` with `confirm: true`. |
+| `GET /auto-testing/api/test-cases` | Return the selected project's merged test-case view: catalog metadata, discovered tests, suite/module information, code-location status, summary and catalog error. The Host also writes the parsed view to the state cache. |
+| `POST /auto-testing/api/test-cases/run` | Queue a scoped test-case task with `suite`, `prompt`, and either `module` (generate/enrich) or `caseIds` (modify); `projectId` is optional. The task runs through the normal suite generation and validation path. |
 | `POST /auto-testing/api/pr/check` | Run one PR check immediately for a GitHub project. |
 | `GET /auto-testing/api/runs/:id` | Read one run summary. |
 | `GET /auto-testing/api/runs/:id/asset?path=...` | Read a text asset recorded for that run (test file, test document, report, result, stdout/stderr log), capped at 512 KiB. |
@@ -82,6 +85,7 @@ The browser calls relative paths, so it uses the same authenticated DSH Web sess
 | `api_e2e` | Same target resolution; queue an inline generation task with `type: "api_e2e"`. The Host preflights configured API environment names. |
 | `browser_e2e` | Same target resolution; queue an inline generation task with `type: "browser_e2e"`. |
 | `benchmark` | Same target resolution; queue an inline generation task with `type: "benchmark"`. |
+| `test_cases` | Same target resolution; pass `suite`, `focus`, and `module` or `caseIds`; queue an inline generation task whose `testCaseTask` records the scope and whose prompt requires tests, docs and `docs/testing/test-cases.json` to be updated. |
 | `verify` | Same target resolution; `queueVerify` with optional `type` (default `unit`), then optionally `waitForRun`. |
 | `regression` | Same target resolution; `mode: generate` queues an inline test-suite conversation, `verify` queues replay, and `record`/`refresh` require explicit confirmation. Omitted mode selects `verify` when a replay command exists, otherwise `generate`. |
 | `status` | `getState`/`getRun`. |
@@ -132,9 +136,9 @@ Persisted state in `<stateDir>/state.json`:
 
 Legacy v1 state (`project` + `pr`) is migrated on load. Projects are derived from the legacy selected project plus distinct run project snapshots, and runs receive their `projectId` by directory. `projectRevision` increases on project saves and selection; the sidebar uses it to pull changes made by another caller (such as the chat `configure` action) into a clean form, without overwriting unsaved local edits. The selected project is exposed as a compatibility `project` property and its watcher as `watcher` in `getState()`.
 
-A run summary contains its `projectId`, project name/directory/local flag, type (`unit`/`integration`/`api_e2e`/`browser_e2e`/`benchmark`/`regression`), mode (`generate`/`verify`/`record`/`refresh`), trigger (`sidebar`/`chat`/`pr`/`change`), status, `inline` marker, optional repository, trigger PR, conversation ID (generate only), focus, changed-file list for code-change runs, test command, counts, test files, unit/integration/suite documents, plan/coverage/scenarios, benchmark metrics/environment, Host verification marker, code flow, report/result/coverage paths, structured coverage, regression scope/audit evidence, stdout/stderr log paths and log tails. It never contains a GitHub token or API key value.
+A run summary contains its `projectId`, project name/directory/local flag, type (`unit`/`integration`/`api_e2e`/`browser_e2e`/`benchmark`/`regression`), mode (`generate`/`verify`/`record`/`refresh`), trigger (`sidebar`/`chat`/`pr`/`change`), status, `inline` marker, optional repository, trigger PR, conversation ID (generate only), focus, changed-file list for code-change runs, test command, counts, test files, unit/integration/suite documents, plan/coverage/scenarios, benchmark metrics/environment, Host verification marker, code flow, report/result/coverage paths, structured coverage, regression scope/audit evidence, test-case task scope (`testCaseTask`), the validated catalog summary (`testCaseCatalog`), stdout/stderr log paths and log tails. It never contains a GitHub token or API key value.
 
-Run assets are the recorded `testFiles`, `unitDocPath`, `integrationDocPath`, `suiteDocPath`, `planPath`, `planArtifactPath`, `harnessFiles`, `reportPath`, `resultPath`, `coveragePath`, `stdoutLogPath` and `stderrLogPath`. `getRunAsset` only reads one of those recorded paths (test files must resolve inside the run's project directory) and returns text capped at 512 KiB.
+Run assets are the recorded `testFiles`, `unitDocPath`, `integrationDocPath`, `suiteDocPath`, `planPath`, `planArtifactPath`, `harnessFiles`, `reportPath`, `resultPath`, `coveragePath`, `stdoutLogPath`, `stderrLogPath` and the test-case catalog snapshot `testCaseCatalog.artifactPath`. `getRunAsset` only reads one of those recorded paths (test files must resolve inside the run's project directory) and returns text capped at 512 KiB.
 
 `getState()` returns all retained run summaries (up to the shared `runLimit`, currently 60); the client filters them by project, so the selected project's history and assets are not hidden behind another project's recent runs.
 
@@ -149,6 +153,19 @@ queued ─▶ running ─┬─▶ passed
 
 `skipped` is produced only by a code-change generation conversation whose assistant decides the changed source does not need new tests. `cancelled` is reserved in the data model but not currently produced by any path.
 
+## Test-case catalog
+
+The long-lived test-case catalog is `docs/testing/test-cases.json` (version 1). `src/test-cases.js` validates each case's stable unique id, suite, module, title, description, project-relative file, stable `testName`, `expected` result, optional line/preconditions/steps/tags/source/notes, and length/safety limits.
+
+`buildTestCaseView(projectDir)` reads the catalog, then scans supported test declarations across the project: JavaScript/TypeScript `test`/`it` names, pytest `test_*` functions, Go `Test*`/`Benchmark*`/`Fuzz*` functions, and Rust `#[test]` functions. Known test files from retained runs are always scanned even when their names are not conventional. Catalog entries are matched one-to-one by relative file plus `testName`; matched entries take the current line number from the source file. An entry whose file is missing is marked `missing`; an existing file whose declaration cannot be matched is marked `unverified`. Tests absent from the catalog are returned as discovered cases with a deterministic `discovered:<hash>` id and `metadataMissing: true`. Test suites for discovered cases are inferred from retained run types, then path conventions (unit/integration/API e2e/browser e2e/benchmark/regression); a best-effort module comes from the directory path. `getTestCases` writes the merged view to `<stateDir>/test-cases/<project-id>.json` as a cache, and can fall back to that cache when the project directory is unavailable.
+
+Scoped AI test-case tasks reuse the ordinary generation queue with `run.testCaseTask`:
+
+- `generate` has a target suite and module and no selected ids;
+- `modify` has selected ids and resolved targets marking whether each id came from the catalog or was discovered.
+
+Every generation prompt appends catalog instructions. Scoped tasks additionally include the user prompt, target suite/module, selected cases and strict preservation rules. Host finalization snapshots any valid catalog before the run (`test-cases-before.json`), validates the catalog afterwards, and requires the run asset snapshot (`test-cases.json`). Existing cases from other suites must remain on standard generation. On scoped tasks, all existing catalog cases must remain, selected catalog ids must remain, selected discovered cases must gain matching catalog entries, and a generated module must have at least one case after a passing run. The catalog may be created by a standard generation from a project that had none; once a catalog exists, removing it or deleting unrelated suites fails the run.
+
 ## Queue
 
 - Only one run is active. `pump()` picks the oldest queued run, sets `activeRunId`, marks it `running`, and launches its executor asynchronously.
@@ -161,7 +178,7 @@ queued ─▶ running ─┬─▶ passed
 ### New-conversation path (sidebar and local code changes)
 
 1. Check the project directory still exists and create `runs/<id>/`.
-2. Build the suite-specific prompt (unit, integration, API/browser e2e, benchmark or regression) from project settings, focus, Host runtime paths, the result file path and, for a code-change run, the bounded diff brief; persist it in `runs/<id>/prompt.md`.
+2. Build the suite-specific prompt (unit, integration, API/browser e2e, benchmark or regression) from project settings, focus, Host runtime paths, the result file path and, for a code-change run, the bounded diff brief; append the test-case catalog instructions, plus scoped task details when `run.testCaseTask` is set; persist it in `runs/<id>/prompt.md`.
 3. `ctx.workspaceRegistry.create(projectDir)` obtains or creates the DSH workspace.
 4. `ctx.sessionController.create` creates a new conversation with `agentPreset: 'standard'` and a deterministic id prefix `auto-testing-`.
 5. `permissionPresets.set(..., 'danger-full-access')` allows unattended file edits and shell execution.
@@ -192,8 +209,9 @@ The watcher polls for `turn/end` and `agent/error`; the `session/event` listener
    - `unitDoc` is required and must resolve to a file inside the project for passed/failed runs;
    - a `skipped` result needs only a summary and may omit command, tests, unitDoc, testFiles and codeFlow.
 3. For an inline result, copy the workspace result into the plugin run directory as `result.json`, then remove the temporary result file and its empty run directory. Invalid inline results may leave an `invalid-result.json` diagnostic in the run directory.
-4. For unit runs with coverage enabled and a non-`skipped` result, find the configured or auto-discovered coverage report, parse it with `src/coverage.js`, apply the line threshold, write the normalized coverage to `coverage.json`, and include it in `result.json`. A passing result becomes `failed` when the threshold is missed or when an enabled coverage report is missing or unreadable. Regression and the advanced suites do not enter this generic path; they do not apply the unit coverage gate.
-5. Record counts, files, document path, code-flow strings and coverage; write `report.md`; notify waiters.
+4. Before coverage, validate the test-case catalog update when a catalog existed before the run, was created by the run, or the run is a scoped test-case task; preserve required cases, copy the validated catalog to `runs/<id>/test-cases.json`, and record `testCaseCatalog`. A missing/invalid catalog, a removed unrelated suite or a scoped target that was not satisfied fails the run.
+5. For unit runs with coverage enabled and a non-`skipped` result, find the configured or auto-discovered coverage report, parse it with `src/coverage.js`, apply the line threshold, write the normalized coverage to `coverage.json`, and include it in `result.json`. A passing result becomes `failed` when the threshold is missed or when an enabled coverage report is missing or unreadable. Regression and the advanced suites do not enter this generic path; they do not apply the unit coverage gate.
+6. Record counts, files, document path, code-flow strings, coverage and catalog summary; write `report.md`; notify waiters.
 
 The agent may only add tests/test support/docs. The prompt forbids commits, pushes, PR creation and production-code changes made solely to make tests pass. New-conversation runs use `danger-full-access`; inline runs use the current conversation's permissions and workspace rules. Writing outside the workspace or running a command that needs a wider sandbox (for example Node's test runner spawning child processes) can raise the conversation's normal approval prompt in that same conversation, and the plugin does not bypass it. If a run times out, a new-conversation run's conversation is cancelled; an inline run's conversation is left alone. If a conversation ends without a valid result, the run becomes `error`, with the last assistant message attached for diagnosis.
 
@@ -208,6 +226,8 @@ Integration generation uses the same conversation watcher and result handoff, th
 5. The run is `passed` only when both the generated result and the Host rerun pass; a Host failure overrides a claimed pass. `hostVerified` means the Host executed the independent rerun and its details are stored in `result.json`.
 6. Integration runs do not use coverage measurement. Plan coverage, scenarios, Host rerun logs and evidence remain separate from the unit line-coverage gate.
 
+After the source guard and before the Host rerun, the integration finalizer runs the same test-case catalog audit as unit/regression generation and stores the validated catalog snapshot and summary.
+
 ### API and browser e2e finalization
 
 API e2e and browser e2e generation use the same plan/result/source-guard/host-rerun protocol as integration, with these differences:
@@ -218,6 +238,8 @@ API e2e and browser e2e generation use the same plan/result/source-guard/host-re
 4. Host command resolution is the configured suite command, otherwise the plan command, otherwise the result command. The Host rejects a zero-exit run whose parsed test count is all skipped or reports no executed tests, converting a keyless `describe.skipIf` all-skip into a failed run instead of a false green.
 5. Final artifacts store `suiteDocPath`, plan hash/coverage, scenarios, host rerun logs and `hostVerified`. The plan copy is named `api-e2e-plan.json` or `browser-e2e-plan.json`. No coverage gate runs.
 
+The test-case catalog audit runs after the source guard and before the Host rerun for both API and browser e2e generation.
+
 ### Benchmark finalization
 
 Benchmark generation uses the same source guard and Host rerun but a different result contract:
@@ -226,6 +248,8 @@ Benchmark generation uses the same source guard and Host rerun but a different r
 2. `validateBenchmarkPlan` requires a fixed workload (`kind`, `entry`, `input`), a positive sample count and at least one metric with a numeric budget, comparison operator and evidence. `validateBenchmarkPlanCoverage` checks that a passing result accounts for every planned metric and meets each budget; `mergeBenchmarkMetrics` combines plan definitions with observed values for reports and the sidebar.
 3. The benchmark command is resolved as configured `benchmarkCommand`, plan command or result command. The Host reruns it with the ordinary suite timeout. Budget enforcement is the project's responsibility: the command must exit non-zero when a budget is exceeded, and the Host records and validates the reported metrics against the plan. The Host does not parse arbitrary third-party benchmark output formats.
 4. The final run stores `benchmark.metrics`, environment metadata, plan coverage, suite document and Host rerun logs. No coverage gate runs.
+
+The benchmark finalizer also runs the catalog audit before its Host rerun and records the catalog snapshot when present.
 
 ## Local source watching
 
@@ -330,11 +354,13 @@ It uses only React from the module table and no Harness Client component package
 - lists the implemented unit, integration, API e2e, browser e2e, benchmark and regression suites in Suites, keeps their generate/verify/replay/record/refresh actions and active run there, and no longer shows the three advanced suites as placeholders;
 - configures optional local code watching (switch, interval in minutes and baseline/last-change status) and GitHub PR watch in the Timing tab while keeping the same polling state;
 - can pick a directory through `ctx.uiWorkspace.pickDirectory()`;
-- starts unit/integration/API e2e/browser e2e/benchmark generation and verification runs plus regression generation/replay runs; record and refresh require a second in-page confirmation;
+- starts unit/integration/API e2e/browser e2e/benchmark generation and verification runs plus regression generation/replay runs; scoped test-case generation starts from the AI composer; record and refresh require a second in-page confirmation;
 - checks PRs manually;
 - opens the generated conversation through the Client Session catalog and `ctx.uiWorkspace.openSession`;
 - shows active progress in Overview and Suites and only the selected project's recent runs, test counts, errors, document paths, inline/code-change trigger labels, skipped outcomes and PR links in History;
-- groups generated test files/test documents/test plans/reports/coverage data behind asset-category tabs, reads them through `GET /runs/:id/asset`, and opens the viewer in place; run details also open full stdout/stderr logs and report contents;
+- uses the Assets tab's default “Test cases” category to fetch `GET /test-cases`, showing a searchable, suite-filterable library grouped by test suite → module (default) or by module → suite. Each case row shows its description; expanding a row reveals file:line, test name, module, source, preconditions, steps, expected result, tags and notes, plus missing/unverified indicators;
+- provides an AI composer in the test-case library: generate/enrich for a module or modify selected cases, with an instruction prompt. Submission posts to `/test-cases/run` and queues a scoped generation conversation; a refresh button, run-driven reload and active scoped-task banner keep the view current;
+- keeps test documents, test plans, run reports and coverage data behind the remaining asset-category tabs, reads them through `GET /runs/:id/asset`, and opens the viewer in place; run details also open full stdout/stderr logs and report contents;
 - shows plan/suite-document paths, benchmark metrics and Host rerun status with per-run suite labels in History and Overview;
 - configures coverage settings (enable, command, report path, threshold and per-file mode), shows coverage metrics and gate state on runs, lists low-coverage files and uncovered locations, and exposes the normalized `coverage.json` as a run asset;
 - shows the regression verification state, replay command and fixture directories in Suites, and displays selected/full scope, selection reason, selected tests, fixture changes and unexpected writes in run details;

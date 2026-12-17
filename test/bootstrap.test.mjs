@@ -12,6 +12,8 @@ import {
   bootstrapFieldEnv,
   validateBootstrapResult,
 } from '../src/bootstrap.js'
+import { buildBootstrapPrompt } from '../src/core.js'
+import { readTemporaryCredentials } from '../index.js'
 
 const isWindows = process.platform === 'win32'
 const scriptRelative = isWindows
@@ -150,6 +152,43 @@ test('validateBootstrapResult accepts login metadata and rejects unsafe fields',
   const badEnv = bootstrapResult()
   badEnv.login.fields[0].env = 'USERNAME'
   assert.throws(() => validateBootstrapResult(badEnv), /AUTO_TESTING_BOOTSTRAP_/i)
+})
+
+test('credentialFile accepts a UTF-8 BOM and rejects non-object files', () => {
+  const directory = tempDirectory('auto-testing-bootstrap-credentials-')
+  try {
+    const file = join(directory, 'credentials.json')
+    writeFileSync(file, `\uFEFF${JSON.stringify({ username: 'tester', password: 'secret' })}`, 'utf8')
+    assert.deepEqual(readTemporaryCredentials(file), { username: 'tester', password: 'secret' })
+    assert.equal(readTemporaryCredentials(''), null)
+
+    const list = join(directory, 'list.json')
+    writeFileSync(list, '["not", "an", "object"]', 'utf8')
+    assert.throws(() => readTemporaryCredentials(list), /JSON object/i)
+
+    const badValue = join(directory, 'bad-value.json')
+    writeFileSync(badValue, '{"username": 1}', 'utf8')
+    assert.throws(() => readTemporaryCredentials(badValue), /values must be strings/i)
+  } finally {
+    removeDirectory(directory)
+  }
+})
+
+test('bootstrap prompt fixes the invocation contract and forbids global state residue', () => {
+  const prompt = buildBootstrapPrompt({
+    project: { name: 'Demo', repoUrl: '', directory: 'C:\\demo' },
+    run: { id: 'bootgen-test' },
+    stateDir: 'C:\\state',
+    focus: 'Enable the local web login.',
+    runtime: {},
+    platform: 'win32',
+  })
+  assert.match(prompt, /powershell\.exe -NoProfile -ExecutionPolicy Bypass -File/)
+  assert.match(prompt, /--project-root <project>/)
+  assert.match(prompt, /AUTO_TESTING_BOOTSTRAP_USERNAME/)
+  assert.match(prompt, /Do not leave permanent global state behind/)
+  assert.match(prompt, /Do not perform the full install\/start\/login in this conversation/)
+  assert.match(prompt, /Enable the local web login\./)
 })
 
 test('project loader finalization stores a script asset and verify runs it with redacted credentials', async () => {

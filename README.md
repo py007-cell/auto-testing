@@ -146,6 +146,7 @@
 - 脚本运行在当前平台：Windows 使用兼容 Windows PowerShell 5.1 的 `.ps1`，由 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File <script> -ProjectRoot <project>` 调用；POSIX 使用 `.sh`，由 `bash`/`sh` 加 `--project-root <project>` 调用。
 - 脚本必须从参数或脚本位置推导项目根，不能硬编码原目录；从其他位置复制脚本并重新下载源码后也要能运行。
 - 脚本应幂等：检测/安装运行时与工具、按锁文件安装依赖、创建或迁移环境、执行项目初始化和迁移、启动服务并检查就绪。项目不需要常驻服务时，也应完成文档化的构建或启动检查。
+- 脚本不得永久修改用户的 PATH、shell profile、注册表或其他每用户配置使其指向项目内路径；如果项目官方安装器会这样修改，脚本必须在成功退出前记录并恢复原值，避免删除源码后留下失效的全局路径。
 - 所有成功步骤完成后，脚本必须重写项目根下的 `.auto-testing/bootstrap-ready.json`。Host 会在执行前删除旧标记，并在执行后用退出码 0 且该标记存在作为成功条件；这样旧的“已就绪”状态不会被误用。
 - 脚本应把进度写到 stdout/stderr；失败时必须非零退出。日志和结果中不能出现明文凭据。
 - Host 会拒绝装载任务对既有生产源码文件的修改，也会在执行脚本后再次比较生产源码快照；依赖、构建和 `.auto-testing` 等生成目录不计入源码守卫。
@@ -154,7 +155,7 @@
 
 脚本结果中的 `login.fields` 声明需要的字段，每个字段有 `id`、标签、是否 secret 和宿主环境变量名（默认以 `AUTO_TESTING_BOOTSTRAP_` 开头）。脚本优先读取该环境变量；人工直接运行时再提示隐藏输入（PowerShell `Read-Host -AsSecureString`，POSIX `read -s`）。Host 只在当前运行期间把值放进子进程环境，不使用命令行参数，不写入 `state.json`、运行记录、报告、日志或 `result.json`，并会在保存 stdout/stderr 前按声明脱敏 secret 字段。凭据映射在运行结束时删除，失败重试时需要重新输入。
 
-侧边栏表单是交互用户的默认入口。自动化调用 `bootstrap` 的 `verify` 模式时，可以用 `credentialFile` 指向一个临时 JSON 对象（字段 id 为 key）；Host 只在运行开始时读取，文件路径和内容都不会持久化。推荐在验证成功后立即删除临时文件。不要通过对话参数传递密码。
+侧边栏表单是交互用户的默认入口。自动化调用 `bootstrap` 的 `verify` 模式时，可以用 `credentialFile` 指向一个临时 JSON 对象（字段 id 为 key）；Host 只在运行开始时读取，兼容 Windows PowerShell 常见的 UTF-8 BOM，文件路径和内容都不会持久化。推荐在验证成功后立即删除临时文件。不要通过对话参数传递密码。
 
 ### 自动复用
 

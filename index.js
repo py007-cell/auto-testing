@@ -193,7 +193,7 @@ function sessionCwd(exec) {
   return typeof cwd === 'string' ? cwd : ''
 }
 
-function readTemporaryCredentials(filePath) {
+export function readTemporaryCredentials(filePath) {
   if (!filePath) return null
   if (!isAbsolute(filePath)) throw new Error('credentialFile must be an absolute path')
   const target = resolve(filePath)
@@ -202,7 +202,13 @@ function readTemporaryCredentials(filePath) {
   if (!info.isFile()) throw new Error('credentialFile must be a regular file')
   if (info.size > 64 * 1024) throw new Error('credentialFile is limited to 64 KiB')
   let value
-  try { value = JSON.parse(readFileSync(target, 'utf8')) } catch { throw new Error('credentialFile must contain a JSON object') }
+  try {
+    // Windows PowerShell 5.1 commonly writes UTF-8 with a BOM; JSON does not
+    // allow it. Strip a single leading BOM so a normal temp file still works.
+    value = JSON.parse(readFileSync(target, 'utf8').replace(/^\uFEFF/, ''))
+  } catch {
+    throw new Error('credentialFile must contain a JSON object')
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('credentialFile must contain a JSON object')
   const credentials = {}
   for (const [key, entry] of Object.entries(value)) {

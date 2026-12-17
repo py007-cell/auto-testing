@@ -34,6 +34,7 @@ export function createService({ root, ctx = {}, serviceClass = AutoTesting, ...o
     generateTimeoutMs: 60_000,
     verifyTimeoutMs: 30_000,
     runLimit: 60,
+    projectMapAuto: false,
     ...overrides,
   }
   const service = new serviceClass({ ctx, store, config, logger: {} })

@@ -274,9 +274,6 @@ test('test-case tasks resolve selected cases, validate scope and include the tas
       projectId: project.id, suite: 'unit', prompt: '   ', module: 'config',
     }), /prompt is required/i)
     assert.throws(() => service.queueTestCaseTask({
-      projectId: project.id, suite: 'unit', prompt: 'add tests',
-    }), /module is required/i)
-    assert.throws(() => service.queueTestCaseTask({
       projectId: project.id, suite: 'integration', caseIds: ['unit-config-threshold'], prompt: 'change it',
     }), /belongs to unit/i)
 
@@ -291,12 +288,24 @@ test('test-case tasks resolve selected cases, validate scope and include the tas
     assert.equal(generated.testCaseTask.prompt, 'Add boundary cases.')
     assert.equal(service.getRun(generated.id).testCaseTask.kind, 'generate')
 
+    const unmoduled = service.queueTestCaseTask({
+      projectId: project.id, suite: 'unit', prompt: 'Locate the functional module and add tests.',
+    })
+    assert.equal(unmoduled.testCaseTask.kind, 'generate')
+    assert.equal(unmoduled.testCaseTask.module, '')
+
     const record = service.findProject(project.id)
     const scopedPrompt = service.generationPrompt(service.getRun(generated.id), record, {})
     assert.match(scopedPrompt, /docs\/testing\/test-cases\.json/)
     assert.match(scopedPrompt, /This is a scoped test-case task/)
     assert.match(scopedPrompt, /Target module: config/)
     assert.match(scopedPrompt, /Add boundary cases\./)
+
+    const unmoduledPrompt = service.generationPrompt(service.getRun(unmoduled.id), record, {})
+    assert.match(unmoduledPrompt, /Target module: not specified/)
+    assert.match(unmoduledPrompt, /inspect the relevant production code/i)
+    assert.match(unmoduledPrompt, /single most appropriate functional module/i)
+    assert.match(unmoduledPrompt, /Do not ask the user for a module name/i)
 
     const normal = service.queueGenerate({
       trigger: 'chat', projectId: project.id, inline: true, sessionId: 'agent-current', focus: 'Add more tests',
@@ -375,6 +384,65 @@ test('the catalog audit preserves other suites and enforces scoped task targets'
   }))
 })
 
+test('module-less generation infers one module from catalog changes and rejects ambiguity or empty changes', () => {
+  const config = makeCase()
+  const conversation = makeCase({
+    id: 'unit-new-conversation',
+    module: 'conversation',
+    title: 'creates a new conversation',
+    file: 'test/unit/conversation.test.mjs',
+    testName: 'creates a new conversation',
+    description: 'Creates a new conversation from the composer.',
+    expected: 'The conversation is created and selected.',
+  })
+  const task = { kind: 'generate', suite: 'unit', module: '', prompt: 'Locate the module and add cases.', targets: [] }
+  const inferred = auditTestCaseCatalogUpdate({
+    before: makeCatalog([config]),
+    beforeExisted: true,
+    after: makeCatalog([config, conversation]),
+    type: 'unit',
+    resultStatus: 'passed',
+    caseTask: task,
+  })
+  assert.equal(inferred, 'conversation')
+
+  const settings = makeCase({
+    id: 'unit-new-settings',
+    module: 'settings',
+    title: 'persists the selected settings tab',
+    file: 'test/unit/settings.test.mjs',
+    testName: 'persists the selected settings tab',
+    description: 'Persists the selected settings tab.',
+    expected: 'The selected tab survives a reload.',
+  })
+  assert.throws(() => auditTestCaseCatalogUpdate({
+    before: makeCatalog([config]),
+    beforeExisted: true,
+    after: makeCatalog([config, conversation, settings]),
+    type: 'unit',
+    resultStatus: 'passed',
+    caseTask: task,
+  }), /multiple functional modules/i)
+
+  assert.throws(() => auditTestCaseCatalogUpdate({
+    before: makeCatalog([config]),
+    beforeExisted: true,
+    after: makeCatalog([config]),
+    type: 'unit',
+    resultStatus: 'passed',
+    caseTask: task,
+  }), /could not be inferred/i)
+
+  assert.throws(() => auditTestCaseCatalogUpdate({
+    before: makeCatalog([config]),
+    beforeExisted: true,
+    after: makeCatalog([{ ...config, line: 99 }]),
+    type: 'unit',
+    resultStatus: 'passed',
+    caseTask: task,
+  }), /could not be inferred/i)
+})
+
 test('unit generation finalization records the test-case catalog and rejects unrelated removals', async () => {
   const root = tempDirectory('auto-testing-case-finalize-')
   try {
@@ -418,6 +486,60 @@ test('unit generation finalization records the test-case catalog and rejects unr
     assert.equal(rejected.run.status, 'error')
     assert.equal(rejected.run.summary, 'The test-case catalog could not be verified.')
     assert.match(rejected.run.error, /dropped existing cases/i)
+  } finally {
+    removeDirectory(root)
+  }
+})
+
+test('module-less test-case finalization records the inferred module', async () => {
+  const root = tempDirectory('auto-testing-case-resolved-module-')
+  try {
+    const { service, projectDir } = createService({ root })
+    await configureProject(service, { directory: projectDir, repo: '', testCommand: 'node --test' })
+    writeUnitDocument(projectDir)
+    const config = makeCase()
+    const conversation = makeCase({
+      id: 'unit-new-conversation',
+      module: 'conversation',
+      title: 'creates a new conversation',
+      file: 'test/unit/conversation.test.mjs',
+      testName: 'creates a new conversation',
+      description: 'Creates a new conversation from the composer.',
+      expected: 'The conversation is created and selected.',
+    })
+    writeCatalog(projectDir, [config])
+    const project = service.getSelectedProject()
+    const run = service.createRun({
+      mode: 'generate',
+      type: 'unit',
+      trigger: 'sidebar',
+      projectId: project.id,
+      testCaseTask: {
+        kind: 'generate',
+        suite: 'unit',
+        module: '',
+        prompt: 'Locate the functional module and add cases.',
+        caseIds: [],
+        targets: [],
+      },
+    })
+    run.status = 'running'
+    service.state.activeRunId = run.id
+    const directory = service.runDir(run.id)
+    mkdirSync(directory, { recursive: true })
+    run.testCasesBeforeExisted = true
+    run.testCasesBeforePath = join(directory, 'test-cases-before.json')
+    writeFileSync(run.testCasesBeforePath, `${JSON.stringify(makeCatalog([config]), null, 2)}\n`, 'utf8')
+    writeFileSync(join(directory, 'result.json'), `${JSON.stringify(unitResult(), null, 2)}\n`, 'utf8')
+    writeCatalog(projectDir, [config, conversation])
+    service.persist()
+    service.finalizeGenerate(run.id)
+
+    assert.equal(run.status, 'passed')
+    assert.equal(run.testCaseTask.kind, 'generate')
+    assert.equal(run.testCaseTask.module, 'conversation')
+    assert.equal(run.testCaseTask.moduleAuto, true)
+    assert.equal(run.testCaseCatalog.count, 2)
   } finally {
     removeDirectory(root)
   }

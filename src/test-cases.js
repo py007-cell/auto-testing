@@ -465,6 +465,46 @@ export function readTestCaseCache(stateDir, projectId) {
   } catch { return null }
 }
 
+function testCaseFingerprint(item) {
+  return JSON.stringify({
+    id: item.id,
+    suite: item.suite,
+    module: item.module,
+    title: item.title,
+    description: item.description,
+    file: item.file,
+    testName: item.testName,
+    preconditions: item.preconditions ?? '',
+    steps: item.steps ?? [],
+    expected: item.expected,
+    tags: [...(item.tags ?? [])].sort(),
+    source: item.source,
+    notes: item.notes ?? '',
+  })
+}
+
+function inferGeneratedModule({ before, after, type }) {
+  const beforeById = new Map((before?.cases ?? []).map(item => [item.id, item]))
+  const touched = after.cases.filter(item => item.suite === type).filter(item => {
+    const prior = beforeById.get(item.id)
+    return !prior || testCaseFingerprint(prior) !== testCaseFingerprint(item)
+  })
+  if (!touched.length) {
+    throw new Error(`The test-case task did not add or update any ${type} cases; the functional module could not be inferred.`)
+  }
+  const modules = new Set()
+  for (const item of touched) {
+    modules.add(item.module)
+    const prior = beforeById.get(item.id)
+    if (prior?.module) modules.add(prior.module)
+  }
+  if (modules.size !== 1) {
+    const names = [...modules].sort().join(', ')
+    throw new Error(`The test-case task added or updated cases in multiple functional modules (${names}); choose one module or create a feature-level module.`)
+  }
+  return [...modules][0]
+}
+
 export function auditTestCaseCatalogUpdate({
   before = null, beforeExisted = false, after = null, type, resultStatus = 'passed', caseTask = null,
 }) {
@@ -474,7 +514,7 @@ export function auditTestCaseCatalogUpdate({
   if (caseTask && !after) {
     throw new Error(`The scoped test-case task did not produce a valid ${TEST_CASE_CATALOG_PATH}.`)
   }
-  if (!after) return
+  if (!after) return ''
   if (before) {
     const afterIds = new Set(after.cases.map(item => item.id))
     const missing = []
@@ -486,18 +526,21 @@ export function auditTestCaseCatalogUpdate({
       throw new Error(`The test-case catalog dropped existing cases that this run was not allowed to remove: ${missing.slice(0, 20).join(', ')}${missing.length > 20 ? ` (and ${missing.length - 20} more)` : ''}`)
     }
   }
-  if (resultStatus !== 'passed') return
+  if (resultStatus !== 'passed') return ''
   const suiteCases = after.cases.filter(item => item.suite === type)
   if (!suiteCases.length) {
     throw new Error(`The test-case catalog ${TEST_CASE_CATALOG_PATH} has no ${type} cases after this passed run.`)
   }
-  if (!caseTask) return
+  if (!caseTask) return ''
   if (caseTask.kind === 'generate') {
-    const moduleCases = suiteCases.filter(item => item.module === caseTask.module)
-    if (!moduleCases.length) {
-      throw new Error(`The test-case task did not add or update cases for module "${caseTask.module}" in suite ${type}.`)
+    if (caseTask.module) {
+      const moduleCases = suiteCases.filter(item => item.module === caseTask.module)
+      if (!moduleCases.length) {
+        throw new Error(`The test-case task did not add or update cases for module "${caseTask.module}" in suite ${type}.`)
+      }
+      return caseTask.module
     }
-    return
+    return inferGeneratedModule({ before, after, type })
   }
   for (const target of caseTask.targets ?? []) {
     if (target.catalog) {
@@ -511,6 +554,7 @@ export function auditTestCaseCatalogUpdate({
       throw new Error(`The discovered test case "${target.testName}" in ${target.file} was not added to ${TEST_CASE_CATALOG_PATH}.`)
     }
   }
+  return caseTask.module || ''
 }
 
 export function appendTestCaseInstructions(prompt, run) {
@@ -536,16 +580,28 @@ export function appendTestCaseInstructions(prompt, run) {
     lines.push(
       `This is a scoped test-case task requested from the test-case manager. Target suite: ${suite}.`,
       `User prompt: ${caseTask.prompt}`,
-      `Mode: ${caseTask.kind}.${caseTask.kind === 'generate' ? ` Target module: ${caseTask.module}.` : ''}`,
+      caseTask.kind === 'generate'
+        ? (caseTask.module
+          ? `Mode: generate. Target module: ${caseTask.module}.`
+          : 'Mode: generate. Target module: not specified; resolve one from the code and existing test-case catalog.')
+        : `Mode: ${caseTask.kind}.`,
     )
     if (targetLabels.length) {
       lines.push('Selected cases:', ...targetLabels)
     }
     if (caseTask.kind === 'generate') {
-      lines.push(
-        `Generate or enrich test cases for module "${caseTask.module}" in suite ${suite}. Preserve every existing catalog case and its id; do not delete cases. Other modules and suites must remain untouched.`,
-        'If the module has no existing cases, create them. Update the suite plan/result/document consistently with the normal suite instructions above.',
-      )
+      if (caseTask.module) {
+        lines.push(
+          `Generate or enrich test cases for module "${caseTask.module}" in suite ${suite}. Preserve every existing catalog case and its id; do not delete cases. Other modules and suites must remain untouched.`,
+          'If the module has no existing cases, create them. Update the suite plan/result/document consistently with the normal suite instructions above.',
+        )
+      } else {
+        lines.push(
+          'No functional module was specified. Before changing tests, inspect the relevant production code, the existing test layout and `docs/testing/test-cases.json`. Choose the single most appropriate functional module: reuse an existing module name when one fits; otherwise create a concise new module name. Do not ask the user for a module name.',
+          'Put every catalog entry you add or update under that one module. The Host infers the chosen module from the catalog additions or updates and will reject cases changed across more than one module. If the feature spans multiple areas, choose the primary module or create one feature-level module rather than splitting the change across modules.',
+          `Generate or enrich test cases for that resolved module in suite ${suite}. Preserve every existing catalog case and its id; do not delete cases. Other modules and suites must remain untouched. If the module has no existing cases, create them. Update the suite plan/result/document consistently with the normal suite instructions above.`,
+        )
+      }
     } else {
       lines.push(
         'Modify only the selected cases and their tests, docs and catalog entries. Preserve every existing catalog case and its id; do not delete cases. If a selected case was discovered but is not in the catalog yet, add a catalog entry for it with a stable id and keep its tests consistent. Other cases and suites must remain untouched.',

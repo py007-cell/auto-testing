@@ -150,6 +150,48 @@ function makeCaseView(cases, overrides = {}) {
   }
 }
 
+function makeProjectMapView(overrides = {}) {
+  return {
+    exists: true,
+    status: 'ready',
+    stale: false,
+    path: 'docs/testing/project-map.json',
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    sourceStamp: 'stamp-1',
+    source: 'repo',
+    sourceMissing: false,
+    project: { name: 'Demo', summary: 'Demo project', languages: ['JavaScript'], frameworks: [] },
+    areas: [{ id: 'src', name: 'Source', path: 'src', summary: '', parentId: null }],
+    modules: [],
+    moduleOptions: [],
+    gaps: {
+      modulesWithoutCatalogCases: [],
+      modulesWithoutAnyCases: [],
+      unmappedModules: [],
+      unmappedAreas: [],
+      discoveredTests: 0,
+      missingTestFiles: 0,
+      metadataMissing: 0,
+      unverifiedCases: 0,
+    },
+    state: {
+      status: 'ready',
+      path: 'docs/testing/project-map.json',
+      hash: 'hash-1',
+      generatedAt: '2026-01-01T00:00:00.000Z',
+      sourceStamp: 'stamp-1',
+      moduleCount: 0,
+      areaCount: 0,
+      gapCount: 0,
+      lastRunId: null,
+      lastError: '',
+      auto: true,
+    },
+    error: '',
+    ...overrides,
+  }
+}
+
 function tabs(harness) {
   return findAll(harness.getTree(), node => node.props?.role === 'tab')
 }
@@ -618,7 +660,7 @@ test('test cases group by suite or module and reveal code location, logic and ex
   ])
 })
 
-test('the test-case AI composer submits module generation and selected-case modification', async t => {
+test('the test-case AI composer submits explicit or model-resolved generation and selected-case modification', async t => {
   const requests = []
   const cases = [
     makeTestCase({ id: 'case-1' }),
@@ -674,6 +716,24 @@ test('the test-case AI composer submits module generation and selected-case modi
 
   harness.click(buttonWithText(harness, 'cases.ai'))
   await harness.settle()
+  byId(harness, 'at-case-ai-prompt').props.onChange({
+    target: { value: 'Locate the new conversation module and add browser tests.' },
+  })
+  await harness.settle()
+  findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-case-ai-form'))
+    .props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+  assert.deepEqual(requests[1], {
+    projectId: 'project-1',
+    suite: 'unit',
+    mode: 'generate',
+    module: '',
+    caseIds: [],
+    prompt: 'Locate the new conversation module and add browser tests.',
+  })
+
+  harness.click(buttonWithText(harness, 'cases.ai'))
+  await harness.settle()
   harness.click(buttonWithText(harness, 'cases.aiModeModify'))
   await harness.settle()
   harness.click(buttonWithText(harness, 'cases.aiSelectMissing'))
@@ -683,8 +743,8 @@ test('the test-case AI composer submits module generation and selected-case modi
   findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-case-ai-form'))
     .props.onSubmit({ preventDefault() {} })
   await harness.settle()
-  assert.equal(requests.length, 2)
-  assert.deepEqual(requests[1], {
+  assert.equal(requests.length, 3)
+  assert.deepEqual(requests[2], {
     projectId: 'project-1',
     suite: 'unit',
     mode: 'modify',
@@ -692,6 +752,166 @@ test('the test-case AI composer submits module generation and selected-case modi
     caseIds: ['case-3'],
     prompt: 'Rewrite the assertion for the error branch.',
   })
+})
+
+test('the project-map card shows map modules and gaps, filters the catalog and posts a focused map request', async t => {
+  const requests = []
+  const cases = [
+    makeTestCase({ id: 'case-config', module: 'config', title: 'rejects invalid threshold' }),
+    makeTestCase({ id: 'case-http', module: 'http', title: 'retries a timeout', file: 'test/http.test.js' }),
+    makeTestCase({
+      id: 'case-agent-tools', module: 'agents / tools', mapModule: 'agent tools', title: 'runs a tool',
+      file: 'tests/unit/agents/tools/test_tools.py', catalog: false, source: 'discovered', metadataMissing: true,
+    }),
+  ]
+  const mapModules = [
+    {
+      id: 'config', name: 'config', description: 'Configuration module.', parentId: null,
+      paths: ['src/config.js'], entryPoints: [], docs: [], testSuites: ['unit'],
+      inMap: true, catalogCases: 1, discoveredCases: 0, caseCount: 1,
+    },
+    {
+      id: 'new-conversation', name: 'new-conversation', description: 'New conversation module.',
+      parentId: null, paths: ['src/new-conversation.js'], entryPoints: [], docs: [],
+      testSuites: [], inMap: true, catalogCases: 0, discoveredCases: 0, caseCount: 0,
+    },
+    {
+      id: 'agent-tools', name: 'agent tools', description: 'Agent tools module.',
+      parentId: null, paths: ['tests/unit/agents/tools'], entryPoints: [], docs: [],
+      testSuites: ['unit'], inMap: true, catalogCases: 0, discoveredCases: 1, caseCount: 1,
+    },
+  ]
+  const moduleOptions = [
+    { id: 'config', name: 'config', parentId: null, inMap: true, catalogCases: 1, discoveredCases: 0, caseCount: 1 },
+    { id: 'new-conversation', name: 'new-conversation', parentId: null, inMap: true, catalogCases: 0, discoveredCases: 0, caseCount: 0 },
+    { id: 'agent-tools', name: 'agent tools', parentId: null, inMap: true, catalogCases: 0, discoveredCases: 1, caseCount: 1 },
+    { id: '', name: 'http', parentId: null, inMap: false, catalogCases: 1, discoveredCases: 0, caseCount: 1 },
+  ]
+  const projectMap = makeProjectMapView({
+    modules: mapModules,
+    moduleOptions,
+    gaps: {
+      modulesWithoutCatalogCases: ['new-conversation', 'agent tools'],
+      modulesWithoutAnyCases: ['new-conversation'],
+      unmappedModules: ['http'],
+      unmappedAreas: ['docs'],
+      discoveredTests: 0,
+      missingTestFiles: 0,
+      metadataMissing: 0,
+      unverifiedCases: 0,
+    },
+  })
+  const harness = await createPanelHarness(t, {
+    state: makeState(),
+    storage: route('assets'),
+    fetchHandler: async (url, init) => {
+      const path = String(url)
+      if (path.includes('/api/test-cases?projectId=project-1') && init.method === 'GET') {
+        return jsonResponse(makeCaseView(cases, { projectMap, modules: moduleOptions }))
+      }
+      if (path.endsWith('/api/project-map/run') && init.method === 'POST') {
+        requests.push(JSON.parse(init.body))
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+  await harness.settle()
+
+  assert.ok(hasText(harness, 'cases.mapTitle'))
+  assert.ok(hasText(harness, 'cases.mapStatus.ready'))
+  assert.ok(hasText(harness, 'cases.mapRefresh'))
+  assert.ok(hasText(harness, 'cases.mapModulesWithoutCases'))
+  assert.ok(hasText(harness, 'cases.mapUnmappedModules'))
+  assert.ok(hasText(harness, 'cases.mapUnmappedAreas'))
+  const mapModuleTexts = findAll(harness.getTree(), node => hasClass(node, 'at-project-map-module')).map(textOf)
+  assert.ok(mapModuleTexts.some(text => text.includes('new-conversation')))
+  assert.ok(mapModuleTexts.some(text => text.includes('src/new-conversation.js')))
+
+  const moduleSelect = byId(harness, 'at-case-module-filter')
+  const moduleNames = findAll(moduleSelect, node => node.type === 'option').map(node => node.props.value)
+  assert.ok(moduleNames.includes('config'))
+  assert.ok(moduleNames.includes('new-conversation'))
+  assert.ok(moduleNames.includes('http'))
+  assert.deepEqual(moduleNames.filter(name => name !== 'all'), ['config', 'new-conversation', 'agent tools', 'http'])
+  assert.equal(moduleNames.includes('agents / tools'), false)
+  assert.deepEqual(
+    findAll(moduleSelect, node => node.type === 'optgroup').map(node => node.props.label),
+    ['cases.mapModulesGroup', 'cases.otherModulesGroup'],
+  )
+  moduleSelect.props.onChange({ target: { value: 'new-conversation' } })
+  await harness.settle()
+  assert.equal(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).length, 0)
+  assert.ok(hasText(harness, 'cases.moduleEmpty'))
+  byId(harness, 'at-case-module-filter').props.onChange({ target: { value: 'all' } })
+  await harness.settle()
+  byId(harness, 'at-case-module-filter').props.onChange({ target: { value: 'agent tools' } })
+  await harness.settle()
+  assert.deepEqual(findAll(harness.getTree(), node => hasClass(node, 'at-case-name')).map(textOf), ['runs a tool'])
+  byId(harness, 'at-case-module-filter').props.onChange({ target: { value: 'all' } })
+  await harness.settle()
+
+  harness.click(buttonWithText(harness, 'cases.ai'))
+  await harness.settle()
+  assert.equal(byId(harness, 'at-case-ai-module').props.list, 'at-case-ai-module-list')
+  const datalist = findOne(harness.getTree(), node => node.props?.id === 'at-case-ai-module-list')
+  const datalistValues = findAll(datalist, node => node.type === 'option').map(node => node.props.value)
+  assert.ok(datalistValues.includes('config'))
+  assert.ok(datalistValues.includes('new-conversation'))
+  assert.ok(datalistValues.includes('agent tools'))
+  assert.ok(datalistValues.includes('http'))
+  assert.equal(datalistValues.includes('agents / tools'), false)
+
+  byId(harness, 'at-case-map-prompt').props.onChange({ target: { value: 'focus on settings' } })
+  await harness.settle()
+  findOne(harness.getTree(), node => node.type === 'form' && hasClass(node, 'at-project-map-form'))
+    .props.onSubmit({ preventDefault() {} })
+  await harness.settle()
+  assert.deepEqual(requests, [{ projectId: 'project-1', focus: 'focus on settings' }])
+})
+
+test('a running project-map task is shown as generating and disables another map request', async t => {
+  const projectMap = makeProjectMapView({
+    exists: false,
+    status: 'missing',
+    modules: [],
+    areas: [],
+    moduleOptions: [],
+    state: {
+      status: 'generating',
+      path: 'docs/testing/project-map.json',
+      hash: null,
+      generatedAt: null,
+      sourceStamp: null,
+      moduleCount: 0,
+      areaCount: 0,
+      gapCount: 0,
+      lastRunId: 'run-map',
+      lastError: '',
+      auto: true,
+    },
+  })
+  const harness = await createPanelHarness(t, {
+    state: makeState({
+      runs: [makeRun({
+        id: 'run-map', type: 'project_map', status: 'running', trigger: 'load', title: 'Project map',
+      })],
+    }),
+    storage: route('assets'),
+    fetchHandler: async url => {
+      if (String(url).includes('/api/test-cases?projectId=project-1')) {
+        return jsonResponse(makeCaseView([], { projectMap, modules: [] }))
+      }
+      return jsonResponse({ error: `unexpected ${url}` }, 404)
+    },
+  })
+  await harness.settle()
+  assert.ok(hasText(harness, 'cases.mapStatus.generating'))
+  const mapButton = findOne(harness.getTree(), node =>
+    node.type === 'button' && textOf(node) === 'cases.mapReading')
+  assert.ok(mapButton)
+  assert.equal(mapButton.props.disabled, true)
+  assert.equal(byId(harness, 'at-case-map-prompt').props.disabled, true)
 })
 
 test('overview shows attention items and routes them to timing and settings', async t => {

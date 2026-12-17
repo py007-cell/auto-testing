@@ -207,12 +207,14 @@ window.__ModuleLoader__.load({
       'type.benchmark': '性能基准',
       'type.regression': '回归测试',
       'type.bootstrap': '项目装载',
+      'type.project_map': '项目地图',
       'trigger.chat': '对话',
       'trigger.chatInline': '当前对话',
       'trigger.change': '代码变化',
       'trigger.sidebar': '侧边栏',
       'trigger.pr': 'PR #{number}',
       'trigger.auto': '自动',
+      'trigger.load': '项目装载',
       'bootstrap.modeGenerate': '生成装载脚本',
       'bootstrap.modeVerify': '执行装载脚本',
       'status.queued': '排队中',
@@ -310,6 +312,41 @@ window.__ModuleLoader__.load({
       'cases.bySuite': '按测试流程',
       'cases.byModule': '按功能模块',
       'cases.filterLabel': '按测试流程筛选',
+      'cases.moduleFilter': '功能模块',
+      'cases.allModules': '全部模块',
+      'cases.mapModulesGroup': '地图功能模块',
+      'cases.otherModulesGroup': '未收录用例模块',
+      'cases.moduleEmpty': '该功能模块暂时没有测试用例。',
+      'cases.mapTitle': '项目地图（文档树）',
+      'cases.mapDescription': '读取源码和项目文档，维护代码结构、功能模块和测试映射。模块留空时，AI 会先读地图再定位；生成地图不会修改生产代码。',
+      'cases.mapRead': '读取项目建地图',
+      'cases.mapRefresh': '刷新项目地图',
+      'cases.mapReading': '正在读取项目…',
+      'cases.mapPrompt': '补充说明（可选）',
+      'cases.mapPromptPlaceholder': '例如：重点整理新建对话、会话管理和设置模块',
+      'cases.mapQueued': '已提交，AI 将在新对话中读取项目并更新地图。',
+      'cases.mapModules': '{count} 个模块',
+      'cases.mapAreas': '{count} 个区域',
+      'cases.mapGaps': '{count} 个模块/区域缺口',
+      'cases.mapShow': '查看模块树',
+      'cases.mapHide': '收起模块树',
+      'cases.mapAreasTitle': '代码区域',
+      'cases.mapModulesTitle': '功能模块',
+      'cases.mapNoModules': '地图中还没有功能模块。',
+      'cases.mapNoAreas': '地图中还没有代码区域。',
+      'cases.mapModuleCases': '{count} 个用例',
+      'cases.mapUnmappedModules': '{count} 个模块只有用例、未收录在地图',
+      'cases.mapUnmappedAreas': '{count} 个代码区域没有关联模块',
+      'cases.mapModulesWithoutCases': '{count} 个模块未纳入用例库',
+      'cases.mapModulesWithoutAnyCases': '{count} 个模块没有任何可发现的测试',
+      'cases.mapDiscoveredTests': '{count} 个已发现测试未纳入用例库',
+      'cases.mapStatus.missing': '尚未建立',
+      'cases.mapStatus.generating': '正在读取项目',
+      'cases.mapStatus.ready': '地图已建立',
+      'cases.mapStatus.stale': '源码已变化，建议刷新',
+      'cases.mapStatus.error': '地图文件无效或读取失败',
+      'cases.mapSourceMissing': '源码目录不存在，当前显示缓存地图。',
+      'cases.mapLastError': '上次读取失败：{error}',
       'cases.all': '全部',
       'cases.uncategorized': '未分类',
       'cases.count': '{count} 个用例',
@@ -324,23 +361,22 @@ window.__ModuleLoader__.load({
       'cases.aiTitle': 'AI 生成 / 修改测试用例',
       'cases.aiDescription': '复用现有生成流程更新测试代码、测试文档和用例目录，不会修改生产代码。',
       'cases.aiMode': '操作',
-      'cases.aiModeGenerate': '为模块生成 / 补充用例',
+      'cases.aiModeGenerate': '生成 / 补充用例',
       'cases.aiModeModify': '修改选中的用例',
       'cases.aiSuite': '测试流程',
-      'cases.aiModule': '功能模块',
-      'cases.aiModulePlaceholder': '例如：配置校验',
-      'cases.aiModuleHint': '可输入已有模块，也可以新建模块。',
+      'cases.aiModule': '功能模块（可选）',
+      'cases.aiModulePlaceholder': '可留空，由模型根据代码定位',
+      'cases.aiModuleHint': '可输入已有模块或新建模块；留空时由模型查看源码和现有用例后确定。',
       'cases.aiCases': '选择要修改的用例',
       'cases.aiCaseSearch': '搜索要修改的用例',
       'cases.aiCasesEmpty': '该测试流程下没有可选择的用例。',
       'cases.aiPrompt': '给大模型的指令',
-      'cases.aiPromptPlaceholder': '例如：为这个模块补充边界和错误分支用例；把断言改为验证返回的 JSON。',
+      'cases.aiPromptPlaceholder': '例如：测试新建对话功能的浏览器端到端流程；把断言改为验证返回的 JSON。',
       'cases.aiSubmit': '提交',
       'cases.aiWorking': '提交中…',
       'cases.aiCancel': '取消',
       'cases.aiQueued': '已提交，AI 将在新对话中处理。完成后测试用例会自动刷新。',
       'cases.aiNeedPrompt': '请先输入给大模型的指令。',
-      'cases.aiNeedModule': '请填写功能模块。',
       'cases.aiNeedCases': '请至少选择一个要修改的用例。',
       'cases.aiLimit': '一次最多修改 {count} 个用例。',
       'cases.aiSelected': '已选择 {count} 个',
@@ -651,12 +687,14 @@ window.__ModuleLoader__.load({
       'type.benchmark': 'Performance benchmarks',
       'type.regression': 'Regression tests',
       'type.bootstrap': 'Project load',
+      'type.project_map': 'Project map',
       'trigger.chat': 'Conversation',
       'trigger.chatInline': 'This conversation',
       'trigger.change': 'Code change',
       'trigger.sidebar': 'Sidebar',
       'trigger.pr': 'PR #{number}',
       'trigger.auto': 'Auto',
+      'trigger.load': 'Project load',
       'bootstrap.modeGenerate': 'Generate loader script',
       'bootstrap.modeVerify': 'Run loader script',
       'status.queued': 'Queued',
@@ -754,6 +792,41 @@ window.__ModuleLoader__.load({
       'cases.bySuite': 'By test suite',
       'cases.byModule': 'By functional module',
       'cases.filterLabel': 'Filter by test suite',
+      'cases.moduleFilter': 'Functional module',
+      'cases.allModules': 'All modules',
+      'cases.mapModulesGroup': 'Map modules',
+      'cases.otherModulesGroup': 'Case-only modules',
+      'cases.moduleEmpty': 'This functional module has no test cases yet.',
+      'cases.mapTitle': 'Project map (document tree)',
+      'cases.mapDescription': 'Reads source and project docs to maintain code structure, functional modules and their test mapping. With no module entered, AI reads this map before locating code; building the map does not modify production code.',
+      'cases.mapRead': 'Read project and build map',
+      'cases.mapRefresh': 'Refresh project map',
+      'cases.mapReading': 'Reading project…',
+      'cases.mapPrompt': 'Additional instruction (optional)',
+      'cases.mapPromptPlaceholder': 'For example: focus on new-conversation, session management and settings modules',
+      'cases.mapQueued': 'Submitted. AI will read the project and update the map in a new conversation.',
+      'cases.mapModules': '{count} modules',
+      'cases.mapAreas': '{count} areas',
+      'cases.mapGaps': '{count} module/area gaps',
+      'cases.mapShow': 'Show module tree',
+      'cases.mapHide': 'Hide module tree',
+      'cases.mapAreasTitle': 'Code areas',
+      'cases.mapModulesTitle': 'Functional modules',
+      'cases.mapNoModules': 'The map has no functional modules yet.',
+      'cases.mapNoAreas': 'The map has no code areas yet.',
+      'cases.mapModuleCases': '{count} cases',
+      'cases.mapUnmappedModules': '{count} case modules are not in the map',
+      'cases.mapUnmappedAreas': '{count} code areas have no mapped module',
+      'cases.mapModulesWithoutCases': '{count} modules have no catalog cases',
+      'cases.mapModulesWithoutAnyCases': '{count} modules have no discoverable tests',
+      'cases.mapDiscoveredTests': '{count} discovered tests are not in the catalog',
+      'cases.mapStatus.missing': 'Not built yet',
+      'cases.mapStatus.generating': 'Reading project',
+      'cases.mapStatus.ready': 'Map is ready',
+      'cases.mapStatus.stale': 'Source changed; refresh recommended',
+      'cases.mapStatus.error': 'Map file is invalid or unreadable',
+      'cases.mapSourceMissing': 'The source directory is missing; showing the cached map.',
+      'cases.mapLastError': 'Last read failed: {error}',
       'cases.all': 'All',
       'cases.uncategorized': 'Uncategorized',
       'cases.count': '{count} cases',
@@ -768,23 +841,22 @@ window.__ModuleLoader__.load({
       'cases.aiTitle': 'Generate or modify test cases with AI',
       'cases.aiDescription': 'Uses the existing generation flow to update tests, docs and the catalog; production code is protected.',
       'cases.aiMode': 'Action',
-      'cases.aiModeGenerate': 'Generate / enrich for a module',
+      'cases.aiModeGenerate': 'Generate / enrich',
       'cases.aiModeModify': 'Modify selected cases',
       'cases.aiSuite': 'Test suite',
-      'cases.aiModule': 'Functional module',
-      'cases.aiModulePlaceholder': 'For example: config validation',
-      'cases.aiModuleHint': 'Enter an existing module or a new module name.',
+      'cases.aiModule': 'Functional module (optional)',
+      'cases.aiModulePlaceholder': 'Leave blank for the model to locate it',
+      'cases.aiModuleHint': 'Enter an existing or new module, or leave blank for the model to infer it from the source and existing cases.',
       'cases.aiCases': 'Select cases to modify',
       'cases.aiCaseSearch': 'Search cases to modify',
       'cases.aiCasesEmpty': 'This suite has no selectable cases.',
       'cases.aiPrompt': 'Instruction for the model',
-      'cases.aiPromptPlaceholder': 'For example: add boundary and error cases for this module; change the assertion to check the returned JSON.',
+      'cases.aiPromptPlaceholder': 'For example: test the browser flow for a new conversation; change the assertion to check the returned JSON.',
       'cases.aiSubmit': 'Submit',
       'cases.aiWorking': 'Submitting…',
       'cases.aiCancel': 'Cancel',
       'cases.aiQueued': 'Submitted; AI will work in a new conversation. Cases refresh automatically when it finishes.',
       'cases.aiNeedPrompt': 'Enter an instruction for the model first.',
-      'cases.aiNeedModule': 'Enter a functional module.',
       'cases.aiNeedCases': 'Select at least one case to modify.',
       'cases.aiLimit': 'A task can modify at most {count} cases.',
       'cases.aiSelected': '{count} selected',
@@ -1179,6 +1251,36 @@ window.__ModuleLoader__.load({
 .at-case-chip { min-height: 24px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 18px; cursor: pointer; }
 .at-case-chip:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); }
 .at-case-ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.at-case-module-filter { min-width: 140px; max-width: 220px; }
+.at-project-map { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 0.5px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); }
+.at-project-map-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.at-project-map-title h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+.at-project-map-title p { margin: 3px 0 0; max-width: 680px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.at-project-map-status { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2)); }
+.at-project-map-status-ready { color: var(--dsw-alias-state-success-primary); }
+.at-project-map-status-stale, .at-project-map-status-generating { color: var(--dsw-alias-state-warn-primary, var(--dsw-alias-label-secondary)); }
+.at-project-map-status-error { color: var(--dsw-alias-state-error-primary); }
+.at-project-map-summary, .at-project-map-gaps { display: flex; flex-wrap: wrap; gap: 5px; }
+.at-project-map-count, .at-project-map-gap { padding: 1px 7px; border-radius: 999px; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-base); }
+.at-project-map-form { display: flex; flex-direction: column; gap: 5px; }
+.at-project-map-prompt-label { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.at-project-map-form-row { display: flex; align-items: center; gap: 8px; }
+.at-project-map-form-row .at-input { flex: 1; min-width: 0; }
+.at-project-map-tree { margin-top: 2px; }
+.at-project-map-tree-body { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.at-project-map-tree-body h4 { margin: 0; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-secondary); }
+.at-project-map-modules, .at-project-map-areas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.at-project-map-module { display: flex; flex-direction: column; gap: 2px; padding-left: 8px; border-left: 2px solid var(--dsw-alias-border-l3, var(--dsw-alias-border-l2)); }
+.at-project-map-depth-1 { margin-left: 14px; }
+.at-project-map-depth-2 { margin-left: 28px; }
+.at-project-map-depth-3 { margin-left: 42px; }
+.at-project-map-module-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.at-project-map-module-head strong { font-size: 12px; line-height: 18px; }
+.at-project-map-module-count, .at-project-map-more, .at-project-map-area-desc { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); }
+.at-project-map-module-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.at-project-map-paths { display: flex; flex-wrap: wrap; gap: 4px; }
+.at-project-map-area { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; line-height: 18px; }
+.at-project-map-area-desc { flex-basis: 100%; }
 @media (max-width: 640px) {
   .at-case-ai-row { grid-template-columns: 1fr; }
   .at-case-detail { margin-left: 0; }
@@ -1515,6 +1617,11 @@ window.__ModuleLoader__.load({
       const [caseAiSearch, setCaseAiSearch] = useState('')
       const [caseAiError, setCaseAiError] = useState('')
       const [caseAiBusy, setCaseAiBusy] = useState(false)
+      const [caseModuleFilter, setCaseModuleFilter] = useState('all')
+      const [caseMapPrompt, setCaseMapPrompt] = useState('')
+      const [caseMapBusy, setCaseMapBusy] = useState(false)
+      const [caseMapError, setCaseMapError] = useState('')
+      const [caseMapOpen, setCaseMapOpen] = useState(false)
       const [bootstrapCredentials, setBootstrapCredentials] = useState({})
       const [bootstrapLoginOpen, setBootstrapLoginOpen] = useState(false)
       const caseIdRef = useRef('')
@@ -2158,6 +2265,7 @@ window.__ModuleLoader__.load({
         if (run.trigger === 'chat') return run.inline ? t('trigger.chatInline') : t('trigger.chat')
         if (run.trigger === 'change') return t('trigger.change')
         if (run.trigger === 'auto') return t('trigger.auto')
+        if (run.trigger === 'load') return t('trigger.load')
         return t('trigger.sidebar')
       }
 
@@ -2226,6 +2334,33 @@ window.__ModuleLoader__.load({
 
       const caseData = project && caseView.data && caseView.data.projectId === project.id ? caseView.data : null
       const caseItems = Array.isArray(caseData?.cases) ? caseData.cases : []
+      const caseModuleOf = item => item.mapModule || item.module || ''
+      const projectMap = caseData?.projectMap ?? null
+      const caseModuleOptions = Array.isArray(caseData?.modules)
+        ? caseData.modules
+        : (Array.isArray(projectMap?.moduleOptions) ? projectMap.moduleOptions : [])
+      const caseModuleNames = caseModuleOptions.length
+        ? [...new Set(caseModuleOptions.map(item => item.name).filter(Boolean))]
+        : [...new Set(caseItems.map(caseModuleOf).filter(Boolean))].sort((left, right) => left.localeCompare(right))
+      const hasMapModuleOptions = caseModuleOptions.some(item => item.inMap === true)
+      const caseMapModuleNames = hasMapModuleOptions
+        ? caseModuleOptions.filter(item => item.inMap !== false).map(item => item.name).filter(Boolean)
+        : caseModuleNames
+      const caseOtherModuleNames = caseModuleNames.filter(name => !caseMapModuleNames.includes(name))
+      const caseModuleFilterOptions = hasMapModuleOptions
+        ? [
+            caseMapModuleNames.length ? h('optgroup', { label: t('cases.mapModulesGroup') },
+              caseMapModuleNames.map(module => h('option', { key: module, value: module }, module))) : null,
+            caseOtherModuleNames.length ? h('optgroup', { label: t('cases.otherModulesGroup') },
+              caseOtherModuleNames.map(module => h('option', { key: module, value: module }, module))) : null,
+          ].filter(Boolean)
+        : caseModuleNames.map(module => h('option', { key: module, value: module }, module))
+      const caseActiveModule = caseModuleFilter !== 'all' && caseModuleNames.includes(caseModuleFilter)
+        ? caseModuleFilter
+        : 'all'
+      const activeMapRun = runs.find(run => run.type === 'project_map' && (run.status === 'queued' || run.status === 'running'))
+      const mapState = projectMap?.state ?? null
+      const mapStatus = (activeMapRun || caseMapBusy) ? 'generating' : (projectMap?.status ?? 'missing')
       const caseSuitesPresent = CASE_SUITES.filter(suite => caseItems.some(item => item.suite === suite))
       const caseSuiteCounts = Object.fromEntries(CASE_SUITES.map(suite => [suite, caseItems.filter(item => item.suite === suite).length]))
       const caseActiveFilter = caseSuiteFilter !== 'all' && caseSuiteCounts[caseSuiteFilter] > 0 ? caseSuiteFilter : 'all'
@@ -2235,11 +2370,12 @@ window.__ModuleLoader__.load({
       ]
       const caseSearchNeedle = caseSearch.trim().toLowerCase()
       const caseSearchableText = item => [
-        item.title, item.description, item.testName, item.module, item.file, item.expected, item.notes,
+        item.title, item.description, item.testName, item.module, item.mapModule, item.file, item.expected, item.notes,
         ...(Array.isArray(item.tags) ? item.tags : []),
       ].filter(Boolean).join('\n').toLowerCase()
       const visibleCaseItems = caseItems.filter(item =>
         (caseActiveFilter === 'all' || item.suite === caseActiveFilter)
+        && (caseActiveModule === 'all' || caseModuleOf(item) === caseActiveModule)
         && (!caseSearchNeedle || caseSearchableText(item).includes(caseSearchNeedle)))
       const caseModuleOrder = (left, right) => {
         if (left === right) return 0
@@ -2254,7 +2390,7 @@ window.__ModuleLoader__.load({
             if (!suiteItems.length) return null
             const byModule = new Map()
             for (const item of suiteItems) {
-              const key = item.module || ''
+              const key = caseModuleOf(item)
               if (!byModule.has(key)) byModule.set(key, [])
               byModule.get(key).push(item)
             }
@@ -2275,7 +2411,7 @@ window.__ModuleLoader__.load({
         }
         const byModule = new Map()
         for (const item of items) {
-          const key = item.module || ''
+          const key = caseModuleOf(item)
           if (!byModule.has(key)) byModule.set(key, [])
           byModule.get(key).push(item)
         }
@@ -2300,12 +2436,9 @@ window.__ModuleLoader__.load({
       const caseAiNeedle = caseAiSearch.trim().toLowerCase()
       const caseAiCases = caseItems
         .filter(item => item.suite === caseAiSuite)
-        .filter(item => !caseAiNeedle || [item.title, item.testName, item.module, item.file].filter(Boolean).join('\n').toLowerCase().includes(caseAiNeedle))
-        .sort((left, right) => caseModuleOrder(left.module || '', right.module || '') || String(left.title).localeCompare(String(right.title)))
-      const caseAiModules = [...new Set(caseItems
-        .filter(item => item.suite === caseAiSuite && item.module)
-        .map(item => item.module))]
-        .sort((left, right) => left.localeCompare(right))
+        .filter(item => !caseAiNeedle || [item.title, item.testName, item.module, item.mapModule, item.file].filter(Boolean).join('\n').toLowerCase().includes(caseAiNeedle))
+        .sort((left, right) => caseModuleOrder(caseModuleOf(left), caseModuleOf(right)) || String(left.title).localeCompare(String(right.title)))
+      const caseAiModules = caseModuleNames
       const activeCaseTasks = runs.filter(run => run.testCaseTask && (run.status === 'queued' || run.status === 'running'))
       const caseLoading = caseView.loading && !caseData
 
@@ -2346,10 +2479,6 @@ window.__ModuleLoader__.load({
         if (caseAiBusy || !project) return
         const prompt = caseAiPrompt.trim()
         if (!prompt) { setCaseAiError(t('cases.aiNeedPrompt')); return }
-        if (caseAiMode === 'generate' && !caseAiModule.trim()) {
-          setCaseAiError(t('cases.aiNeedModule'))
-          return
-        }
         const selectedIds = caseAiIds.filter(id => caseItems.some(item => item.id === id && item.suite === caseAiSuite))
         if (caseAiMode === 'modify' && !selectedIds.length) {
           setCaseAiError(t('cases.aiNeedCases'))
@@ -2379,6 +2508,24 @@ window.__ModuleLoader__.load({
           setCaseAiError(messageOf(error, t))
         } finally {
           setCaseAiBusy(false)
+        }
+      }
+
+      const submitProjectMap = async () => {
+        if (!project || caseMapBusy || activeMapRun) return
+        const focus = caseMapPrompt.trim()
+        setCaseMapBusy(true)
+        setCaseMapError('')
+        try {
+          await api('project-map/run', 'POST', { projectId: project.id, focus })
+          setCaseMapPrompt('')
+          setNotice(t('cases.mapQueued'))
+          state.refresh()
+          setCaseReload(value => value + 1)
+        } catch (error) {
+          setCaseMapError(messageOf(error, t))
+        } finally {
+          setCaseMapBusy(false)
         }
       }
 
@@ -2609,7 +2756,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'at-case-detail-value' },
             h('code', { className: 'at-mono at-code' }, item.testName || t('cases.missingValue'))),
           h('span', { className: 'at-case-detail-label' }, t('cases.module')),
-          h('div', { className: 'at-case-detail-value' }, item.module || t('cases.uncategorized')),
+          h('div', { className: 'at-case-detail-value' }, caseModuleOf(item) || t('cases.uncategorized')),
           h('span', { className: 'at-case-detail-label' }, t('cases.source')),
           h('div', { className: 'at-case-detail-value' }, t(`cases.source.${sourceKey}`))),
         warnings.length ? h('div', { className: 'at-case-detail-block' },
@@ -2668,6 +2815,13 @@ window.__ModuleLoader__.load({
             value: caseSearch,
             onChange: event => { setCaseSearch(event.target.value); setExpandedCaseId('') },
           }),
+          h('select', {
+            id: 'at-case-module-filter', className: 'at-input at-select at-case-module-filter',
+            'aria-label': t('cases.moduleFilter'), value: caseActiveModule,
+            onChange: event => { setCaseModuleFilter(event.target.value); setExpandedCaseId('') },
+          },
+          h('option', { value: 'all' }, t('cases.allModules')),
+          caseModuleFilterOptions),
           h('div', { className: 'at-segments', role: 'group', 'aria-label': t('cases.groupBy') },
             h('button', {
               type: 'button', className: 'at-segment', 'aria-pressed': caseGroupBy === 'suite',
@@ -2730,8 +2884,11 @@ window.__ModuleLoader__.load({
             h('input', {
               id: 'at-case-ai-module', type: 'text', className: 'at-input',
               placeholder: t('cases.aiModulePlaceholder'), value: caseAiModule,
+              list: 'at-case-ai-module-list',
               onChange: event => setCaseAiModule(event.target.value),
             }),
+            h('datalist', { id: 'at-case-ai-module-list' },
+              caseAiModules.map(module => h('option', { key: module, value: module }))),
             h('small', null, t('cases.aiModuleHint')),
             caseAiModules.length ? h('div', { className: 'at-case-chips' },
               caseAiModules.slice(0, 12).map(module => h('button', {
@@ -2780,6 +2937,128 @@ window.__ModuleLoader__.load({
             onClick: () => setCaseAiOpen(false),
           }, t('cases.aiCancel'))))) : null
 
+      const mapModules = Array.isArray(projectMap?.modules) ? projectMap.modules : []
+      const mapAreas = Array.isArray(projectMap?.areas) ? projectMap.areas : []
+      const mapGaps = projectMap?.gaps ?? {}
+      const mapGapCount = (mapGaps.modulesWithoutCatalogCases?.length ?? 0)
+        + (mapGaps.unmappedModules?.length ?? 0)
+        + (mapGaps.unmappedAreas?.length ?? 0)
+      const mapGapLines = [
+        mapGaps.modulesWithoutCatalogCases?.length
+          ? t('cases.mapModulesWithoutCases', { count: mapGaps.modulesWithoutCatalogCases.length }) : null,
+        mapGaps.modulesWithoutAnyCases?.length
+          ? t('cases.mapModulesWithoutAnyCases', { count: mapGaps.modulesWithoutAnyCases.length }) : null,
+        mapGaps.unmappedModules?.length
+          ? t('cases.mapUnmappedModules', { count: mapGaps.unmappedModules.length }) : null,
+        mapGaps.unmappedAreas?.length
+          ? t('cases.mapUnmappedAreas', { count: mapGaps.unmappedAreas.length }) : null,
+        Number.isInteger(mapGaps.discoveredTests) && mapGaps.discoveredTests > 0
+          ? t('cases.mapDiscoveredTests', { count: mapGaps.discoveredTests }) : null,
+      ].filter(Boolean)
+      const mapModuleRows = (() => {
+        const byParent = new Map()
+        for (const module of mapModules) {
+          const parent = module.parentId && mapModules.some(item => item.id === module.parentId)
+            ? module.parentId : null
+          if (!byParent.has(parent)) byParent.set(parent, [])
+          byParent.get(parent).push(module)
+        }
+        for (const list of byParent.values()) {
+          list.sort((left, right) => String(left.name).localeCompare(String(right.name)))
+        }
+        const rows = []
+        const seen = new Set()
+        const visit = (parent, depth) => {
+          for (const module of byParent.get(parent) ?? []) {
+            if (seen.has(module.id)) continue
+            seen.add(module.id)
+            rows.push({ module, depth })
+            visit(module.id, depth + 1)
+          }
+        }
+        visit(null, 0)
+        for (const module of mapModules) {
+          if (!seen.has(module.id)) rows.push({ module, depth: 0 })
+        }
+        return rows
+      })()
+      const mapDisabled = !!activeMapRun || caseMapBusy || !project
+      const mapButtonLabel = (activeMapRun || caseMapBusy)
+        ? t('cases.mapReading')
+        : (projectMap?.exists ? t('cases.mapRefresh') : t('cases.mapRead'))
+      const caseMapCard = caseData && projectMap ? h('section', {
+        className: 'at-project-map', 'aria-label': t('cases.mapTitle'),
+      },
+      h('div', { className: 'at-project-map-head' },
+        h('div', { className: 'at-project-map-title' },
+          h('h3', null, t('cases.mapTitle')),
+          h('p', null, t('cases.mapDescription'))),
+        h('span', { className: `at-project-map-status at-project-map-status-${mapStatus}` },
+          t(`cases.mapStatus.${mapStatus}`))),
+      projectMap.sourceMissing
+        ? h('p', { className: 'at-banner' }, t('cases.mapSourceMissing')) : null,
+      projectMap.error
+        ? h('p', { className: 'at-alert', role: 'alert' }, projectMap.error) : null,
+      mapState?.status === 'failed' && mapState.lastError
+        ? h('p', { className: 'at-alert', role: 'alert' }, t('cases.mapLastError', { error: mapState.lastError })) : null,
+      caseMapError
+        ? h('p', { className: 'at-alert', role: 'alert' }, caseMapError) : null,
+      projectMap.exists ? h('div', { className: 'at-project-map-summary' },
+        h('span', { className: 'at-project-map-count' }, t('cases.mapModules', { count: mapModules.length })),
+        h('span', { className: 'at-project-map-count' }, t('cases.mapAreas', { count: mapAreas.length })),
+        h('span', { className: 'at-project-map-count' }, t('cases.mapGaps', { count: mapGapCount }))) : null,
+      projectMap.exists && mapGapLines.length ? h('div', { className: 'at-project-map-gaps' },
+        mapGapLines.map((line, index) => h('span', { className: 'at-project-map-gap', key: index }, line))) : null,
+      h('form', {
+        className: 'at-project-map-form',
+        onSubmit: event => { event.preventDefault(); void submitProjectMap() },
+      },
+      h('label', { className: 'at-project-map-prompt-label', htmlFor: 'at-case-map-prompt' }, t('cases.mapPrompt')),
+      h('div', { className: 'at-project-map-form-row' },
+        h('input', {
+          id: 'at-case-map-prompt', type: 'text', className: 'at-input',
+          placeholder: t('cases.mapPromptPlaceholder'), value: caseMapPrompt, disabled: mapDisabled,
+          onChange: event => setCaseMapPrompt(event.target.value),
+        }),
+        h('button', {
+          type: 'submit', className: 'at-button at-primary', disabled: mapDisabled,
+          'aria-busy': activeMapRun || caseMapBusy,
+        }, mapButtonLabel))),
+      projectMap.exists ? h('details', {
+        className: 'at-details at-project-map-tree', open: caseMapOpen,
+        onToggle: event => setCaseMapOpen(!!event?.currentTarget?.open),
+      },
+      h('summary', null, caseMapOpen ? t('cases.mapHide') : t('cases.mapShow')),
+      h('div', { className: 'at-project-map-tree-body' },
+        h('h4', null, t('cases.mapModulesTitle')),
+        mapModuleRows.length
+          ? h('ul', { className: 'at-project-map-modules' },
+            mapModuleRows.map(({ module, depth }) => h('li', {
+              key: module.id,
+              className: `at-project-map-module at-project-map-depth-${Math.min(depth, 3)}`,
+            },
+            h('div', { className: 'at-project-map-module-head' },
+              h('strong', null, module.name),
+              h('span', { className: 'at-project-map-module-count' },
+                t('cases.mapModuleCases', { count: module.caseCount ?? 0 }))),
+            module.description
+              ? h('p', { className: 'at-project-map-module-desc' }, module.description) : null,
+            Array.isArray(module.paths) && module.paths.length ? h('div', { className: 'at-project-map-paths' },
+              module.paths.slice(0, 4).map(path => h('code', {
+                key: path, className: 'at-mono at-code',
+              }, path)),
+              module.paths.length > 4
+                ? h('span', { className: 'at-project-map-more' }, `+${module.paths.length - 4}`) : null) : null)))
+          : h('p', { className: 'at-empty' }, t('cases.mapNoModules')),
+        h('h4', null, t('cases.mapAreasTitle')),
+        mapAreas.length
+          ? h('ul', { className: 'at-project-map-areas' },
+            mapAreas.map(area => h('li', { key: area.id, className: 'at-project-map-area' },
+              h('strong', null, area.name),
+              h('code', { className: 'at-mono at-code' }, area.path),
+              area.summary ? h('span', { className: 'at-project-map-area-desc' }, area.summary) : null)))
+          : h('p', { className: 'at-empty' }, t('cases.mapNoAreas')))) : null) : null
+
       const caseManager = h('section', { className: 'at-card at-case-manager' },
         h('div', { className: 'at-case-manager-head' },
           h('div', { className: 'at-case-manager-title' },
@@ -2801,6 +3080,7 @@ window.__ModuleLoader__.load({
         caseData?.error ? h('p', { className: 'at-alert', role: 'alert' }, caseData.error) : null,
         caseData && !caseData.hasCatalog && caseItems.length
           ? h('p', { className: 'at-banner' }, t('cases.catalogMissing')) : null,
+        caseMapCard,
         caseAiComposer,
         caseLoading ? h('p', { className: 'at-empty', role: 'status' }, h(Spin), t('cases.loading'))
           : !caseData && caseView.error ? null
@@ -2808,7 +3088,7 @@ window.__ModuleLoader__.load({
               : h('div', { className: 'at-case-body' },
                 caseToolbar,
                 visibleCaseItems.length === 0
-                  ? h('p', { className: 'at-empty' }, t('cases.filteredEmpty'))
+                  ? h('p', { className: 'at-empty' }, caseActiveModule !== 'all' ? t('cases.moduleEmpty') : t('cases.filteredEmpty'))
                   : caseGroupsView))
 
       const directoryField = h('div', { className: 'at-field' },

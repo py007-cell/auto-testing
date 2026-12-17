@@ -13,6 +13,10 @@ import {
   BOOTSTRAP_MARKER_PATH,
   sanitizeBootstrapState,
 } from './bootstrap.js'
+import {
+  emptyProjectMapState,
+  sanitizeProjectMapState,
+} from './project-map.js'
 
 export const PLUGIN_NAME = 'auto-testing'
 export const TOOL_NAME = 'auto_testing'
@@ -369,6 +373,7 @@ export function publicProject(project) {
     regression: sanitizeRegressionSettings(project.regression, project.directory),
     regressionState: sanitizeRegressionState(project.regressionState),
     bootstrap: sanitizeBootstrapState(project.bootstrap),
+    projectMap: sanitizeProjectMapState(project.projectMap),
   }
 }
 
@@ -460,6 +465,7 @@ function sanitizeProjectRecord(value, pr, now) {
     regression: sanitizeRegressionSettings(value.regression, directory),
     regressionState: sanitizeRegressionState(value.regressionState),
     bootstrap: sanitizeBootstrapState(value.bootstrap),
+    projectMap: sanitizeProjectMapState(value.projectMap),
     prWatch: {
       enabled: !!repo && rawWatch.enabled !== false,
       intervalSeconds,

@@ -77,6 +77,11 @@ import {
   validateTestCaseCatalog,
   writeTestCaseCache,
 } from './test-cases.js'
+import {
+  acceptanceRequested, appendFeatureHistory, conversationSegment, developmentReport, featureDocument,
+  planMinimumVerification, requirementDocument, slugForFeature, testPlanDocument, testReportDocument,
+  workflowIdFor,
+} from './workbench.js'
 
 const nowIso = () => new Date().toISOString()
 const LOG_CAPTURE = 4 * 1024 * 1024
@@ -337,6 +342,7 @@ export class AutoTesting {
     this.startupTimers = new Set()
     this.stopped = false
     this.started = false
+    this.workflowRunning = new Set()
   }
 
   /* ---------------------------------------------------------------- lifecycle */
@@ -346,6 +352,11 @@ export class AutoTesting {
     this.started = true
     this.listeners.push(this.ctx.on('session/event', (session, event) => {
       if (event?.type === 'turn/end') this.onTurnEnd(session.id, Number(event.seq ?? 0))
+      if (event?.type === 'turn/end' && !String(session?.id ?? '').startsWith(SESSION_PREFIX)) {
+        void this.maybeStartConversationWorkflow(session, event).catch(error => {
+          this.logger?.warn?.('auto-testing workflow trigger failed: %s', errorMessage(error))
+        })
+      }
     }))
     this.listeners.push(this.ctx.on('agent/error', ({ agent, error }) => {
       const watch = [...this.watches.values()].find(item => item.agent?.id === agent.id)
@@ -354,6 +365,9 @@ export class AutoTesting {
       watch.lastAgentErrorAt = Date.now()
     }))
     await this.resume()
+    for (const project of this.state.projects) {
+      try { checkProjectCode({ directory: project.directory, stateDir: join(this.config.stateDir, 'workflow-snapshots'), projectId: project.id }) } catch { /* baseline is best effort */ }
+    }
     this.ensurePrTimer()
     this.ensureCodeTimer()
     for (const project of this.watchedProjects()) {
@@ -635,6 +649,7 @@ export class AutoTesting {
       runtime: findRuntimePaths(),
       projectRevision: Number(this.state.projectRevision ?? 0),
       runs: this.state.runs.map(run => this.summarizeRun(run)),
+      workflows: this.getWorkflows().slice(0, 100),
     }
   }
 
@@ -1478,6 +1493,110 @@ export class AutoTesting {
     return {
       checkedAt, changed: true, baseline: false, projectId: project.id, runId: run.id,
       changes: result.changes, trigger,
+    }
+  }
+
+  /* ------------------------------------------------------- conversation workflow */
+
+  getWorkflows(projectId) {
+    const list = Array.isArray(this.state.workflows) ? this.state.workflows : []
+    return projectId ? list.filter(item => item.projectId === projectId) : list
+  }
+
+  async maybeStartConversationWorkflow(session, event) {
+    if (this.stopped || this.workflowRunning.size) return
+    const cwd = session?.header?.cwd
+    const project = typeof cwd === 'string' ? this.findProjectContainingDirectory(cwd) : null
+    if (!project) return
+    if (project.workflow?.enabled === false) return
+    const events = typeof session.snapshotEvents === 'function' ? session.snapshotEvents() : []
+    const previous = this.getWorkflows(project.id).filter(item => item.sessionId === session.id)
+      .reduce((max, item) => Math.max(max, Number(item.turnSeq ?? 0)), 0)
+    const segment = conversationSegment(events, previous)
+    if (!segment.users.length || !acceptanceRequested(segment.users)) return
+    await this.startConversationWorkflow({ project, session, events, segment, turnSeq: Number(event?.seq ?? 0) })
+  }
+
+  async startConversationWorkflow({ project, session, events, segment, turnSeq }) {
+    if (this.workflowRunning.has(project.id)) return null
+    this.workflowRunning.add(project.id)
+    try {
+      const snapshot = checkProjectCode({
+        directory: project.directory, stateDir: join(this.config.stateDir, 'workflow-snapshots'), projectId: project.id,
+      })
+      if (snapshot.baseline || !snapshot.changed) return null
+      const titleSource = segment.users.find(item => !acceptanceRequested([item]))?.text || segment.users.at(-1).text
+      const title = titleSource.replace(/\s+/g, ' ').trim().slice(0, 80) || '未命名功能'
+      const id = workflowIdFor(session.id, turnSeq)
+      if (this.getWorkflows(project.id).some(item => item.id === id)) return null
+      const slug = slugForFeature(title)
+      const docsBase = 'docs/auto-testing'
+      const changeBase = `${docsBase}/changes/${id}`
+      const paths = {
+        requirements: `${docsBase}/requirements/${slug}.md`, feature: `${docsBase}/features/${slug}.md`,
+        development: `${changeBase}/development-report.md`, plan: `${changeBase}/test-plan.md`, testReport: `${changeBase}/test-report.md`,
+      }
+      const write = (relative, content) => {
+        const file = join(project.directory, ...relative.split('/'))
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, content, 'utf8')
+      }
+      const createdAt = nowIso()
+      const changes = snapshot.changes ?? []
+      const reqText = requirementDocument({ title, users: segment.users, projectName: project.name, createdAt })
+      const devText = developmentReport({ title, changes, assistants: segment.assistants, createdAt })
+      const requested = ['unit', 'integration', 'regression', 'browser_e2e', 'api_e2e', 'benchmark']
+        .filter(type => new RegExp(type.replace('_', '[-_ ]?'), 'i').test(segment.users.at(-1).text))
+      const plan = planMinimumVerification(changes, { requested })
+      const planText = testPlanDocument({ title, plan, changes })
+      write(paths.requirements, reqText)
+      write(paths.development, devText)
+      write(paths.plan, planText)
+      const featureFile = join(project.directory, ...paths.feature.split('/'))
+      if (!existsSync(featureFile)) write(paths.feature, featureDocument({ title, featureId: slug, createdAt }))
+      const record = {
+        id, projectId: project.id, title, featureId: slug, sessionId: session.id, turnSeq, createdAt, updatedAt: createdAt,
+        status: 'running', changes, documents: paths, suites: plan.map(item => ({ ...item, status: 'queued', runId: null, summary: '' })),
+      }
+      this.state.workflows.unshift(record)
+      this.persist()
+      try {
+        for (const suite of record.suites) {
+          const command = suite.type === 'regression' ? project.regression?.replayCommand : ({
+            unit: project.testCommand, integration: project.integrationCommand, api_e2e: project.apiE2eCommand,
+            browser_e2e: project.browserE2eCommand, benchmark: project.benchmarkCommand,
+          })[suite.type]
+          if (suite.type === 'regression' && !command) { suite.status = 'skipped'; suite.summary = '未配置回归回放命令'; continue }
+          let queued
+          if (command) queued = this.queueVerify({ trigger: 'workflow', type: suite.type, projectId: project.id })
+          else queued = this.queueGenerate({ trigger: 'workflow', type: suite.type, projectId: project.id, focus: `${title}：${suite.reason}` })
+          const waited = await this.waitForRun(queued.id, { timeoutMs: this.config.generateTimeoutMs })
+          const run = this.findRun(queued.id)
+          suite.runId = queued.id
+          suite.status = run?.status ?? (waited.timedOut ? 'running' : 'error')
+          suite.summary = run?.summary || run?.error || ''
+          suite.reportPath = run?.reportPath ?? null
+          suite.scenarios = Array.isArray(run?.scenarios) ? run.scenarios.map(item => item.title ?? item.name ?? JSON.stringify(item)) : []
+          record.updatedAt = nowIso()
+          this.persist()
+          if (waited.timedOut) break
+        }
+        const reportText = testReportDocument({ title, suites: record.suites, createdAt: nowIso() })
+        write(paths.testReport, reportText)
+        const failed = record.suites.some(item => ['failed', 'error'].includes(item.status))
+        record.status = failed ? 'failed' : 'passed'
+        record.updatedAt = nowIso()
+        const existingFeature = existsSync(featureFile) ? readFileSync(featureFile, 'utf8') : featureDocument({ title, featureId: slug, createdAt })
+        write(paths.feature, appendFeatureHistory(existingFeature, id, record.status === 'passed' ? '验证通过' : '验证存在失败', nowIso()))
+      } catch (error) {
+        record.status = 'error'
+        record.error = errorMessage(error)
+        record.updatedAt = nowIso()
+      }
+      this.persist()
+      return record
+    } finally {
+      this.workflowRunning.delete(project.id)
     }
   }
 

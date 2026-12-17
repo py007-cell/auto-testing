@@ -264,6 +264,8 @@ window.__ModuleLoader__.load({
       'cases.refresh': '刷新',
       'cases.catalogPath': '用例目录：{path}',
       'cases.catalogMissing': '尚未创建 docs/testing/test-cases.json；下面显示自动发现的测试用例，可用 AI 补全功能说明和期望输出。',
+      'cases.discoveryIncomplete': '自动发现结果不完整：已扫描 {files} 个文件并找到 {cases} 条用例，但扫描达到上限或跳过了部分文件。请缩小项目目录或拆分测试根目录后再刷新。',
+      'cases.parametrizedNote': '用例按测试声明计数：其中 {count} 条是参数化声明，实际执行的用例可能更多。',
       'cases.activeTask': 'AI 正在处理测试用例：{title}',
       'cases.ai': 'AI 生成 / 修改用例',
       'cases.aiTitle': 'AI 生成 / 修改测试用例',
@@ -315,7 +317,9 @@ window.__ModuleLoader__.load({
       'cases.missingValue': '未提供',
       'cases.expand': '查看详情',
       'cases.collapse': '收起详情',
-      'cases.aiRunning': 'AI 正在处理：{title}',
+      'cases.aiRunning': 'AI 正在处理：{title}', 
+      'workflow.history': '功能验证文档历史',
+      'workflow.sourceConversation': '来源对话：{session}#{seq}',
       'live.active': 'Auto testing：{title}，状态：{status}。',
       'live.finished': 'Auto testing：{title} 已结束，状态：{status}。',
       'api.badResponse': 'Auto testing 返回了无法识别的响应。请刷新页面后重试。',
@@ -653,6 +657,8 @@ window.__ModuleLoader__.load({
       'cases.refresh': 'Refresh',
       'cases.catalogPath': 'Catalog: {path}',
       'cases.catalogMissing': 'docs/testing/test-cases.json has not been created yet; discovered tests are shown below. Use AI to add descriptions and expected results.',
+      'cases.discoveryIncomplete': 'Discovery is incomplete: {files} files were scanned and {cases} cases were found, but a limit was reached or some files were skipped. Narrow the project directory or split its test roots, then refresh.',
+      'cases.parametrizedNote': 'Counts are per test declaration: {count} are parametrized declarations, so the number of executed cases may be higher.',
       'cases.activeTask': 'AI is working on test cases: {title}',
       'cases.ai': 'Generate / modify with AI',
       'cases.aiTitle': 'Generate or modify test cases with AI',
@@ -705,6 +711,8 @@ window.__ModuleLoader__.load({
       'cases.expand': 'Show details',
       'cases.collapse': 'Hide details',
       'cases.aiRunning': 'AI is working: {title}',
+      'workflow.history': 'Feature verification document history',
+      'workflow.sourceConversation': 'Source conversation: {session}#{seq}',
       'live.active': 'Auto testing: {title} is {status}.',
       'live.finished': 'Auto testing: {title} finished with status {status}.',
       'api.badResponse': 'Auto testing returned an unexpected response. Reload the page and try again.',
@@ -2444,6 +2452,12 @@ window.__ModuleLoader__.load({
         caseData?.error ? h('p', { className: 'at-alert', role: 'alert' }, caseData.error) : null,
         caseData && !caseData.hasCatalog && caseItems.length
           ? h('p', { className: 'at-banner' }, t('cases.catalogMissing')) : null,
+        caseData?.summary?.incomplete
+          ? h('p', { className: 'at-alert', role: 'status' }, t('cases.discoveryIncomplete', {
+              files: caseData.summary.scannedFiles ?? 0, cases: caseItems.length,
+            })) : null,
+        caseItems.length && caseData?.summary?.parametrized
+          ? h('p', { className: 'at-footnote' }, t('cases.parametrizedNote', { count: caseData.summary.parametrized })) : null,
         caseAiComposer,
         caseLoading ? h('p', { className: 'at-empty', role: 'status' }, h(Spin), t('cases.loading'))
           : !caseData && caseView.error ? null
@@ -2452,7 +2466,22 @@ window.__ModuleLoader__.load({
                 caseToolbar,
                 visibleCaseItems.length === 0
                   ? h('p', { className: 'at-empty' }, t('cases.filteredEmpty'))
-                  : caseGroupsView))
+                  : caseGroupsView),
+        Array.isArray(data?.workflows) && data.workflows.some(item => !project || item.projectId === project.id)
+          ? h('section', { className: 'at-card', 'aria-label': t('workflow.history') },
+            h('h2', null, t('workflow.history')),
+            h('ul', { className: 'at-asset-list' }, data.workflows
+              .filter(item => !project || item.projectId === project.id)
+              .map(item => h('li', { key: item.id },
+                h('strong', null, item.title), ` · ${item.status} · ${item.createdAt ?? ''}`,
+                item.documents ? h('div', { className: 'at-actions' },
+                  Object.values(item.documents).filter(Boolean).map(path =>
+                    h('code', { key: path, className: 'at-mono at-code' }, path))) : null,
+                h('p', { className: 'at-footnote' },
+                  t('workflow.sourceConversation', { session: item.sessionId ?? '', seq: item.turnSeq ?? '' })),
+                Array.isArray(item.suites) && item.suites.length
+                  ? h('p', { className: 'at-footnote' }, item.suites.map(suite => `${suite.type}: ${suite.status}`).join(' · '))
+                  : null)))) : null)
 
       const directoryField = h('div', { className: 'at-field' },
         h('label', { htmlFor: 'at-directory' }, t('directory.label')),

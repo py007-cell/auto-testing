@@ -375,6 +375,7 @@ export function emptyState() {
     projects: [],
     runs: [],
     activeRunId: null,
+    workflows: [],
   }
 }
 
@@ -547,6 +548,7 @@ export function migrateState(value) {
   return {
     ...base,
     projectRevision: Number.isFinite(Number(value.projectRevision)) ? Number(value.projectRevision) : 0,
+    workflows: Array.isArray(value.workflows) ? value.workflows.filter(item => item && typeof item === 'object' && typeof item.id === 'string') : [],
     selectedProjectId: selected?.id ?? null,
     projects,
     runs,

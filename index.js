@@ -1,5 +1,6 @@
 /** Host half of auto-testing: sidebar API, unit/regression tool, run queue, and PR watcher. */
 import { mkdirSync } from 'node:fs'
+import { buildTestInventory } from './src/test-cases.js'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { PLUGIN_NAME, SESSION_PREFIX, TOOL_NAME, normalizeDirectory } from './src/core.js'
@@ -691,6 +692,15 @@ export async function apply(ctx, rawConfig = {}) {
         if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'test-cases') {
           const projectId = url.searchParams.get('projectId')?.trim() || undefined
           json(res, 200, service.getTestCases(projectId)); return
+        }
+        if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'inventory') {
+          const projectId = url.searchParams.get('projectId')?.trim() || undefined
+          const view = service.getTestCases(projectId)
+          json(res, 200, { projectId: view.projectId, summary: view.summary, scan: view.scan, inventory: buildTestInventory(view.cases) }); return
+        }
+        if (method === 'GET' && tailPath.length === 1 && tailPath[0] === 'workflows') {
+          const projectId = url.searchParams.get('projectId')?.trim() || undefined
+          json(res, 200, { workflows: service.getWorkflows(projectId) }); return
         }
         if (method === 'POST' && tailPath.length === 2 && tailPath[0] === 'test-cases' && tailPath[1] === 'run') {
           const body = await readBody(req)
